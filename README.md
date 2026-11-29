@@ -1,12 +1,15 @@
 # Zedair Download Desk
 
-**v2.3.5** · Ubuntu 24.04 · Python 3.12 · Built for a 2 GB headless laptop + USB SSD
+**v2.3.6** · Ubuntu 24.04 · Python 3.12 · Built for a 2 GB headless laptop + USB SSD
 
 Queue webpage links from your phone or computer. Zedair finds and downloads the media on the laptop, even after you close the browser.
 
 [Install](#first-installation) · [Upgrade](#upgrade-an-existing-installation) · [Use](#everyday-use) · [Telegram](#telegram) · [Troubleshoot](#troubleshooting) · [Detailed guides](#guides)
 
-## What changed in v2.3.5
+## What changed in v2.3.6
+
+- Completed web requests now close their HTTP connection, freeing the bounded worker slots instead of keeping them reserved for idle browser connections. Idle request headers expire after 5 seconds; upload/body timeouts remain 30 seconds. Capacity exhaustion returns HTTP 503 with a retry hint and a rate-limited journal notice. Normal client disconnects no longer produce misleading tracebacks.
+- If the web page is unreachable while SSH works, check the laptop's **current** LAN IP (`hostname -I`) and test `curl --max-time 10 -I http://127.0.0.1:8787/`. A changed DHCP address makes an old IP bookmark fail. Reserve the laptop's address in the router for a stable IP. `zed.local` uses Avahi/mDNS; the optional port-80 forwarder is `zedair-local.socket` / `zedair-local.service`. A separate nginx listener cannot also bind port 80. These network issues are distinct from application capacity; this update does not change network settings or reboot the machine.
 
 - **Settings → Rclone → Streaming** now offers HTTP, WebDAV, FTP, or all protocols. Existing HTTP + WebDAV configurations remain available. FTP is read-only, password-protected and passive-mode only, sharing the existing two-transfer RAM budget. Default FTP control port: **2121**; passive data ports: **8110–8129**, both configurable. Allow these ports from your LAN subnet if a firewall is enabled. Copy an `ftp://` file URL into VLC or an FTP client; browsers generally do not open FTP links. No additional package or SSD cache is required.
 
@@ -43,7 +46,7 @@ sudo bash upgrade.sh
 - If Git reports local edits or a diverged branch, preserve and review them first. Do not force-reset the checkout.
 - The upgrader backs up app/state under `/var/backups/zedair`, installs into `/opt/zedair`, and checks startup. It restores the backup if its health check fails.
 - SSD downloads, saved cookies, accounts and queue history are preserved. Engine packages are updated separately.
-- Refresh with **Ctrl+F5**; the footer should show **v2.3.5**. Pulling source alone does not update the running app.
+- Refresh with **Ctrl+F5**; the footer should show **v2.3.6**. Pulling source alone does not update the running app.
 
 ## First installation
 

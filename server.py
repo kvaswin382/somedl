@@ -893,7 +893,7 @@ class Desk:
                 'torrent_error': self.torrent_error, 'telegram_result':self.get_setting('telegram_last_result',{}), 'settings_schema':engine_settings.schema(), 'settings': {**self.settings(),'telegram_bot_token':'','telegram_token_set':bool(self.get_setting('telegram_bot_token',''))}, 'speedtest': self.speedtest.snapshot(),
                 'cookies': {s: (self.state / ('cookies-' + s + '.txt')).exists() for s in COOKIE_SLOTS},
                 'platforms': self.platform_settings(), 'cookie_status': {s: platforms.cookie_status(self.state,s) for s in COOKIE_SLOTS},
-                'engine_versions':self.engine_versions,'uptime': int(now()-self.started), 'version': '2.3.5', 'tools': {'facebook_browser': profiles.browser_ready(), 'local_url': 'http://zed.local', 'local_enabled': Path('/etc/zedair/local-address-enabled').exists()}, 'session_days': DAYS}
+                'engine_versions':self.engine_versions,'uptime': int(now()-self.started), 'version': '2.3.6', 'tools': {'facebook_browser': profiles.browser_ready(), 'local_url': 'http://zed.local', 'local_enabled': Path('/etc/zedair/local-address-enabled').exists()}, 'session_days': DAYS}
 
     def add_stories(self,data):
         from instagram_story import target
@@ -1061,7 +1061,25 @@ class Handler(BaseHTTPRequestHandler):
 
     def setup(self):
         super().setup()
-        self.connection.settimeout(30)
+        # Browsers may preconnect without sending a request. Do not let these
+        # idle sockets reserve all sixteen workers for thirty seconds.
+        self.connection.settimeout(5)
+
+    def parse_request(self):
+        valid=super().parse_request()
+        if valid:self.connection.settimeout(30)  # Preserve the upload/body timeout.
+        return valid
+
+    def end_headers(self):
+        # A thread belongs to a TCP connection, not one HTTP request. Idle
+        # keep-alive sockets otherwise retain the bounded request slots.
+        self.send_header('Connection','close')
+        self.close_connection=True
+        super().end_headers()
+
+    def handle(self):
+        try:super().handle()
+        except (ConnectionResetError,BrokenPipeError):pass  # Client disconnected.
 
     def log_message(self, fmt, *args):
         pass  # Do not put URLs or browser cookies into the system journal.
@@ -1631,10 +1649,19 @@ class Server(ThreadingHTTPServer):
 
     def __init__(self, *args, **kwargs):
         self.slots = threading.BoundedSemaphore(16)
+        self.last_busy_notice=float('-inf')
         super().__init__(*args, **kwargs)
 
     def process_request(self, request, address):
         if not self.slots.acquire(blocking=False):
+            # Best-effort explicit overload response; never block the accept loop.
+            try:
+                request.setblocking(False)
+                request.send(b'HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\nRetry-After: 2\r\nContent-Length: 0\r\n\r\n')
+            except OSError:pass
+            if time.monotonic()-self.last_busy_notice>=30:
+                print('Web request capacity reached: 16 occupied connections; new requests receive 503. No worker was terminated.',flush=True)
+                self.last_busy_notice=time.monotonic()
             self.shutdown_request(request)
             return
         try:
