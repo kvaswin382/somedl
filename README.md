@@ -30,6 +30,26 @@ Queue webpage links from your phone or computer. Zedair finds and downloads the 
 - Gallery transfers count received payload; torrent usage tracks only new network bytes for Zedair torrents, excluding existing files and verification. Missing/incorrect old measurements cannot be reconstructed.
 - Files now have folder rename, breadcrumbs, back/forward and search. Active work/torrents protect their folders. Thumbnail task history is collapsible. Facebook filenames use the available creator/caption metadata.
 
+## If zed.local stops resolving but the IP works
+
+Check `sudo systemctl status avahi-daemon --no-pager -l`. A name such as **zed-2.local**, with “Host name conflict” in the journal, means Avahi changed its advertised name. An active service alone does not prove it still owns `zed.local`.
+
+For a laptop using both Ethernet and Wi-Fi on the same LAN, select the reserved Ethernet interface for mDNS advertising. From the updated repository checkout:
+
+```bash
+ip -br address
+sudo bash setup-local.sh --repair-mdns --interface YOUR_ETHERNET_INTERFACE
+```
+
+Replace the placeholder with the actual interface name. This backs up Avahi configuration, selects one advertising interface, restarts **only Avahi**, and checks the advertised hostname. Downloads, SSH, Wi-Fi, routes, IPv6 and the HTTP forwarder remain unchanged. Ethernet must stay connected for this name to be advertised. A genuine competing device/responder may still cause a conflict; the helper reports that instead of claiming success. Inspect `sudo journalctl -u avahi-daemon -n 30 --no-pager` if so. This does not install packages or require a full application upgrade.
+
+To undo this repair:
+
+```bash
+sudo cp /etc/avahi/avahi-daemon.conf.zedair-before-mdns-repair /etc/avahi/avahi-daemon.conf
+sudo systemctl restart avahi-daemon
+```
+
 ## Upgrade an existing installation
 
 Run on the **Ubuntu laptop**, from the folder containing `upgrade.sh`. Replace the first path if your checkout is elsewhere. Run each command only after the previous one succeeds.
