@@ -825,32 +825,56 @@ class Desk:
         except (KeyError, OSError):
             return False
 
+    def remove_completed_torrents(self, data):
+        if data.get('confirm') is not True:
+            raise APIError('Confirm removing completed torrent entries')
+        # Share serialization with torrent submissions, actions and queue control.
+        with self.file_lock:
+            blocked=set(self.get_setting('blocked_torrents', []))
+            fields=['hashString','downloadDir','status','percentDone','metadataPercentComplete',
+                    'totalSize','haveValid','leftUntilDone','error']
+            items=self.rpc.call('torrent-get', {'fields':fields}).get('torrents', [])
+            ids=[t['hashString'] for t in items
+                 if self.owned_torrent(t) and t.get('hashString') and t['hashString'] not in blocked
+                 and t.get('status') == 0 and t.get('percentDone') == 1
+                 and t.get('metadataPercentComplete') == 1 and t.get('leftUntilDone') == 0
+                 and t.get('error') == 0 and t.get('totalSize',0) > 0
+                 and t.get('haveValid',-1) >= t['totalSize']]
+            if ids:
+                self.rpc.call('torrent-remove', {'ids':ids, 'delete-local-data':False})
+                with self.lock:
+                    self.torrents=[t for t in self.torrents if t.get('hashString') not in ids]
+                from activities import record
+                record(self,'torrent',f'Removed {len(ids)} completed torrent entries; downloaded files kept')
+            return {'ok':True,'removed':len(ids)}
+
     def torrent_loop(self):
         configured = False
         while not self.stop.is_set():
             try:
-                if not configured or getattr(self,'torrent_settings_dirty',False):
-                    self.torrent_settings_dirty=False
-                    self.apply_torrent_settings()
-                    configured = True
-                result = self.rpc.call('torrent-get', {'fields': ['id','hashString','name','status','percentDone',
-                    'rateDownload','rateUpload','eta','totalSize','errorString','uploadRatio','downloadDir','metadataPercentComplete','queuePosition','peersConnected','peersSendingToUs','peersGettingFromUs','trackerStats','downloadedEver','uploadedEver','addedDate']})
-                items = [t for t in result.get('torrents', []) if self.owned_torrent(t)]
-                self.record_owned_torrent_usage(items)
-                with self.lock:
-                    self.torrents = items
-                    self.torrent_error = ''
-                active = [t['hashString'] for t in items if t['status'] != 0]
-                blocked = self.get_setting('blocked_torrents', [])
-                if self.get_setting('hold', False) or not self.storage()['ready']:
-                    if active:
-                        self.set_setting('blocked_torrents', list(set(blocked + active)))
-                        self.rpc.call('torrent-stop', {'ids': active})
-                elif blocked:
-                    ids = [t['hashString'] for t in items if t['hashString'] in blocked]
-                    if ids:
-                        self.rpc.call('torrent-start', {'ids': ids})
-                    self.set_setting('blocked_torrents', [])
+                with self.file_lock:
+                    if not configured or getattr(self,'torrent_settings_dirty',False):
+                        self.torrent_settings_dirty=False
+                        self.apply_torrent_settings()
+                        configured = True
+                    result = self.rpc.call('torrent-get', {'fields': ['id','hashString','name','status','percentDone',
+                        'rateDownload','rateUpload','eta','totalSize','errorString','uploadRatio','downloadDir','metadataPercentComplete','queuePosition','peersConnected','peersSendingToUs','peersGettingFromUs','trackerStats','downloadedEver','uploadedEver','addedDate']})
+                    items = [t for t in result.get('torrents', []) if self.owned_torrent(t)]
+                    self.record_owned_torrent_usage(items)
+                    with self.lock:
+                        self.torrents = items
+                        self.torrent_error = ''
+                    active = [t['hashString'] for t in items if t['status'] != 0]
+                    blocked = self.get_setting('blocked_torrents', [])
+                    if self.get_setting('hold', False) or not self.storage()['ready']:
+                        if active:
+                            self.set_setting('blocked_torrents', list(set(blocked + active)))
+                            self.rpc.call('torrent-stop', {'ids': active})
+                    elif blocked:
+                        ids = [t['hashString'] for t in items if t['hashString'] in blocked]
+                        if ids:
+                            self.rpc.call('torrent-start', {'ids': ids})
+                        self.set_setting('blocked_torrents', [])
             except Exception as exc:
                 self.torrent_error = str(exc)
                 configured = False
@@ -1590,54 +1614,57 @@ class Handler(BaseHTTPRequestHandler):
         elif path == '/api/torrents/fresh-copy':
             from torrent_add import fresh_copy
             self.reply(fresh_copy(d,data));return
+        elif path == '/api/torrents/remove-completed':
+            self.reply(d.remove_completed_torrents(data));return
         elif path == '/api/torrent/action':
-            tid = data.get('id')
-            items = d.rpc.call('torrent-get', {'ids': [tid], 'fields': ['hashString','downloadDir','files']}).get('torrents', [])
-            if not items or not d.owned_torrent(items[0]):
-                raise APIError('Torrent not found', 404)
-            action = data.get('action')
-            if action == 'resume':
-                if d.get_setting('hold', False) or not d.storage()['ready']:
-                    raise APIError('Resume the queue and connect the SSD first', 409)
-                d.rpc.call('torrent-start', {'ids': [tid]})
-            elif action == 'pause':
-                d.rpc.call('torrent-stop', {'ids': [tid]})
-                d.set_setting('blocked_torrents', [x for x in d.get_setting('blocked_torrents', []) if x != tid])
-            elif action == 'remove':
-                d.rpc.call('torrent-remove', {'ids': [tid], 'delete-local-data': False})
-                d.set_setting('blocked_torrents', [x for x in d.get_setting('blocked_torrents', []) if x != tid])
-            elif action == 'files':
-                count = len(items[0].get('files', []))
-                wanted = data.get('wanted', [])
-                if not count:
-                    raise APIError('Metadata is not available yet. Start the torrent briefly, then reopen Files.')
-                if not isinstance(wanted, list) or any(type(i) is not int or i < 0 or i >= count for i in wanted):
-                    raise APIError('Invalid file selection')
-                unwanted = [i for i in range(count) if i not in wanted]
-                args = {'ids': [tid]}
-                # Empty lists mean ALL in Transmission, so omit them instead.
-                if wanted:
-                    args['files-wanted'] = wanted
-                if unwanted:
-                    args['files-unwanted'] = unwanted
-                d.rpc.call('torrent-set', args)
-            elif action == 'trackers':
-                urls=data.get('trackers',[])
-                if not isinstance(urls,list) or not 1<=len(urls)<=30:raise APIError('Provide 1–30 tracker URLs')
-                for url in urls:
-                    if not isinstance(url,str) or len(url)>2000 or any(ord(c)<32 for c in url):raise APIError('Invalid tracker URL')
-                    parsed=urllib.parse.urlsplit(url)
-                    if parsed.scheme not in ('http','https','udp') or not parsed.hostname or parsed.username or parsed.password:raise APIError('Use HTTP, HTTPS or UDP trackers')
-                    validate_url(urllib.parse.urlunsplit(('https',parsed.netloc,parsed.path,parsed.query,'')))
-                d.rpc.call('torrent-set',{'ids':[tid],'trackerAdd':list(dict.fromkeys(urls))})
-            elif action == 'announce':
-                d.rpc.call('torrent-reannounce',{'ids':[tid]})
-            elif action == 'verify':
-                if not d.storage()['ready'] or d.get_setting('hold', False):
-                    raise APIError('Connect the SSD and resume the queue first', 409)
-                d.rpc.call('torrent-verify', {'ids': [tid]})
-            else:
-                raise APIError('Unknown torrent action')
+            with d.file_lock:
+                tid = data.get('id')
+                items = d.rpc.call('torrent-get', {'ids': [tid], 'fields': ['hashString','downloadDir','files']}).get('torrents', [])
+                if not items or not d.owned_torrent(items[0]):
+                    raise APIError('Torrent not found', 404)
+                action = data.get('action')
+                if action == 'resume':
+                    if d.get_setting('hold', False) or not d.storage()['ready']:
+                        raise APIError('Resume the queue and connect the SSD first', 409)
+                    d.rpc.call('torrent-start', {'ids': [tid]})
+                elif action == 'pause':
+                    d.rpc.call('torrent-stop', {'ids': [tid]})
+                    d.set_setting('blocked_torrents', [x for x in d.get_setting('blocked_torrents', []) if x != tid])
+                elif action == 'remove':
+                    d.rpc.call('torrent-remove', {'ids': [tid], 'delete-local-data': False})
+                    d.set_setting('blocked_torrents', [x for x in d.get_setting('blocked_torrents', []) if x != tid])
+                elif action == 'files':
+                    count = len(items[0].get('files', []))
+                    wanted = data.get('wanted', [])
+                    if not count:
+                        raise APIError('Metadata is not available yet. Start the torrent briefly, then reopen Files.')
+                    if not isinstance(wanted, list) or any(type(i) is not int or i < 0 or i >= count for i in wanted):
+                        raise APIError('Invalid file selection')
+                    unwanted = [i for i in range(count) if i not in wanted]
+                    args = {'ids': [tid]}
+                    # Empty lists mean ALL in Transmission, so omit them instead.
+                    if wanted:
+                        args['files-wanted'] = wanted
+                    if unwanted:
+                        args['files-unwanted'] = unwanted
+                    d.rpc.call('torrent-set', args)
+                elif action == 'trackers':
+                    urls=data.get('trackers',[])
+                    if not isinstance(urls,list) or not 1<=len(urls)<=30:raise APIError('Provide 1–30 tracker URLs')
+                    for url in urls:
+                        if not isinstance(url,str) or len(url)>2000 or any(ord(c)<32 for c in url):raise APIError('Invalid tracker URL')
+                        parsed=urllib.parse.urlsplit(url)
+                        if parsed.scheme not in ('http','https','udp') or not parsed.hostname or parsed.username or parsed.password:raise APIError('Use HTTP, HTTPS or UDP trackers')
+                        validate_url(urllib.parse.urlunsplit(('https',parsed.netloc,parsed.path,parsed.query,'')))
+                    d.rpc.call('torrent-set',{'ids':[tid],'trackerAdd':list(dict.fromkeys(urls))})
+                elif action == 'announce':
+                    d.rpc.call('torrent-reannounce',{'ids':[tid]})
+                elif action == 'verify':
+                    if not d.storage()['ready'] or d.get_setting('hold', False):
+                        raise APIError('Connect the SSD and resume the queue first', 409)
+                    d.rpc.call('torrent-verify', {'ids': [tid]})
+                else:
+                    raise APIError('Unknown torrent action')
         else:
             raise APIError('Not found', 404)
         self.reply({'ok': True})

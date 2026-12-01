@@ -220,3 +220,6 @@ body.dark #toast[data-type=warning]{--toast-bg:#40331b;--toast-ink:#ffe1a0;--toa
 .board-toolbar #retryAll{flex:none;white-space:nowrap}
 
 .queue-actions{display:flex;align-items:center;gap:10px;min-width:0}.queue-actions .search{flex:1;min-width:0;width:auto!important;margin:0!important}.queue-actions .search input{min-width:0;width:100%}
+
+.torrent-toolbar{display:flex;flex-wrap:wrap;gap:8px}.torrent-toolbar button{white-space:normal}
+@media(max-width:760px){.torrent-toolbar{width:100%}.torrent-toolbar button{flex:1;min-width:0}}

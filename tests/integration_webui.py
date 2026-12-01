@@ -606,6 +606,25 @@ with sync_playwright() as pw:
                 assert (old_folder/'preserved.bin').read_bytes()==b'old torrent data'
                 no_overflow(page);screenshot(page,'torrent-batch-mobile-dark')
                 page.locator('#torrentDialog [data-close]').click()
+                torrent_rows.clear()
+                complete={'hashString':'a'*40,'name':'Complete','downloadDir':str(old_folder),
+                          'status':0,'percentDone':1,'metadataPercentComplete':1,'totalSize':16,
+                          'haveValid':16,'leftUntilDone':0,'error':0}
+                torrent_rows['a'*40]=complete
+                torrent_rows['b'*40]=dict(complete,hashString='b'*40,status=6)
+                page.evaluate('() => hideToast()')
+                page.locator('#removeCompletedTorrents').click()
+                expect(page.locator('#messageText')).to_contain_text('Downloaded files stay')
+                page.locator('#messageCancel').click()
+                assert len(torrent_rows)==2
+                page.locator('#removeCompletedTorrents').click()
+                page.locator('#messageAccept').click()
+                expect(page.locator('#toast')).to_contain_text('Removed 1 completed')
+                assert set(torrent_rows)=={'b'*40}
+                assert removals[-1]=={'ids':['a'*40],'delete-local-data':False}
+                assert (old_folder/'preserved.bin').read_bytes()==b'old torrent data'
+                expect(page.locator('#removeCompletedTorrents')).to_be_enabled()
+                no_overflow(page)
             finally:desk.rpc.call=original_rpc
             assert not errors,errors
             # One click retries all failed pages even with an active search.

@@ -387,6 +387,12 @@ document.addEventListener('click',event=>{
     if(el.dataset.jobFolder!==undefined){$$('dialog[open]').forEach(closeDialog);filePath=el.dataset.jobFolder;await setPage('files');}
     if(el.dataset.detail)await showDetail(el.dataset.detail);
     if(el.dataset.job){if(el.dataset.action==='remove'&&!await uiMessage('Remove this item from the queue? Its transfer will stop. Downloaded files stay on the SSD.',{title:'Remove download',accept:'Remove',danger:true}))return;await api('job/action',{id:el.dataset.job,action:el.dataset.action});if($('#detailDialog').open)closeDialog($('#detailDialog'));await refresh();}
+    if(el.id==='removeCompletedTorrents'){
+      if(!await uiMessage('Remove fully downloaded, stopped torrent entries? Downloaded files stay. Downloading, queued, checking, seeding and automatically held torrents are skipped.',{title:'Remove completed torrents',accept:'Remove entries'}))return;
+      el.disabled=true;el.textContent='Removing…';
+      try{const result=await api('torrents/remove-completed',{confirm:true});toast(result.removed?`Removed ${result.removed} completed torrent entries. Files kept.`:'No eligible completed torrents to remove.');await refresh();}
+      finally{el.disabled=false;el.textContent='Remove completed';}
+    }
     if(el.dataset.torrent){if(el.dataset.action==='remove'&&!await uiMessage('Remove this torrent from the queue? Downloaded files will stay on the SSD.'))return;await api('torrent/action',{id:el.dataset.torrent,action:el.dataset.action});toast('Torrent updated.');await refresh();}
     if(el.dataset.torrentFiles)await showTorrentFiles(el.dataset.torrentFiles);
     if(el.dataset.cookie){cookieSlot=el.dataset.cookie;$('#cookieFile').click();}

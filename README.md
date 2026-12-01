@@ -8,6 +8,8 @@ Queue webpage links from your phone or computer. Zedair finds and downloads the 
 
 ## What changed in v2.3.6
 
+- **Torrents → Remove completed** removes fully downloaded, stopped torrent entries while keeping files. Active, queued, checking, incomplete, errored and automatically held torrents are skipped. The server checks current Transmission state before removal.
+
 - Completed web requests now close their HTTP connection, freeing the bounded worker slots instead of keeping them reserved for idle browser connections. Idle request headers expire after 5 seconds; upload/body timeouts remain 30 seconds. Capacity exhaustion returns HTTP 503 with a retry hint and a rate-limited journal notice. Normal client disconnects no longer produce misleading tracebacks.
 - If the web page is unreachable while SSH works, check the laptop's **current** LAN IP (`hostname -I`) and test `curl --max-time 10 -I http://127.0.0.1:8787/`. A changed DHCP address makes an old IP bookmark fail. Reserve the laptop's address in the router for a stable IP. `zed.local` uses Avahi/mDNS; the optional port-80 forwarder is `zedair-local.socket` / `zedair-local.service`. A separate nginx listener cannot also bind port 80. These network issues are distinct from application capacity; this update does not change network settings or reboot the machine.
 
