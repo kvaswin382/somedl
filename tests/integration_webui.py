@@ -163,7 +163,7 @@ with sync_playwright() as pw:
             no_overflow(page);screenshot(page,'queue-desktop')
             page.locator('[data-page=settings]').click()
             slider=page.locator('#settingsForm [name=simultaneous_downloads]')
-            expect(slider).to_have_attribute('min','1');expect(slider).to_have_attribute('max','20');expect(slider).to_have_attribute('step','1')
+            expect(slider).to_have_attribute('min','1');expect(slider).to_have_attribute('max','50');expect(slider).to_have_attribute('step','1')
             slider.focus();slider.press('Home');slider.press('ArrowRight');slider.press('ArrowRight')
             expect(page.locator('#settingsSaveStatus')).to_have_text('Saved automatically')
             assert desk.get_setting('simultaneous_downloads')==3

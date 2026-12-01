@@ -288,7 +288,7 @@ class Desk:
 
     def settings(self):
         values={k: self.get_setting(k, v) for k, v in DEFAULTS.items()}
-        values['simultaneous_downloads']=max(1,min(20,int(values['simultaneous_downloads'])))
+        values['simultaneous_downloads']=max(1,min(engine_settings.RANGES['simultaneous_downloads'][1],int(values['simultaneous_downloads'])))
         return values
 
     def platform_settings(self):
@@ -771,7 +771,7 @@ class Desk:
 
     def enforce_media_limit(self):
         with self.lock:
-            limit=max(1,min(20,int(self.get_setting('simultaneous_downloads',1))))
+            limit=max(1,min(engine_settings.RANGES['simultaneous_downloads'][1],int(self.get_setting('simultaneous_downloads',1))))
             active=sorted((self.job(jid) for jid in self.workers),key=lambda j:(j['position'],j['created'],j['id']))
             running=[j for j in active if j['status']=='running']
             for job in running[limit:]:

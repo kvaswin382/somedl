@@ -35,9 +35,9 @@ class HighlightTests(unittest.TestCase):
 class SettingsTests(unittest.TestCase):
     def test_concurrency_range_matches_ui_schema(self):
         self.assertEqual(engine_settings.DEFAULTS['simultaneous_downloads'],1)
-        self.assertEqual(engine_settings.schema()['simultaneous_downloads'],{'min':1,'max':20,'step':1})
-        for n in range(1,21):self.assertEqual(engine_settings.checked({'simultaneous_downloads':n})['simultaneous_downloads'],n)
-        for n in (0,21,1.5,True):
+        self.assertEqual(engine_settings.schema()['simultaneous_downloads'],{'min':1,'max':50,'step':1})
+        for n in range(1,51):self.assertEqual(engine_settings.checked({'simultaneous_downloads':n})['simultaneous_downloads'],n)
+        for n in (0,51,1.5,True):
             with self.assertRaises(ValueError):engine_settings.checked({'simultaneous_downloads':n})
     def test_alert_limits_are_nonzero_and_validated(self):
         for key in engine_settings.RANGES:

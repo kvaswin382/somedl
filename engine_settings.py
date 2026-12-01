@@ -14,7 +14,7 @@ DEFAULTS = {
     'tracker_domains':'doubleclick.net,google-analytics.com,googlesyndication.com,exoclick.com,popads.net',
 }
 RANGES = {'torrent_peers_global':(10,1000), 'torrent_peers_per_torrent':(10,150),
-          'torrent_memory_mib':(128,1536), 'torrent_concurrency':(1,20), 'browser_memory_wait':(10,600), 'simultaneous_downloads':(1,20), 'browser_timeout':(20,180), 'browser_settle':(2,15),
+          'torrent_memory_mib':(128,1536), 'torrent_concurrency':(1,20), 'browser_memory_wait':(10,600), 'simultaneous_downloads':(1,50), 'browser_timeout':(20,180), 'browser_settle':(2,15),
           'browser_min_memory_mib':(200,1000), 'browser_max_frames':(1,32), 'browser_candidates':(20,300),
           'refresh_attempts':(0,5), 'http_timeout':(10,90),
           'alert_cpu_percent':(50,99), 'alert_ram_percent':(50,99), 'alert_disk_percent':(70,99),
