@@ -28,6 +28,7 @@ import time
 import queue
 import datetime
 import engine_settings
+from web_session import available_memory
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -180,6 +181,8 @@ class Desk:
         self.mount = Path(config['mount']).resolve()
         self.root = self.mount / 'Zedair'
         self.lock = threading.RLock()
+        self.media_launches={}
+        self.queue_resource_notice=''
         self.db = sqlite3.connect(self.state / 'desk.sqlite3', check_same_thread=False)
         self.db.row_factory = sqlite3.Row
         self.db.executescript('''
@@ -785,6 +788,15 @@ class Desk:
             # Exiting and preparing workers still own their slots until cleanup.
             available=limit-len(self.workers)
             if available<=0:return
+            stamp=time.monotonic()
+            self.media_launches={jid:t for jid,t in self.media_launches.items() if jid in self.workers and stamp-t<10}
+            headroom=available_memory(include_high=True)
+            reserve=self.get_setting('download_reserve_mib',128)*1024**2
+            worker_budget=self.get_setting('download_worker_mib',160)*1024**2
+            slots=max(0,(headroom-reserve)//worker_budget-len(self.media_launches))
+            self.queue_resource_notice='' if slots>0 else 'New downloads are waiting for memory headroom. Active downloads can finish; the queue resumes automatically.'
+            available=min(available,slots)
+            if available<=0:return
             rows=self.rows("SELECT * FROM jobs WHERE status IN ('queued','retry','blocked') AND next_try<=? ORDER BY position",(now(),))
             for row in rows:
                 if available<=0:break
@@ -795,6 +807,7 @@ class Desk:
                 if key in ('instagram','facebook') and any(platforms.platform_for(r['url'])==key for r in running):continue
                 thread=threading.Thread(target=self.run_job,args=(row,),daemon=True)
                 self.workers[row['id']]=thread
+                self.media_launches[row['id']]=stamp
                 thread.start();available-=1
 
     def media_loop(self):
@@ -913,7 +926,7 @@ class Desk:
         for job in jobs:
             job.update(self.live_progress(job['id']))
             job.pop('last_error', None)
-        return {'storage': self.storage(), 'jobs': jobs, 'torrents': self.torrents,
+        return {'queue_resource_notice':self.queue_resource_notice,'storage': self.storage(), 'jobs': jobs, 'torrents': self.torrents,
                 'torrent_error': self.torrent_error, 'telegram_result':self.get_setting('telegram_last_result',{}), 'settings_schema':engine_settings.schema(), 'settings': {**self.settings(),'telegram_bot_token':'','telegram_token_set':bool(self.get_setting('telegram_bot_token',''))}, 'speedtest': self.speedtest.snapshot(),
                 'cookies': {s: (self.state / ('cookies-' + s + '.txt')).exists() for s in COOKIE_SLOTS},
                 'platforms': self.platform_settings(), 'cookie_status': {s: platforms.cookie_status(self.state,s) for s in COOKIE_SLOTS},

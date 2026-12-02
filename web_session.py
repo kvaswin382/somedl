@@ -61,7 +61,7 @@ def forget(state,slot):
                 path.unlink(missing_ok=True)
 
 
-def available_memory():
+def available_memory(include_high=False):
     try:
         values={r.split(':')[0]:int(r.split()[1])*1024 for r in Path('/proc/meminfo').read_text().splitlines() if r.split()[1].isdigit()}
         available=values.get('MemAvailable',0)
@@ -71,8 +71,22 @@ def available_memory():
             base=Path('/sys/fs/cgroup')/rel.lstrip('/')
             while base.is_relative_to(Path('/sys/fs/cgroup')):
                 try:
-                    maximum=(base/'memory.max').read_text().strip()
-                    if maximum!='max':available=min(available,max(0,int(maximum)-int((base/'memory.current').read_text())))
+                    used=int((base/'memory.current').read_text())
+                    if include_high:
+                        # Account for swapped-out workers too, but do not let clean
+                        # reclaimable file cache permanently stall an idle queue.
+                        try:
+                            stats=dict(line.split() for line in (base/'memory.stat').read_text().splitlines())
+                            clean=max(0,int(stats.get('inactive_file',0))-int(stats.get('file_dirty',0))-int(stats.get('file_writeback',0)))
+                            used=max(0,used-clean)
+                        except (OSError,ValueError):pass
+                        try:used+=int((base/'memory.swap.current').read_text())
+                        except (OSError,ValueError):pass
+                    for limit in (('memory.high','memory.max') if include_high else ('memory.max',)):
+                        try:
+                            maximum=(base/limit).read_text().strip()
+                            if maximum!='max':available=min(available,max(0,int(maximum)-used))
+                        except OSError:pass
                 except OSError:pass
                 if base==Path('/sys/fs/cgroup'):break
                 base=base.parent

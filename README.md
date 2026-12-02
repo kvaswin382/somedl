@@ -8,6 +8,8 @@ Queue webpage links from your phone or computer. Zedair finds and downloads the 
 
 ## What changed in v2.3.7
 
+- New downloads wait for host/service memory headroom, including the service’s soft limit and swapped worker memory. Short-lived launch reservations prevent a burst of 50 engines before memory readings catch up. Settings exposes the reserve and startup budget; active jobs are allowed to finish. The queue explains when it is waiting.
+
 - Startup displays a loading/recovery screen even if JavaScript fails to load. Read requests time out after 15 seconds, and failed startup retries with a bounded delay. Mutating requests are never automatically replayed. This prevents an indefinitely blank startup screen; it cannot repair an unreachable Ethernet/Wi-Fi connection.
 
 ## Previous changes (v2.3.6)

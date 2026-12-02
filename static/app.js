@@ -144,8 +144,8 @@ function renderOverview(){
   $('#statFree').textContent=s.storage.total?bytes(s.storage.free):'Offline';
   $('#storageCaption').textContent=s.storage.total?`free of ${bytes(s.storage.total)} · Zedair/`:'SSD not mounted';
   $('#diskFill').style.width=s.storage.total?100*(1-s.storage.free/s.storage.total)+'%':'0%';
-  $('#storageAlert').hidden=s.storage.ready&&!s.settings.hold;
-  $('#storageAlert').textContent=s.settings.hold?'Queue is held. Active transfers are stopping; resume when you are ready.':s.storage.reason;
+  $('#storageAlert').hidden=s.storage.ready&&!s.settings.hold&&!s.queue_resource_notice;
+  $('#storageAlert').textContent=s.settings.hold?'Queue is held. Active transfers are stopping; resume when you are ready.':s.storage.reason||s.queue_resource_notice||'';
   $('#holdBtn').textContent=s.settings.hold?'▶ Resume queue':'Ⅱ Hold queue';
 }
 function renderJobs(fast=false){
@@ -649,6 +649,8 @@ for(const dialog of $$('dialog')){
 }
 const settingGroups={
   transferControls:[
+    ['download_reserve_mib','Memory headroom to keep','MiB','New downloads wait when host or service memory is low.'],
+    ['download_worker_mib','Memory budget per new download','MiB','Startup estimate, not a process memory limit. Higher values launch fewer jobs at once.'],
     ['simultaneous_downloads','Concurrent downloads','jobs','Website downloads. Reducing this limit safely returns excess jobs to the queue. Browser extraction stays one at a time; torrents have a separate limit.'],
     ['reserve_gib','Keep SSD space free','GiB','Pause new downloads before the SSD fills up.'],
     ['media_kib','Website speed limit','speed','Per active website download; 0 means unlimited.'],
