@@ -50,6 +50,23 @@ with sync_playwright() as pw:
         site=Server(('127.0.0.1',0),Handler);site.desk=desk
         thread=threading.Thread(target=site.serve_forever,daemon=True);thread.start()
         try:
+            # A failed script must leave a readable recovery page, not a blank body.
+            recovery=browser.new_page()
+            recovery.route('**/app.js',lambda route:route.abort())
+            recovery.route('**/extras.js',lambda route:route.abort())
+            recovery.goto(f'http://127.0.0.1:{site.server_port}')
+            expect(recovery.locator('#startup')).to_be_visible()
+            expect(recovery.get_by_role('link',name='Reload page')).to_be_visible()
+            recovery.close()
+            # A hung initial auth read times out and reconnects without a reload.
+            recovery=browser.new_page();hung=[]
+            recovery.route('**/api/auth',lambda route:hung.append(route))
+            recovery.goto(f'http://127.0.0.1:{site.server_port}')
+            expect(recovery.locator('#startupMessage')).to_contain_text('15 seconds',timeout=18000)
+            recovery.unroute('**/api/auth')
+            expect(recovery.locator('#auth')).to_be_visible(timeout=12000)
+            expect(recovery.locator('#startup')).to_be_hidden()
+            recovery.close()
             page=browser.new_page(viewport={'width':1360,'height':940});errors=[];page.on('pageerror',lambda e:errors.append(str(e)))
             icon_requests=[];failed_icons=set()
             def favicon(route):
@@ -62,8 +79,16 @@ with sync_playwright() as pw:
             page.locator('#authForm [name=setup_key]').fill('fixture-setup')
             page.locator('#authForm [name=username]').fill('fixture')
             page.locator('#authForm [name=password]').fill('fixture-password-long')
-            page.locator('#authSubmit').click();expect(page.locator('#shell')).to_be_visible()
-            expect(page.locator('#appVersion')).to_have_text('v2.3.6')
+            initial_states=[]
+            def initial_state(route):
+                initial_states.append(True)
+                if len(initial_states)==1:route.fulfill(status=503,body='Busy')
+                else:route.continue_()
+            page.route('**/api/state',initial_state)
+            page.locator('#authSubmit').click();expect(page.locator('#shell')).to_be_visible(timeout=12000)
+            expect(page.locator('#startup')).to_be_hidden()
+            page.unroute('**/api/state',initial_state)
+            expect(page.locator('#appVersion')).to_have_text('v2.3.7')
             original_theme(page)
             # Toasts stay at the top and above nested modal backdrops, without stealing focus.
             for width,dark in [(1360,False),(1360,True),(390,False),(390,True)]:

@@ -1,12 +1,16 @@
 # Zedair Download Desk
 
-**v2.3.6** · Ubuntu 24.04 · Python 3.12 · Built for a 2 GB headless laptop + USB SSD
+**v2.3.7** · Ubuntu 24.04 · Python 3.12 · Built for a 2 GB headless laptop + USB SSD
 
 Queue webpage links from your phone or computer. Zedair finds and downloads the media on the laptop, even after you close the browser.
 
 [Install](#first-installation) · [Upgrade](#upgrade-an-existing-installation) · [Use](#everyday-use) · [Telegram](#telegram) · [Troubleshoot](#troubleshooting) · [Detailed guides](#guides)
 
-## What changed in v2.3.6
+## What changed in v2.3.7
+
+- Startup displays a loading/recovery screen even if JavaScript fails to load. Read requests time out after 15 seconds, and failed startup retries with a bounded delay. Mutating requests are never automatically replayed. This prevents an indefinitely blank startup screen; it cannot repair an unreachable Ethernet/Wi-Fi connection.
+
+## Previous changes (v2.3.6)
 
 - **Torrents → Remove completed** removes fully downloaded, stopped torrent entries while keeping files. Active, queued, checking, incomplete, errored and automatically held torrents are skipped. The server checks current Transmission state before removal.
 

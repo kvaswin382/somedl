@@ -56,10 +56,26 @@ function toast(text,type='success'){
 }
 $('#toastClose').onclick=hideToast;
 async function api(path, data, options={}){
-  const response=await fetch('/api/'+path,{signal:options.signal,method:data===undefined?'GET':'POST',cache:'no-store',headers:data===undefined?{}:{'Content-Type':'application/json','X-Zedair-CSRF':csrf},body:data===undefined?undefined:JSON.stringify(data)});
-  const result=await response.json();
-  if(!response.ok){ if(response.status===401&&!path.startsWith('login')) await showAuth(); throw new Error(result.error||'Request failed'); }
-  return result;
+  // Bound read requests so a stalled connection cannot freeze startup/polling.
+  // Never retry mutations: a lost response does not mean the operation failed.
+  const controller=new AbortController(),read=data===undefined;
+  const relay=()=>controller.abort(options.signal?.reason);
+  if(options.signal?.aborted)relay();else options.signal?.addEventListener('abort',relay,{once:true});
+  const deadline=read?setTimeout(()=>controller.abort(),15000):null;
+  try{
+    const response=await fetch('/api/'+path,{signal:controller.signal,method:read?'GET':'POST',cache:'no-store',headers:read?{}:{'Content-Type':'application/json','X-Zedair-CSRF':csrf},body:read?undefined:JSON.stringify(data)});
+    let result;
+    try{result=await response.json();}catch(error){
+      if(controller.signal.aborted)throw error;
+      throw new Error(response.status===503?'Laptop is busy. Retrying shortly.':'Server returned an unreadable response (HTTP '+response.status+').');
+    }
+    if(!response.ok){if(response.status===401&&!path.startsWith('login')&&path!=='auth')await showAuth();throw new Error(result.error||'Request failed (HTTP '+response.status+').');}
+    return result;
+  }catch(error){
+    if(controller.signal.aborted&&!options.signal?.aborted)throw new Error('Laptop did not respond within 15 seconds. Check its network connection.');
+    throw error;
+  }finally{clearTimeout(deadline);options.signal?.removeEventListener('abort',relay);}
+
 }
 async function action(fn){ try{await fn();}catch(error){toast(error.message,'error');} }
 function openDialog(id){const dialog=$('#'+id);for(const form of $$('form',dialog))form.noValidate=true; if(!dialog.open)dialog.showModal();toastDialogs=toastDialogs.filter(d=>d!==dialog);toastDialogs.push(dialog);raiseToast();}
@@ -84,8 +100,14 @@ function join(...parts){return parts.filter(Boolean).join('/');}
 async function showAuth(){
   clearTimeout(timer);
   const auth=await api('auth'); csrf=auth.csrf;
-  $('#auth').hidden=auth.authenticated; $('#shell').hidden=!auth.authenticated;
-  if(auth.authenticated){$('#identity').textContent='Signed in as '+auth.username;await refresh(); return;}
+  $('#auth').hidden=auth.authenticated;
+  if(auth.authenticated){
+    $('#identity').textContent='Signed in as '+auth.username;
+    if(!await refresh()){if(!state)$('#shell').hidden=true;throw new Error('Could not load download status. Retrying shortly.');}
+    $('#shell').hidden=false;$('#startup').hidden=true;
+    clearTimeout(timer);timer=setTimeout(()=>refresh(true),4000);return;
+  }
+  $('#shell').hidden=true;$('#startup').hidden=true;
   $('#setupLabel').hidden=!auth.setup; $('#authForm').dataset.setup=String(auth.setup);
   $('#authTitle').textContent=auth.setup?'Make this desk yours.':'Welcome back.';
   $('#authEyebrow').textContent=auth.setup?'FIRST-TIME SETUP':'PRIVATE ACCESS';
@@ -101,11 +123,12 @@ async function refresh(tick=false){
     if(tick&&!document.hidden&&page==='queue'&&state?.jobs.some(j=>j.status==='running')&&Date.now()-lastFullRefresh<4000){
       const progress=await api('progress');
       const old=state.jobs.filter(j=>j.status==='running').map(j=>j.id).sort().join(',');
-      if(progress.jobs.map(j=>j.id).sort().join(',')===old){for(const live of progress.jobs)Object.assign(state.jobs.find(j=>j.id===live.id),live);renderJobs(true);renderOverview();return;}
+      if(progress.jobs.map(j=>j.id).sort().join(',')===old){for(const live of progress.jobs)Object.assign(state.jobs.find(j=>j.id===live.id),live);renderJobs(true);renderOverview();return true;}
     }
     const initial=!state;state=await api('state');lastFullRefresh=Date.now(); $('#connection').textContent='● Connected';$('#connection').classList.remove('offline');
     renderOverview(); if(initial&&page!=='queue')await setPage(page); if(page==='queue')renderJobs(); if(page==='torrents')renderTorrents(); if(page==='speed')renderSpeed(); if(page==='tools')renderProfileJobs(); if(page==='settings'&&settingsTab==='system'&&!document.hidden)await renderSystem();
-  }catch(error){$('#connection').textContent='● Reconnecting';$('#connection').classList.add('offline');}
+    return true;
+  }catch(error){$('#connection').textContent='● Reconnecting';$('#connection').classList.add('offline');$('#connection').title=error.message;return false;}
   finally{busy=false;if(!$('#shell').hidden)timer=setTimeout(()=>refresh(true),document.hidden?15000:page==='queue'&&state?.jobs.some(j=>j.status==='running')?1000:4000);}
 }
 function renderOverview(){
@@ -276,7 +299,7 @@ async function showTorrentFiles(id){
   appendTorrentTrackers(torrent,id);
   openDialog('detailDialog');
 }
-$('#authForm').addEventListener('submit',async event=>{event.preventDefault();const form=event.target;const button=$('button[type=submit]',form);button.disabled=true;$('#authError').textContent='';try{const data=Object.fromEntries(new FormData(form));await api(form.dataset.setup==='true'?'setup':'login',data);form.reset();await showAuth();}catch(error){$('#authError').textContent=error.message;}finally{button.disabled=false;}});
+$('#authForm').addEventListener('submit',async event=>{event.preventDefault();const form=event.target;const button=$('button[type=submit]',form);button.disabled=true;$('#authError').textContent='';try{const data=Object.fromEntries(new FormData(form));await api(form.dataset.setup==='true'?'setup':'login',data);form.reset();await showAuth();}catch(error){$('#authError').textContent=error.message;if($('#auth').hidden&&!state)startDesk();}finally{button.disabled=false;}});
 $('#downloadForm').addEventListener('submit',event=>{event.preventDefault();action(async()=>{const form=event.target,data=Object.fromEntries(new FormData(form));data.urls=cleanLinks(data.urls);data.filename=form.filename.value.trim();data.folder_selected=form.folder_selected.checked;data.browser_fallback=form.browser_fallback.checked;data.playlist=form.playlist.checked;data.subtitles=form.subtitles.checked;const result=await api('jobs',data);closeDialog($('#downloadDialog'));form.urls.value='';updateLinkCount();toast(`${result.ids.length} download(s) queued${result.skipped?`; ${result.skipped} duplicate(s) skipped`:''}.`);await refresh();});});
 let torrentBatchBusy=false;
 const torrentFileInput=$('#torrentForm [name=torrent]');
@@ -401,7 +424,16 @@ document.addEventListener('click',event=>{
 });
 document.addEventListener('submit',event=>{if(event.target.id==='torrentFilesForm'){event.preventDefault();action(async()=>{const wanted=$$('input:checked',event.target).map(i=>Number(i.value));await api('torrent/action',{id:event.target.dataset.id,action:'files',wanted});closeDialog($('#detailDialog'));toast('File selection saved.');});}});
 document.addEventListener('visibilitychange',()=>{if(!document.hidden&&!$('#shell').hidden)refresh();});
-showAuth().catch(error=>{$('#auth').hidden=false;$('#authError').textContent='Cannot connect to the laptop: '+error.message;});
+let startupRetry=null,startupFailures=0;
+async function startDesk(){
+  clearTimeout(startupRetry);
+  try{await showAuth();startupFailures=0;}
+  catch(error){
+    $('#startup').hidden=false;$('#startupMessage').textContent='Cannot load Zedair: '+error.message;
+    startupRetry=setTimeout(startDesk,Math.min(30000,5000*++startupFailures));
+  }
+}
+startDesk();
 
 document.addEventListener('submit',event=>{
   if(event.target.id==='platformForm'){
