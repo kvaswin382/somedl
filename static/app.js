@@ -149,7 +149,7 @@ function renderOverview(){
   $('#holdBtn').textContent=s.settings.hold?'▶ Resume queue':'Ⅱ Hold queue';
 }
 function renderJobs(fast=false){
-  $('#pauseAll').hidden=filter!=='active';$('#clearWaiting').hidden=filter!=='waiting';$('#retryAll').hidden=filter!=='error';
+  $('#pauseAll').hidden=filter!=='active';$('#clearWaiting').hidden=filter!=='waiting';$('#startAll').hidden=filter!=='waiting';$('#retryAll').hidden=filter!=='error';
   if(fast){for(const j of state.jobs.filter(j=>j.status==='running')){const node=$('[data-progress-job="'+j.id+'"]');if(!node)continue;const percent=Math.max(0,Math.min(100,Number(j.progress)||0));$('.job-title',node).textContent=j.name;$('.engine-badge',node).textContent=engineName(j);$('.job-state span:last-child',node).textContent=j.profile_mode?'Working…':percent.toFixed(1)+'%';$('.progress i',node).style.width=percent+'%';$('.job-speed',node).textContent=j.profile_mode?`${j.items||0} files this job · ${j.profile_mode} · total unknown`:transferInfo(j);}return;}
 
   const query=$('#searchJobs').value.trim().toLowerCase();
@@ -588,6 +588,11 @@ $('#pauseAll').onclick=()=>action(async()=>{
   const button=$('#pauseAll');if(button.disabled)return;button.disabled=true;button.textContent='Pausing…';
   try{const r=await api('jobs/pause-all',{});toast(r.count?`${r.count} active download(s) pausing.`:'No active downloads to pause.');await refresh();}
   finally{button.disabled=false;button.textContent='Pause All';}
+});
+$('#startAll').onclick=()=>action(async()=>{
+  const button=$('#startAll');if(button.disabled)return;button.disabled=true;button.textContent='Starting…';
+  try{const r=await api('jobs/start-all',{});toast((r.count?`${r.count} paused download(s) queued to resume.`:'No paused downloads ready to resume.')+(r.skipped?` ${r.skipped} still stopping; try again shortly.`:'')+(r.held?' Queue is held; release Hold queue to start transfers.':''),r.skipped||r.held?'warning':'success');await refresh();}
+  finally{button.disabled=false;button.textContent='Start All';}
 });
 $('#clearWaiting').onclick=()=>action(async()=>{
   const button=$('#clearWaiting');if(button.disabled)return;

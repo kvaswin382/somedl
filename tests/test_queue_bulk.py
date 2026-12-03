@@ -38,3 +38,21 @@ class BulkQueueTests(Fixture):
             self.assertEqual(job['remove_requested'],1)
             self.assertEqual(job['status'],'cancelled')
         finally:self.desk.workers.clear()
+
+    def test_start_only_paused_preserves_partial_files_attempts_and_hold(self):
+        jobs=self.prepare();self.desk.set_setting('hold',True)
+        file=self.desk.root/'partial.part';file.write_bytes(b'partial')
+        result=self.desk.queue_bulk_action('start-all',{})
+        self.assertEqual(result['count'],1);self.assertTrue(result['held'])
+        for status,jid in jobs.items():
+            self.assertEqual(self.desk.job(jid)['status'],'queued' if status=='paused' else status)
+            self.assertEqual(self.desk.job(jid)['attempts'],3)
+        self.assertEqual(file.read_bytes(),b'partial')
+
+    def test_start_skips_paused_worker_still_stopping(self):
+        jobs=self.prepare();self.desk.workers[jobs['paused']]=object()
+        try:
+            result=self.desk.queue_bulk_action('start-all',{})
+            self.assertEqual(result['count'],0);self.assertEqual(result['skipped'],1)
+            self.assertEqual(self.desk.job(jobs['paused'])['status'],'paused')
+        finally:self.desk.workers.clear()

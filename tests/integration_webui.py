@@ -88,7 +88,7 @@ with sync_playwright() as pw:
             page.locator('#authSubmit').click();expect(page.locator('#shell')).to_be_visible(timeout=12000)
             expect(page.locator('#startup')).to_be_hidden()
             page.unroute('**/api/state',initial_state)
-            expect(page.locator('#appVersion')).to_have_text('v2.3.8')
+            expect(page.locator('#appVersion')).to_have_text('v2.3.9')
             original_theme(page)
             # Toasts stay at the top and above nested modal backdrops, without stealing focus.
             for width,dark in [(1360,False),(1360,True),(390,False),(390,True)]:
@@ -683,6 +683,13 @@ with sync_playwright() as pw:
             assert desk.job(failed_ids[0])['status']=='paused'
             page.locator('[data-filter=waiting]').click()
             expect(page.locator('#pauseAll')).to_be_hidden()
+            expect(page.locator('#startAll')).to_be_visible()
+            page.locator('#startAll').click()
+            expect(page.locator('#toast')).to_contain_text('queued to resume')
+            assert desk.job(failed_ids[0])['status']=='queued'
+            assert desk.job(failed_ids[0])['attempts']==3
+            assert desk.get_setting('hold') is True
+            desk.update_job(failed_ids[0],status='paused')
             page.locator('#clearWaiting').click()
             expect(page.locator('#messageText')).to_contain_text('partial files will stay')
             page.locator('#messageCancel').click()

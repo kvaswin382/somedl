@@ -504,16 +504,21 @@ class Desk:
             except ProcessLookupError:pass
 
     def queue_bulk_action(self, action, data):
-        if action not in ('pause-all','clear-waiting'):
+        if action not in ('pause-all','start-all','clear-waiting'):
             raise APIError('Unknown bulk queue action')
         if action=='clear-waiting' and data.get('confirm') is not True:
             raise APIError('Confirm clearing all waiting queue entries')
-        statuses=('running',) if action=='pause-all' else ('queued','retry','blocked','paused')
+        statuses=('running',) if action=='pause-all' else ('paused',) if action=='start-all' else ('queued','retry','blocked','paused')
         with self.lock:
             placeholders=','.join('?' for _ in statuses)
             rows=self.rows(f'SELECT id FROM jobs WHERE remove_requested=0 AND status IN ({placeholders})',statuses)
-            for row in rows:self.job_action(row['id'],'pause' if action=='pause-all' else 'remove')
-        return {'ok':True,'count':len(rows)}
+            count=skipped=0
+            for row in rows:
+                if action=='start-all' and (row['id'] in self.workers or row['id'] in self.processes):
+                    skipped+=1;continue
+                self.job_action(row['id'],{'pause-all':'pause','start-all':'resume','clear-waiting':'remove'}[action])
+                count+=1
+        return {'ok':True,'count':count,'skipped':skipped,'held':self.get_setting('hold',False)}
 
     def job_action(self, jid, action):
         with self.lock:
@@ -942,7 +947,7 @@ class Desk:
                 'torrent_error': self.torrent_error, 'telegram_result':self.get_setting('telegram_last_result',{}), 'settings_schema':engine_settings.schema(), 'settings': {**self.settings(),'telegram_bot_token':'','telegram_token_set':bool(self.get_setting('telegram_bot_token',''))}, 'speedtest': self.speedtest.snapshot(),
                 'cookies': {s: (self.state / ('cookies-' + s + '.txt')).exists() for s in COOKIE_SLOTS},
                 'platforms': self.platform_settings(), 'cookie_status': {s: platforms.cookie_status(self.state,s) for s in COOKIE_SLOTS},
-                'engine_versions':self.engine_versions,'uptime': int(now()-self.started), 'version': '2.3.8', 'tools': {'facebook_browser': profiles.browser_ready(), 'local_url': 'http://zed.local', 'local_enabled': Path('/etc/zedair/local-address-enabled').exists()}, 'session_days': DAYS}
+                'engine_versions':self.engine_versions,'uptime': int(now()-self.started), 'version': '2.3.9', 'tools': {'facebook_browser': profiles.browser_ready(), 'local_url': 'http://zed.local', 'local_enabled': Path('/etc/zedair/local-address-enabled').exists()}, 'session_days': DAYS}
 
     def add_stories(self,data):
         from instagram_story import target
@@ -1587,7 +1592,7 @@ class Handler(BaseHTTPRequestHandler):
             if 'torrent_memory_mib' in values and values['torrent_memory_mib']!=prior_memory:
                 result=subprocess.run(['/usr/bin/systemctl','--no-ask-password','start','--no-block','zedair-memory.service'],capture_output=True,text=True,timeout=10)
                 if result.returncode:raise APIError('Setting saved but systemd limit could not be applied. Run upgrade.sh to install memory controls.')
-        elif path in ('/api/jobs/pause-all','/api/jobs/clear-waiting'):
+        elif path in ('/api/jobs/pause-all','/api/jobs/start-all','/api/jobs/clear-waiting'):
             self.reply(d.queue_bulk_action(path.rsplit('/',1)[1],data));return
         elif path == '/api/jobs/retry-all':
             retried=skipped=0
