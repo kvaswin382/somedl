@@ -88,7 +88,7 @@ with sync_playwright() as pw:
             page.locator('#authSubmit').click();expect(page.locator('#shell')).to_be_visible(timeout=12000)
             expect(page.locator('#startup')).to_be_hidden()
             page.unroute('**/api/state',initial_state)
-            expect(page.locator('#appVersion')).to_have_text('v2.3.7')
+            expect(page.locator('#appVersion')).to_have_text('v2.3.8')
             original_theme(page)
             # Toasts stay at the top and above nested modal backdrops, without stealing focus.
             for width,dark in [(1360,False),(1360,True),(390,False),(390,True)]:

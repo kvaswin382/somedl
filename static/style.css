@@ -217,7 +217,7 @@ body.dark #toast[data-type=warning]{--toast-bg:#40331b;--toast-ink:#ffe1a0;--toa
 
 .engine-command{margin-top:8px;min-width:0}.engine-command summary{font-size:12px;cursor:pointer;color:var(--blue)}.engine-command .command{white-space:pre-wrap;word-break:break-word;max-width:100%;font-size:12px}.engine-command[open]{margin-bottom:12px}
 
-.board-toolbar #retryAll{flex:none;white-space:nowrap}
+.board-toolbar .queue-actions>button{flex:none;white-space:nowrap}
 
 .queue-actions{display:flex;align-items:center;gap:10px;min-width:0}.queue-actions .search{flex:1;min-width:0;width:auto!important;margin:0!important}.queue-actions .search input{min-width:0;width:100%}
 
