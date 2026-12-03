@@ -146,7 +146,7 @@ def build_command(job, dest, cookie, settings, state):
             '--newline', '--progress', '--no-colors', '--windows-filenames', '--trim-filenames', '160',
             '--embed-thumbnail', '--convert-thumbnails', 'jpg',
             '--continue', '--write-info-json', '--no-overwrites', '--retries', '3', '--fragment-retries', '3',
-            '--socket-timeout', str(settings.get('http_timeout',30)), '--concurrent-fragments', '1', '--format-sort', 'res,fps,vbr,abr',
+            '--socket-timeout', str(settings.get('http_timeout',30)), '--concurrent-fragments', '1', '--format-sort', 'res,fps,vcodec:h264,vbr,abr',
             '--progress-delta', '1', '--progress-template',
             'download:ZEDPROG %(progress)j', '--print', 'before_dl:ZEDTITLE %(title)s',
             '--no-simulate', '-f', fmt, '-P', str(dest), '-P', f'temp:{dest}',
