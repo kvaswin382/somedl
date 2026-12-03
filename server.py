@@ -694,6 +694,8 @@ class Desk:
             reader = threading.Thread(target=self.consume, args=(process.stdout, jid), daemon=True)
             reader.start()
             started=time.monotonic()
+            import os as _os
+            last_size=-1
             while process.poll() is None:
                 if self.stop.wait(1):
                     self.stop_process(jid)
@@ -703,8 +705,16 @@ class Desk:
                 if fresh['status'] != 'running':
                     self.stop_process(jid)
                     return
+                try:
+                    with _os.scandir(dest) as entries:
+                        size=sum(e.stat().st_size for e in entries if e.is_file())
+                except OSError:
+                    size=last_size
+                if size!=last_size:
+                    last_size=size
+                    self.live.setdefault(jid,{})['activity']=time.monotonic()
                 if time.monotonic()-self.live.get(jid,{}).get('activity',started)>900:
-                    self.stop_process(jid);raise APIError('Worker produced no output for 15 minutes; process stopped and partial files kept')
+                    self.stop_process(jid);raise APIError('Worker produced no output or file growth for 15 minutes; process stopped and partial files kept')
                 disk = self.storage()
                 if self.get_setting('hold', False) or not disk['ready']:
                     self.stop_process(jid)
