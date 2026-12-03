@@ -212,12 +212,16 @@ with sync_playwright() as pw:
             assert page.locator('[data-settings-tab=general]').evaluate('(el) => getComputedStyle(el).color')=='rgb(32, 33, 37)'
             screenshot(page,'settings-desktop-dark')
             page.locator('#themeBtn').click()
-            # Deliberately open Settings before the initial state arrives.
+            # Keep recovery visible until initial state arrives, then open Settings.
             pending=[];page.route('**/api/state',lambda route:pending.append(route))
-            page.reload();expect(page.locator('#shell')).to_be_visible()
-            page.locator('[data-page=settings]').click()
+            with page.expect_request('**/api/state'):
+                page.reload()
+            expect(page.locator('#startup')).to_be_visible()
+            expect(page.locator('#shell')).to_be_hidden()
             assert pending, 'Initial status request was not intercepted'
             pending[-1].fulfill(json=desk.snapshot());page.unroute('**/api/state')
+            expect(page.locator('#shell')).to_be_visible()
+            page.locator('[data-page=settings]').click()
             expect(page.locator('#settingsForm [name=simultaneous_downloads]')).to_have_value('3')
             expect(page.locator('#settingsForm [name=torrent_peers_global]')).to_have_value('1000')
             expect(page.locator('#settingsForm [name=torrent_peers_per_torrent]')).to_have_value('150')
@@ -667,6 +671,27 @@ with sync_playwright() as pw:
             assert all(desk.job(jid)['status']=='queued' and desk.job(jid)['attempts']==3 and desk.job(jid)['restart_pending']==1 for jid in failed_ids)
             assert desk.get_setting('hold') is True
             expect(page.locator('#retryAll')).to_be_enabled()
+            page.locator('#searchJobs').fill('')
+            desk.update_job(failed_ids[0],status='running')
+            page.evaluate('() => refresh()')
+            page.locator('[data-filter=active]').click()
+            expect(page.locator('#pauseAll')).to_be_visible()
+            expect(page.locator('#retryAll')).to_be_hidden()
+            expect(page.locator('#clearWaiting')).to_be_hidden()
+            page.locator('#pauseAll').click()
+            expect(page.locator('#toast')).to_contain_text('pausing')
+            assert desk.job(failed_ids[0])['status']=='paused'
+            page.locator('[data-filter=waiting]').click()
+            expect(page.locator('#pauseAll')).to_be_hidden()
+            page.locator('#clearWaiting').click()
+            expect(page.locator('#messageText')).to_contain_text('partial files will stay')
+            page.locator('#messageCancel').click()
+            assert desk.job(failed_ids[0])['status']=='paused'
+            page.locator('#clearWaiting').click();page.locator('#messageAccept').click()
+            expect(page.locator('#toast')).to_contain_text('Files kept')
+            assert not desk.rows("SELECT id FROM jobs WHERE status IN ('queued','retry','blocked','paused') AND remove_requested=0")
+            page.locator('[data-filter=all]').click()
+            expect(page.locator('#pauseAll')).to_be_hidden();expect(page.locator('#clearWaiting')).to_be_hidden();expect(page.locator('#retryAll')).to_be_hidden()
             no_overflow(page);assert not errors,errors
             print('PASS: original blue/neutral light and dark palettes, centered settings, border-free slider tracks and compact engine rows verified; real UI verified default MP4, live link count, stable single favicon, range autosave 1–20 step 1, masked token, release-aware engine cards, usage chart, exact highlight share, backdrop dismissal and mobile/dark layouts without overflow.')
         finally:

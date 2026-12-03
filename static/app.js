@@ -149,6 +149,7 @@ function renderOverview(){
   $('#holdBtn').textContent=s.settings.hold?'▶ Resume queue':'Ⅱ Hold queue';
 }
 function renderJobs(fast=false){
+  $('#pauseAll').hidden=filter!=='active';$('#clearWaiting').hidden=filter!=='waiting';$('#retryAll').hidden=filter!=='error';
   if(fast){for(const j of state.jobs.filter(j=>j.status==='running')){const node=$('[data-progress-job="'+j.id+'"]');if(!node)continue;const percent=Math.max(0,Math.min(100,Number(j.progress)||0));$('.job-title',node).textContent=j.name;$('.engine-badge',node).textContent=engineName(j);$('.job-state span:last-child',node).textContent=j.profile_mode?'Working…':percent.toFixed(1)+'%';$('.progress i',node).style.width=percent+'%';$('.job-speed',node).textContent=j.profile_mode?`${j.items||0} files this job · ${j.profile_mode} · total unknown`:transferInfo(j);}return;}
 
   const query=$('#searchJobs').value.trim().toLowerCase();
@@ -583,6 +584,18 @@ for(const form of $$('form'))form.noValidate=true;
 document.addEventListener('submit',event=>{const form=event.target;form.noValidate=true;if(!form.checkValidity()){event.preventDefault();event.stopImmediatePropagation();const field=$(':invalid',form);toast(field?.validationMessage||'Check the form fields.','warning');field?.focus();}},true);
 
 // Maintenance uses the same authenticated, CSRF-protected API as other settings.
+$('#pauseAll').onclick=()=>action(async()=>{
+  const button=$('#pauseAll');if(button.disabled)return;button.disabled=true;button.textContent='Pausing…';
+  try{const r=await api('jobs/pause-all',{});toast(r.count?`${r.count} active download(s) pausing.`:'No active downloads to pause.');await refresh();}
+  finally{button.disabled=false;button.textContent='Pause All';}
+});
+$('#clearWaiting').onclick=()=>action(async()=>{
+  const button=$('#clearWaiting');if(button.disabled)return;
+  if(!await uiMessage('Remove ALL waiting queue entries, including paused downloads and scheduled retries, across every page and search? Downloaded and partial files will stay. Active, failed and finished downloads are not removed.',{title:'Clear waiting queue',accept:'Clear All',danger:true}))return;
+  button.disabled=true;button.textContent='Clearing…';
+  try{const r=await api('jobs/clear-waiting',{confirm:true});toast(r.count?`${r.count} waiting queue entries removed. Files kept.`:'No waiting downloads to clear.');await refresh();}
+  finally{button.disabled=false;button.textContent='Clear All';}
+});
 $('#retryAll').onclick=()=>action(async()=>{const button=$('#retryAll');if(button.disabled)return;button.disabled=true;button.textContent='Queuing retries…';try{const r=await api('jobs/retry-all',{});toast((r.retried?`${r.retried} failed download${r.retried===1?'':'s'} queued for retry.`:'No failed downloads to retry.')+(r.skipped?` ${r.skipped} still stopping; retry again shortly.`:''),r.skipped?'warning':r.retried?'success':'info');await refresh();}finally{button.disabled=false;button.textContent='Retry all failed';}});
 $('#queuePrev').onclick=()=>{queueOffset=Math.max(0,queueOffset-queuePageSize);renderJobs();};
 $('#queueNext').onclick=()=>{queueOffset+=queuePageSize;renderJobs();};

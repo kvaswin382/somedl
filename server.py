@@ -503,6 +503,18 @@ class Desk:
                 except ProcessLookupError:pass
             except ProcessLookupError:pass
 
+    def queue_bulk_action(self, action, data):
+        if action not in ('pause-all','clear-waiting'):
+            raise APIError('Unknown bulk queue action')
+        if action=='clear-waiting' and data.get('confirm') is not True:
+            raise APIError('Confirm clearing all waiting queue entries')
+        statuses=('running',) if action=='pause-all' else ('queued','retry','blocked','paused')
+        with self.lock:
+            placeholders=','.join('?' for _ in statuses)
+            rows=self.rows(f'SELECT id FROM jobs WHERE remove_requested=0 AND status IN ({placeholders})',statuses)
+            for row in rows:self.job_action(row['id'],'pause' if action=='pause-all' else 'remove')
+        return {'ok':True,'count':len(rows)}
+
     def job_action(self, jid, action):
         with self.lock:
             job = self.job(jid)
@@ -1575,6 +1587,8 @@ class Handler(BaseHTTPRequestHandler):
             if 'torrent_memory_mib' in values and values['torrent_memory_mib']!=prior_memory:
                 result=subprocess.run(['/usr/bin/systemctl','--no-ask-password','start','--no-block','zedair-memory.service'],capture_output=True,text=True,timeout=10)
                 if result.returncode:raise APIError('Setting saved but systemd limit could not be applied. Run upgrade.sh to install memory controls.')
+        elif path in ('/api/jobs/pause-all','/api/jobs/clear-waiting'):
+            self.reply(d.queue_bulk_action(path.rsplit('/',1)[1],data));return
         elif path == '/api/jobs/retry-all':
             retried=skipped=0
             with d.lock:
