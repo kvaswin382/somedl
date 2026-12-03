@@ -520,6 +520,27 @@ class Desk:
                 count+=1
         return {'ok':True,'count':count,'skipped':skipped,'held':self.get_setting('hold',False)}
 
+    def selected_queue_action(self, data):
+        action=data.get('action');ids=data.get('ids')
+        eligible={'pause':('running','queued','retry','blocked'), 'start':('paused',),
+                  'retry':('error','retry','cancelled'), 'first':('queued','retry','blocked','paused'),
+                  'remove':('running','queued','retry','blocked','paused','error','done','cancelled')}
+        if not isinstance(action,str) or action not in eligible:raise APIError('Unknown selected queue action')
+        if not isinstance(ids,list) or not 1<=len(ids)<=500 or any(not isinstance(j,str) or not j or len(j)>100 for j in ids):
+            raise APIError('Select between 1 and 500 queue entries')
+        if action=='remove' and data.get('confirm') is not True:raise APIError('Confirm removing selected queue entries')
+        count=skipped=0
+        with self.lock:
+            for jid in dict.fromkeys(ids):
+                rows=self.rows('SELECT status,remove_requested FROM jobs WHERE id=?',(jid,))
+                if not rows or rows[0]['remove_requested'] or rows[0]['status'] not in eligible[action]:
+                    skipped+=1;continue
+                if action in ('start','retry') and (jid in self.workers or jid in self.processes or jid==self.current):
+                    skipped+=1;continue
+                self.job_action(jid,'resume' if action=='start' else action)
+                count+=1
+        return {'ok':True,'count':count,'skipped':skipped,'held':self.get_setting('hold',False)}
+
     def job_action(self, jid, action):
         with self.lock:
             job = self.job(jid)
@@ -957,7 +978,7 @@ class Desk:
                 'torrent_error': self.torrent_error, 'telegram_result':self.get_setting('telegram_last_result',{}), 'settings_schema':engine_settings.schema(), 'settings': {**self.settings(),'telegram_bot_token':'','telegram_token_set':bool(self.get_setting('telegram_bot_token',''))}, 'speedtest': self.speedtest.snapshot(),
                 'cookies': {s: (self.state / ('cookies-' + s + '.txt')).exists() for s in COOKIE_SLOTS},
                 'platforms': self.platform_settings(), 'cookie_status': {s: platforms.cookie_status(self.state,s) for s in COOKIE_SLOTS},
-                'engine_versions':self.engine_versions,'uptime': int(now()-self.started), 'version': '2.3.9', 'tools': {'facebook_browser': profiles.browser_ready(), 'local_url': 'http://zed.local', 'local_enabled': Path('/etc/zedair/local-address-enabled').exists()}, 'session_days': DAYS}
+                'engine_versions':self.engine_versions,'uptime': int(now()-self.started), 'version': '2.3.10', 'tools': {'facebook_browser': profiles.browser_ready(), 'local_url': 'http://zed.local', 'local_enabled': Path('/etc/zedair/local-address-enabled').exists()}, 'session_days': DAYS}
 
     def add_stories(self,data):
         from instagram_story import target
@@ -1602,6 +1623,8 @@ class Handler(BaseHTTPRequestHandler):
             if 'torrent_memory_mib' in values and values['torrent_memory_mib']!=prior_memory:
                 result=subprocess.run(['/usr/bin/systemctl','--no-ask-password','start','--no-block','zedair-memory.service'],capture_output=True,text=True,timeout=10)
                 if result.returncode:raise APIError('Setting saved but systemd limit could not be applied. Run upgrade.sh to install memory controls.')
+        elif path=='/api/jobs/selected':
+            self.reply(d.selected_queue_action(data));return
         elif path in ('/api/jobs/pause-all','/api/jobs/start-all','/api/jobs/clear-waiting'):
             self.reply(d.queue_bulk_action(path.rsplit('/',1)[1],data));return
         elif path == '/api/jobs/retry-all':

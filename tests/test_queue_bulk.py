@@ -56,3 +56,47 @@ class BulkQueueTests(Fixture):
             self.assertEqual(result['count'],0);self.assertEqual(result['skipped'],1)
             self.assertEqual(self.desk.job(jobs['paused'])['status'],'paused')
         finally:self.desk.workers.clear()
+
+    def test_selected_actions_only_touch_eligible_selected_entries(self):
+        jobs=self.prepare()
+        result=self.desk.selected_queue_action({'action':'pause','ids':[jobs['running'],jobs['running'],jobs['done'],'missing']})
+        self.assertEqual((result['count'],result['skipped']),(1,2))
+        self.assertEqual(self.desk.job(jobs['queued'])['status'],'queued')
+        self.assertEqual(self.desk.job(jobs['done'])['status'],'done')
+        self.desk.set_setting('hold',True)
+        result=self.desk.selected_queue_action({'action':'start','ids':[jobs['running'],jobs['paused'],jobs['error']]})
+        self.assertEqual((result['count'],result['skipped']),(2,1));self.assertTrue(result['held'])
+        self.assertEqual(self.desk.job(jobs['paused'])['attempts'],3)
+        self.assertEqual(self.desk.job(jobs['error'])['status'],'error')
+
+    def test_selected_retry_is_fresh_and_skips_stopping_worker(self):
+        jobs=self.prepare();self.desk.workers[jobs['retry']]=object()
+        try:
+            result=self.desk.selected_queue_action({'action':'retry','ids':[jobs['error'],jobs['retry'],jobs['done']]})
+            self.assertEqual((result['count'],result['skipped']),(1,2))
+            self.assertEqual(self.desk.job(jobs['error'])['restart_pending'],1)
+            self.assertEqual(self.desk.job(jobs['error'])['attempts'],3)
+        finally:self.desk.workers.clear()
+
+    def test_selected_remove_confirmation_and_files(self):
+        jobs=self.prepare();file=self.desk.root/'keep.mp4';file.write_bytes(b'keep')
+        data={'action':'remove','ids':[jobs['done'],jobs['paused']]}
+        with self.assertRaises(APIError):self.desk.selected_queue_action(data)
+        data['confirm']=True
+        self.assertEqual(self.desk.selected_queue_action(data)['count'],2)
+        self.assertEqual(len(self.desk.rows('SELECT id FROM jobs')),6)
+        self.assertEqual(file.read_bytes(),b'keep')
+
+    def test_selected_validation_before_any_mutation(self):
+        jobs=self.prepare()
+        for ids in (None,[],[jobs['running'],123],['x']*501):
+            with self.assertRaises(APIError):self.desk.selected_queue_action({'action':'pause','ids':ids})
+        self.assertEqual(self.desk.job(jobs['running'])['status'],'running')
+        with self.assertRaises(APIError):self.desk.selected_queue_action({'action':'oops','ids':[jobs['running']]})
+
+    def test_selected_priority_does_not_resume_paused(self):
+        jobs=self.prepare();old=self.desk.job(jobs['paused'])['position']
+        result=self.desk.selected_queue_action({'action':'first','ids':[jobs['paused'],jobs['done']]})
+        self.assertEqual((result['count'],result['skipped']),(1,1))
+        self.assertEqual(self.desk.job(jobs['paused'])['status'],'paused')
+        self.assertLess(self.desk.job(jobs['paused'])['position'],old)

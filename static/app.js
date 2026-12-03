@@ -11,6 +11,7 @@ if(![24,50,100].includes(filePageSize))filePageSize=24;
 let lastFullRefresh=0;
 let queueOffset=0,queuePageSize=Number(localStorage.getItem('zedair-queue-page-size'))||10;
 if(![10,25,50].includes(queuePageSize))queuePageSize=10;
+const selectedJobs=new Set();let visibleQueueIds=[],queueBulkBusy=false;
 const selectedFiles=new Map();let organizeItems=[];
 let previewPath='',previewKind='',previewRequest=0,previewBusy=false;
 let fileView=localStorage.getItem('zedair-file-view')==='grid'?'grid':'list',fileOffset=0,fileEntries=[],fileTotal=0,fileRequest=0,loadedFilePath=null;
@@ -148,6 +149,33 @@ function renderOverview(){
   $('#storageAlert').textContent=s.settings.hold?'Queue is held. Active transfers are stopping; resume when you are ready.':s.storage.reason||s.queue_resource_notice||'';
   $('#holdBtn').textContent=s.settings.hold?'▶ Resume queue':'Ⅱ Hold queue';
 }
+function updateQueueSelection(){
+  const jobs=state.jobs.filter(j=>selectedJobs.has(j.id));
+  $('#queueSelectionCount').textContent=selectedJobs.size+' selected';
+  $('#clearQueueSelection').hidden=!selectedJobs.size;
+  $('#selectedQueueActions').hidden=selectedJobs.size<2;
+  const check=$('#selectQueuePage'),n=visibleQueueIds.filter(id=>selectedJobs.has(id)).length;
+  check.checked=!!n&&n===visibleQueueIds.length;check.indeterminate=n>0&&n<visibleQueueIds.length;check.disabled=!visibleQueueIds.length||queueBulkBusy;
+  const allowed={pause:['running','queued','retry','blocked'],start:['paused'],retry:['error','retry','cancelled'],first:['queued','retry','blocked','paused']};
+  for(const button of $$('[data-queue-bulk]'))button.disabled=queueBulkBusy||!jobs.some(j=>button.dataset.queueBulk==='remove'||allowed[button.dataset.queueBulk].includes(j.status));
+  for(const input of $$('[data-select-job]')){input.checked=selectedJobs.has(input.dataset.selectJob);input.disabled=queueBulkBusy;input.closest('.job').classList.toggle('queue-selected',input.checked);}
+}
+$('#selectQueuePage').onchange=event=>{for(const id of visibleQueueIds)event.target.checked?selectedJobs.add(id):selectedJobs.delete(id);updateQueueSelection();};
+$('#clearQueueSelection').onclick=()=>{selectedJobs.clear();updateQueueSelection();};
+document.addEventListener('change',event=>{const id=event.target.dataset.selectJob;if(id){event.target.checked?selectedJobs.add(id):selectedJobs.delete(id);updateQueueSelection();}});
+async function selectedQueueAction(actionName){
+  if(queueBulkBusy||selectedJobs.size<2)return;
+  const ids=[...selectedJobs];
+  if(ids.length>500)throw Error('Select no more than 500 queue entries at a time.');
+  queueBulkBusy=true;updateQueueSelection();
+  try{
+    if(actionName==='remove'&&!await uiMessage(`Remove ${ids.length} selected queue entries? Active transfers will stop. Downloaded and partial files will stay.`,{title:'Delete selected entries',accept:'Delete entries',danger:true}))return;
+    const r=await api('jobs/selected',{ids,action:actionName,confirm:actionName==='remove'});
+    for(const id of ids)selectedJobs.delete(id);
+    toast(`${r.count} queue item(s) updated.`+(r.skipped?` ${r.skipped} skipped because their state changed or the action does not apply.`:'')+(r.held&&['start','retry'].includes(actionName)?' Queue is held; release Hold queue to start transfers.':''),r.skipped||r.held&&['start','retry'].includes(actionName)?'warning':'success');
+    await refresh();
+  }finally{queueBulkBusy=false;updateQueueSelection();}
+}
 function renderJobs(fast=false){
   $('#pauseAll').hidden=filter!=='active';$('#clearWaiting').hidden=filter!=='waiting';$('#startAll').hidden=filter!=='waiting';$('#retryAll').hidden=filter!=='error';
   if(fast){for(const j of state.jobs.filter(j=>j.status==='running')){const node=$('[data-progress-job="'+j.id+'"]');if(!node)continue;const percent=Math.max(0,Math.min(100,Number(j.progress)||0));$('.job-title',node).textContent=j.name;$('.engine-badge',node).textContent=engineName(j);$('.job-state span:last-child',node).textContent=j.profile_mode?'Working…':percent.toFixed(1)+'%';$('.progress i',node).style.width=percent+'%';$('.job-speed',node).textContent=j.profile_mode?`${j.items||0} files this job · ${j.profile_mode} · total unknown`:transferInfo(j);}return;}
@@ -155,16 +183,18 @@ function renderJobs(fast=false){
   const query=$('#searchJobs').value.trim().toLowerCase();
   for(const b of $$('[data-filter]')){const count=state.jobs.filter(j=>jobMatches(j,b.dataset.filter)).length;const label={all:'All',active:'Active',waiting:'Waiting',error:'Attention',done:'Finished'}[b.dataset.filter];b.innerHTML=label+(count?`<span class="tab-count">${count}</span>`:'');}
   const jobs=state.jobs.filter(j=>(!query||`${j.name} ${j.url} ${j.folder}`.toLowerCase().includes(query))&&(filter==='all'||(filter==='active'&&j.status==='running')||(filter==='waiting'&&['queued','retry','blocked','paused'].includes(j.status))||(filter==='error'&&j.status==='error')||(filter==='done'&&['done','cancelled'].includes(j.status))));
-  if(!jobs.length){$('#queuePageLabel').textContent='0 of 0';$('#queuePrev').disabled=true;$('#queueNext').disabled=true;$('#jobs').innerHTML=empty('↙',state.jobs.length?'No matches here.':'No downloads yet.',state.jobs.length?'Try another filter or search.':'Add a link to start downloading.',state.jobs.length?'':'<button class="secondary" data-open="downloadDialog">＋ Add download</button>');return;}
+  const eligibleIds=new Set(jobs.map(j=>j.id));for(const id of selectedJobs)if(!eligibleIds.has(id))selectedJobs.delete(id);
+  if(!jobs.length){visibleQueueIds=[];updateQueueSelection();$('#queuePageLabel').textContent='0 of 0';$('#queuePrev').disabled=true;$('#queueNext').disabled=true;$('#jobs').innerHTML=empty('↙',state.jobs.length?'No matches here.':'No downloads yet.',state.jobs.length?'Try another filter or search.':'Add a link to start downloading.',state.jobs.length?'':'<button class="secondary" data-open="downloadDialog">＋ Add download</button>');return;}
   if(queueOffset>=jobs.length)queueOffset=Math.max(0,Math.floor((jobs.length-1)/queuePageSize)*queuePageSize);
   $('#queuePrev').disabled=queueOffset===0;$('#queueNext').disabled=queueOffset+queuePageSize>=jobs.length;$('#queuePageSize').value=queuePageSize;$('#queuePageLabel').textContent=`${queueOffset+1}–${Math.min(queueOffset+queuePageSize,jobs.length)} of ${jobs.length}`;
+  visibleQueueIds=jobs.slice(queueOffset,queueOffset+queuePageSize).map(j=>j.id);
   const rowsHTML=jobs.slice(queueOffset,queueOffset+queuePageSize).map(j=>{
     const active=['queued','running','retry','blocked'].includes(j.status);
     const info=j.profile_mode?`${j.items||0} files this job · ${j.profile_mode} · ${j.status==='running'?'total unknown':labels[j.status]||j.status}`:j.status==='running'?transferInfo(j):j.status==='retry'?`Retry in ${eta(Math.max(1,j.next_try-Date.now()/1000))}`:j.status==='done'?(j.remote?'On '+j.remote+':':'On the SSD'):`Attempt ${j.attempts} · ${engineName(j)}`;
     const percent=Math.max(0,Math.min(100,Number(j.progress)||0));
-    return `<article class="job" data-progress-job="${j.id}"><div class="source-icon ${E(j.kind)}"><img class="queue-favicon" src="/api/favicon?id=${j.id}" alt=""><span class="source-fallback" aria-hidden="true">${symbols[j.kind]||'↙'}</span></div><div class="job-info"><span class="job-title" title="${E(j.name)}">${E(j.name)}</span><div class="job-meta" title="${E(shortFolder(j))}">${E(shortFolder(j))}</div><span class="engine-badge">${E(engineName(j))}</span>${j.status==='error'?`<span class="attention-note">${E(j.detail)}</span>`:''}</div><div class="job-progress"><div class="job-state"><span class="pill ${E(j.status)}">${E(labels[j.status]||j.status)}</span><span>${j.status==='running'?(j.profile_mode?'Working…':percent.toFixed(1)+'%'):''}</span></div><div class="progress"><i style="width:${percent}%"></i></div><div class="job-speed">${E(info)}</div></div><div class="job-controls">${active?button('Ⅱ','Pause',`data-job="${j.id}" data-action="pause"`):j.status!=='done'?button('▶','Resume / retry',`data-job="${j.id}" data-action="retry"`):button('▤','Open destination',`data-job-folder="${E(join(j.folder,j.subdir))}"`)}${button('⋯','Details and log',`data-detail="${j.id}"`)}${button('×','Remove from queue',`data-job="${j.id}" data-action="remove"`)}</div></article>`;
+    return `<article class="job" data-progress-job="${j.id}"><div class="queue-select-icon"><input type="checkbox" data-select-job="${j.id}" aria-label="Select ${E(j.name)}"><div class="source-icon ${E(j.kind)}"><img class="queue-favicon" src="/api/favicon?id=${j.id}" alt=""><span class="source-fallback" aria-hidden="true">${symbols[j.kind]||'↙'}</span></div></div><div class="job-info"><span class="job-title" title="${E(j.name)}">${E(j.name)}</span><div class="job-meta" title="${E(shortFolder(j))}">${E(shortFolder(j))}</div><span class="engine-badge">${E(engineName(j))}</span>${j.status==='error'?`<span class="attention-note">${E(j.detail)}</span>`:''}</div><div class="job-progress"><div class="job-state"><span class="pill ${E(j.status)}">${E(labels[j.status]||j.status)}</span><span>${j.status==='running'?(j.profile_mode?'Working…':percent.toFixed(1)+'%'):''}</span></div><div class="progress"><i style="width:${percent}%"></i></div><div class="job-speed">${E(info)}</div></div><div class="job-controls">${active?button('Ⅱ','Pause',`data-job="${j.id}" data-action="pause"`):j.status!=='done'?button('▶','Resume / retry',`data-job="${j.id}" data-action="retry"`):button('▤','Open destination',`data-job-folder="${E(join(j.folder,j.subdir))}"`)}${button('⋯','Details and log',`data-detail="${j.id}"`)}${button('×','Remove from queue',`data-job="${j.id}" data-action="remove"`)}</div></article>`;
   }).join('');
-  reconcileJobs(rowsHTML);
+  reconcileJobs(rowsHTML);updateQueueSelection();
 }
 function renderTorrents(){
   $('#torrentAlert').hidden=!state.torrent_error;$('#torrentAlert').textContent=state.torrent_error;
@@ -381,7 +411,7 @@ $('#unplugBtn').onclick=()=>action(async()=>{await api('hold',{hold:true});await
 $('#logoutBtn').onclick=()=>action(async()=>{await api('logout',{});await showAuth();});
 $('#themeBtn').onclick=()=>{document.body.classList.toggle('dark');localStorage.setItem('zedair-theme',document.body.classList.contains('dark')?'dark':'light');};
 if(localStorage.getItem('zedair-theme')==='dark')document.body.classList.add('dark');
-$('#searchJobs').addEventListener('input',()=>{queueOffset=0;renderJobs();});
+$('#searchJobs').addEventListener('input',()=>{selectedJobs.clear();queueOffset=0;renderJobs();});
 $('#clearHistory').onclick=()=>action(async()=>{if(!await uiMessage('Clear completed and cancelled jobs from history? Downloaded files will stay on the SSD.'))return;await api('history/clear',{});await refresh();});
 $('#cookieFile').addEventListener('change',event=>action(async()=>{const file=event.target.files[0];if(!file)return;if(file.size>1024*1024)throw Error('Cookie file must be smaller than 1 MiB.');await api('cookies',{slot:cookieSlot,content:await file.text()});event.target.value='';await refresh();renderSettings();toast('Cookie file imported. It will be used by new download attempts.');}));
 document.addEventListener('click',event=>{
@@ -404,7 +434,8 @@ document.addEventListener('click',event=>{
     if(el.dataset.close!==undefined)closeDialog(el.closest('dialog'));
     if(el.dataset.open)openDialog(el.dataset.open);
     if(el.dataset.page)await setPage(el.dataset.page);
-    if(el.dataset.filter){queueOffset=0;filter=el.dataset.filter;$$('[data-filter]').forEach(b=>b.classList.toggle('selected',b===el));renderJobs();}
+    if(el.dataset.queueBulk)await selectedQueueAction(el.dataset.queueBulk);
+    if(el.dataset.filter){selectedJobs.clear();queueOffset=0;filter=el.dataset.filter;$$('[data-filter]').forEach(b=>b.classList.toggle('selected',b===el));renderJobs();}
     if(el.dataset.browse){folderTarget=el.dataset.browse;folderPath=$('#'+folderTarget+' [name=folder]').value.trim();try{await loadFolders();}catch(_){folderPath='';await loadFolders();}openDialog('folderDialog');}
     if(el.dataset.folder!==undefined){folderPath=el.dataset.folder;await loadFolders();}
     if(el.dataset.fileFolder!==undefined){await fileNavigate(el.dataset.fileFolder);}

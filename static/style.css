@@ -227,3 +227,11 @@ body.dark #toast[data-type=warning]{--toast-bg:#40331b;--toast-ink:#ffe1a0;--toa
 .queue-actions .queue-pause{background:#f59e0b;color:#1f2937;border:1px solid #d97706}.queue-actions .queue-pause:hover{background:#fbbf24}.queue-actions .queue-clear{background:#b91c1c;color:#fff;border:1px solid #b91c1c}.queue-actions .queue-clear:hover{background:#991b1b}
 
 .queue-actions .queue-start{background:#15803d;color:#fff;border-color:#15803d}.queue-actions .queue-start:hover{background:#166534;border-color:#166534}.queue-actions{flex-wrap:wrap}.queue-actions .search{flex-basis:140px}
+
+/* Selected queue actions share the existing queue button styling. */
+.queue-selection{display:flex;align-items:center;flex-wrap:wrap;gap:12px;padding:12px 24px;border-bottom:1px solid var(--line);font-size:12px;color:var(--muted)}
+.queue-selection label{display:flex;align-items:center;gap:8px;margin:0;cursor:pointer}.queue-selection .queue-actions{margin-left:auto}
+.queue-select-icon{display:flex;flex-direction:column;align-items:center;gap:8px;width:40px}
+.queue-select-icon input,.queue-selection input{width:18px;height:18px;padding:0;margin:0;accent-color:var(--blue);cursor:pointer}
+.job.queue-selected{background:var(--soft)}
+@media(max-width:760px){.queue-selection{padding:12px 16px}.queue-select-icon{width:34px}.queue-select-icon .source-icon{width:34px;height:34px}.queue-selection .queue-actions{width:100%;margin-left:0;justify-content:flex-start}}

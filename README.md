@@ -1,12 +1,16 @@
 # Zedair Download Desk
 
-**v2.3.9** · Ubuntu 24.04 · Python 3.12 · Built for a 2 GB headless laptop + USB SSD
+**v2.3.10** · Ubuntu 24.04 · Python 3.12 · Built for a 2 GB headless laptop + USB SSD
 
 Queue webpage links from your phone or computer. Zedair finds and downloads the media on the laptop, even after you close the browser.
 
 [Install](#first-installation) · [Upgrade](#upgrade-an-existing-installation) · [Use](#everyday-use) · [Telegram](#telegram) · [Troubleshoot](#troubleshooting) · [Detailed guides](#guides)
 
-## What changed in v2.3.9
+## What changed in v2.3.10
+
+Select queue entries individually or by page. Selecting two or more shows Pause, Start, Retry, Move to front and Delete controls. Delete keeps files and asks for confirmation; actions skip ineligible or stopping entries. Selection survives refreshes and pagination, and clears on tab/search changes. Includes the latest main fixes and regenerated integrity checksums.
+
+## Previous changes in v2.3.9
 
 - Waiting now has a green **Start All** button to resume paused downloads across all pages and searches. Existing partial files and attempt counts are preserved. Hold queue, concurrency and memory checks still apply; workers still stopping are reported and skipped.
 
