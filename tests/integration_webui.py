@@ -50,22 +50,23 @@ with sync_playwright() as pw:
         site=Server(('127.0.0.1',0),Handler);site.desk=desk
         thread=threading.Thread(target=site.serve_forever,daemon=True);thread.start()
         try:
-            # A failed script must leave a readable recovery page, not a blank body.
+            # Failed scripts leave the ordinary application layout, without a splash.
             recovery=browser.new_page()
-            recovery.route('**/app.js',lambda route:route.abort())
-            recovery.route('**/extras.js',lambda route:route.abort())
+            recovery.route('**/app.js*',lambda route:route.abort())
+            recovery.route('**/extras.js*',lambda route:route.abort())
             recovery.goto(f'http://127.0.0.1:{site.server_port}')
-            expect(recovery.locator('#startup')).to_be_visible()
-            expect(recovery.get_by_role('link',name='Reload page')).to_be_visible()
+            expect(recovery.locator('#startup')).to_have_count(0)
+            expect(recovery.locator('#shell')).to_be_visible()
+            assert recovery.locator('#shell').evaluate('(el)=>el.inert')
             recovery.close()
             # A hung initial auth read times out and reconnects without a reload.
             recovery=browser.new_page();hung=[]
             recovery.route('**/api/auth',lambda route:hung.append(route))
             recovery.goto(f'http://127.0.0.1:{site.server_port}')
-            expect(recovery.locator('#startupMessage')).to_contain_text('15 seconds',timeout=18000)
+            expect(recovery.locator('#toast')).to_contain_text('15 seconds',timeout=18000)
             recovery.unroute('**/api/auth')
             expect(recovery.locator('#auth')).to_be_visible(timeout=12000)
-            expect(recovery.locator('#startup')).to_be_hidden()
+            expect(recovery.locator('#startup')).to_have_count(0)
             recovery.close()
             page=browser.new_page(viewport={'width':1360,'height':940});errors=[];page.on('pageerror',lambda e:errors.append(str(e)))
             icon_requests=[];failed_icons=set()
@@ -86,9 +87,9 @@ with sync_playwright() as pw:
                 else:route.continue_()
             page.route('**/api/state',initial_state)
             page.locator('#authSubmit').click();expect(page.locator('#shell')).to_be_visible(timeout=12000)
-            expect(page.locator('#startup')).to_be_hidden()
+            expect(page.locator('#startup')).to_have_count(0)
             page.unroute('**/api/state',initial_state)
-            expect(page.locator('#appVersion')).to_have_text('v2.3.10')
+            expect(page.locator('#appVersion')).to_have_text('v2.3.11')
             original_theme(page)
             # Toasts stay at the top and above nested modal backdrops, without stealing focus.
             for width,dark in [(1360,False),(1360,True),(390,False),(390,True)]:
@@ -212,12 +213,13 @@ with sync_playwright() as pw:
             assert page.locator('[data-settings-tab=general]').evaluate('(el) => getComputedStyle(el).color')=='rgb(32, 33, 37)'
             screenshot(page,'settings-desktop-dark')
             page.locator('#themeBtn').click()
-            # Keep recovery visible until initial state arrives, then open Settings.
+            # Show the normal layout while waiting for initial state, then enable controls.
             pending=[];page.route('**/api/state',lambda route:pending.append(route))
             with page.expect_request('**/api/state'):
                 page.reload()
-            expect(page.locator('#startup')).to_be_visible()
-            expect(page.locator('#shell')).to_be_hidden()
+            expect(page.locator('#startup')).to_have_count(0)
+            expect(page.locator('#shell')).to_be_visible()
+            assert page.locator('#shell').evaluate('(el)=>el.inert')
             assert pending, 'Initial status request was not intercepted'
             pending[-1].fulfill(json=desk.snapshot());page.unroute('**/api/state')
             expect(page.locator('#shell')).to_be_visible()
@@ -333,7 +335,7 @@ with sync_playwright() as pw:
             assert not engine_posts
             page.unroute('**/api/engines?check=1')
 
-            page.route('**/api/system',lambda r:r.fulfill(json={'cpu_percent':95,'cores':4,'memory':{'total':2147483648,'used':1610612736,'available':536870912,'percent':75},'swap':{'total':0,'used':0,'percent':0},'system_disk':{'total':32000000000,'used':6400000000,'percent':20},'ssd':None,'temperature_c':83,'uptime_seconds':3600,'load':[1,1,1],'sampled_at':time.time()}))
+            page.route('**/api/system',lambda r:r.fulfill(json={'cpu_percent':95,'cores':4,'memory':{'total':2147483648,'used':1610612736,'available':536870912,'free':104857600,'buffers_cache':900000000,'percent':75},'swap':{'total':0,'used':0,'percent':0},'system_disk':{'total':32000000000,'used':6400000000,'percent':20},'ssd':None,'temperature_c':83,'uptime_seconds':3600,'load':[1,1,1],'sampled_at':time.time()}))
             page.locator('[data-settings-tab=system]').click()
             expect(page.locator('.usage-ring[data-level=critical]')).to_have_count(1)
             expect(page.locator('.usage-ring[data-level=warning]')).to_have_count(1)
@@ -656,6 +658,20 @@ with sync_playwright() as pw:
                 no_overflow(page)
             finally:desk.rpc.call=original_rpc
             assert not errors,errors
+            # Torrent details stay aligned with long file/tracker names on mobile and desktop.
+            page.route('**/api/torrent?id=layout-fixture',lambda r:r.fulfill(json={
+                'name':'A long torrent title '+('example ' * 20),'files':[{'name':'nested/'+('long-folder/'*15)+'video.mp4','length':1000,'bytesCompleted':500}],
+                'fileStats':[{'wanted':True}],'trackerStats':[{'host':'tracker.'+('long-name-'*15)+'example.org','seederCount':12,'leecherCount':3,'lastAnnounceResult':'Success'}]}))
+            page.evaluate("() => showTorrentFiles('layout-fixture')")
+            for width in (1360,390):
+                page.set_viewport_size({'width':width,'height':940})
+                expect(page.locator('#torrentFilesForm input[type=checkbox]')).to_be_visible()
+                assert page.locator('#detailDialog').evaluate('(el)=>el.scrollWidth<=el.clientWidth'), 'Torrent modal overflows'
+                assert page.locator('#torrentFilesForm input').bounding_box()['width']>=18
+                no_overflow(page)
+                screenshot(page,'torrent-details-'+str(width))
+            page.locator('#detailDialog [data-close]').click()
+            page.set_viewport_size({'width':1360,'height':940})
             # One click retries all failed pages even with an active search.
             failed_ids=desk.add_jobs({'urls':[f'https://example.com/retry-fixture-{i}' for i in range(12)]})['ids']
             for jid in failed_ids:desk.update_job(jid,status='error',attempts=3,last_error='fixture failure')
@@ -693,6 +709,8 @@ with sync_playwright() as pw:
             page.locator("#queuePageSize").select_option("10")
             # Selection survives refresh/page changes, but actions appear only for 2+ items.
             expect(page.locator('#selectedQueueActions')).to_be_hidden()
+            expect(page.locator('[data-select-job="'+failed_ids[0]+'"]')).to_be_visible()
+            assert page.locator('[data-select-job="'+failed_ids[0]+'"]').bounding_box()['height']>=20
             page.locator('[data-select-job="'+failed_ids[0]+'"]').check()
             expect(page.locator('#selectedQueueActions')).to_be_hidden()
             page.locator('[data-select-job="'+failed_ids[1]+'"]').check()

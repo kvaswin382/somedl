@@ -16,8 +16,10 @@ def memory_stats(text):
     if not total:return None,None
     available=values.get('MemAvailable',values.get('MemFree',0)+values.get('Buffers',0)+values.get('Cached',0))
     available=max(0,min(total,available));used=total-available
+    free=max(0,min(total,values.get('MemFree',0)))
+    buffers_cache=max(0,values.get('Buffers',0)+values.get('Cached',0)+values.get('SReclaimable',0))
     swap=values.get('SwapTotal',0);swap_used=max(0,min(swap,swap-values.get('SwapFree',0)))
-    return ({'total':total,'used':used,'available':available,'percent':100*used/total},
+    return ({'total':total,'used':used,'available':available,'free':free,'buffers_cache':buffers_cache,'percent':100*used/total},
             {'total':swap,'used':swap_used,'percent':100*swap_used/swap if swap else 0})
 
 

@@ -235,3 +235,18 @@ body.dark #toast[data-type=warning]{--toast-bg:#40331b;--toast-ink:#ffe1a0;--toa
 .queue-select-icon input,.queue-selection input{width:18px;height:18px;padding:0;margin:0;accent-color:var(--blue);cursor:pointer}
 .job.queue-selected{background:var(--soft)}
 @media(max-width:760px){.queue-selection{padding:12px 16px}.queue-select-icon{width:34px}.queue-select-icon .source-icon{width:34px;height:34px}.queue-selection .queue-actions{width:100%;margin-left:0;justify-content:flex-start}}
+
+.queue-item-select{display:flex;flex-direction:column;align-items:center;gap:3px;margin:0;font-size:10px;cursor:pointer;color:var(--ink)}
+.queue-item-select input,.queue-selection input{appearance:auto;-webkit-appearance:checkbox;display:block;flex:none;width:20px;height:20px;min-height:20px;border-radius:3px;opacity:1;visibility:visible}
+.queue-select-icon{flex:none;min-width:40px}
+.memory-explanation{grid-column:1/-1;color:var(--muted);font-size:12px;line-height:1.6;margin:0}
+#detailDialog.torrent-detail{width:min(820px,calc(100vw - 32px));overflow:auto}
+.torrent-detail .dialog-heading h2{min-width:0;overflow-wrap:anywhere;font-size:22px;line-height:1.35}
+.torrent-detail .dialog-heading>button{flex:none}
+.torrent-detail .torrent-files{max-height:300px;border:1px solid var(--line);border-radius:8px;padding:0 12px}
+.torrent-detail .torrent-files label{align-items:flex-start;gap:12px;padding:12px 0}
+.torrent-detail .torrent-files label:last-child{border-bottom:0}
+.torrent-detail .torrent-files input{appearance:auto;flex:none;width:18px;height:18px;min-height:18px;padding:0;margin:3px 0 0;accent-color:var(--blue)}
+.torrent-file-info{display:block;min-width:0;flex:1}.torrent-file-info strong{display:block;font-weight:550;overflow-wrap:anywhere}.torrent-file-info small{display:block;color:var(--muted);margin-top:5px}
+.torrent-trackers{border-top:1px solid var(--line);padding-top:20px;margin-top:24px}.torrent-trackers h3{margin:0 0 8px}.torrent-trackers table{width:100%;table-layout:fixed;border-collapse:collapse}.torrent-trackers th,.torrent-trackers td{text-align:left;padding:10px 8px;border-bottom:1px solid var(--line);overflow-wrap:anywhere}.torrent-trackers th:first-child{width:64%}.torrent-trackers td small{display:block;color:var(--muted);margin-top:4px}.torrent-trackers textarea{resize:vertical}.torrent-detail .dialog-footer,.torrent-detail .dialog-actions{display:flex;flex-wrap:wrap;gap:10px;justify-content:flex-end}.torrent-detail .dialog-footer button,.torrent-detail .dialog-actions button{white-space:normal}
+@media(max-width:760px){.torrent-detail .dialog-footer button,.torrent-detail .dialog-actions button{flex:1 1 160px}.torrent-trackers th:first-child{width:54%}.queue-select-icon{min-width:34px}}

@@ -1,14 +1,14 @@
 # Zedair Download Desk
 
-**v2.3.10** · Ubuntu 24.04 · Python 3.12 · Built for a 2 GB headless laptop + USB SSD
+**v2.3.11** · Ubuntu 24.04 · Python 3.12 · Built for a 2 GB headless laptop + USB SSD
 
 Queue webpage links from your phone or computer. Zedair finds and downloads the media on the laptop, even after you close the browser.
 
 [Install](#first-installation) · [Upgrade](#upgrade-an-existing-installation) · [Use](#everyday-use) · [Telegram](#telegram) · [Troubleshoot](#troubleshooting) · [Detailed guides](#guides)
 
-## What changed in v2.3.10
+## What changed in v2.3.11
 
-Select queue entries individually or by page. Selecting two or more shows Pause, Start, Retry, Move to front and Delete controls. Delete keeps files and asks for confirmation; actions skip ineligible or stopping entries. Selection survives refreshes and pagination, and clears on tab/search changes. Includes the latest main fixes and regenerated integrity checksums.
+Removed the connecting splash screen. Queue checkboxes now have visible Select labels and versioned assets prevent stale UI files after upgrades. System usage separates free RAM, available RAM and buffers/cache. Torrent file selection and tracker details have a responsive layout.
 
 ## Previous changes in v2.3.9
 
