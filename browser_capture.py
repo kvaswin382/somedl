@@ -155,12 +155,19 @@ def capture(url,jar,state,quality='best',settings=None,dest=None):
                             errors.append('request: '+type(exc).__name__);r.abort()
                     context.route('**/*',route)
                     context.route_web_socket('**/*',lambda ws:ws.close())
+                    thread_documents=[];thread_bytes=[0]
+                    thread_collection=None;thread_changed=0
                     def response(res):
                         try:
                             mime=res.headers.get('content-type','');k=kind(res.url,mime)
                             if res.status>=400:
                                 if k or res.request.resource_type=='document':errors.append(f'HTTP {res.status} {urlsplit(res.url).hostname}{urlsplit(res.url).path}')
                                 return
+                            if 'json' in mime and (urlsplit(url).hostname or '').endswith(('threads.com','threads.net')) and thread_bytes[0]<2*1024*1024:
+                                if int(res.headers.get('content-length') or 0)<=2*1024*1024:
+                                    body=res.text()
+                                    if len(body)+thread_bytes[0]<=2*1024*1024:
+                                        thread_documents.append(body);thread_bytes[0]+=len(body)
                             headers={k:v for k,v in res.request.all_headers().items() if k in ('referer','origin','user-agent','authorization')}
                             length=int(res.headers.get('content-length') or 0)
                             if k:
@@ -206,11 +213,15 @@ def capture(url,jar,state,quality='best',settings=None,dest=None):
                                     try:
                                         from media import threads_media
                                         scripts=page.locator('script[type="application/json"],script[type="application/ld+json"]').evaluate_all('(els)=>{let n=0;return els.map(e=>e.textContent).filter(t=>(n+=t.length)<2000000)}')
-                                        payload=''.join('<script type="application/json">'+v+'</script>' for v in scripts)
+                                        payload=''.join('<script type="application/json">'+v+'</script>' for v in scripts+thread_documents)
                                         entries=threads_media(payload,post[1],quality)
-                                        return {'kind':'collection','items':[{'url':u,'headers':{'referer':page.url}} for u,e in entries]},title,jar
+                                        if thread_collection is None or len(entries)>len(thread_collection):
+                                            thread_collection=entries;thread_changed=time.monotonic()
+                                        if time.monotonic()-started>=12 and time.monotonic()-thread_changed>=settings['browser_settle']:
+                                            return {'kind':'collection','items':[{'url':u,'headers':{'referer':page.url}} for u,e in thread_collection]},title,jar
                                     except ValueError:pass
                             if iteration==2:page.mouse.wheel(0,400)
+                            if thread_collection:page.wait_for_timeout(500);iteration+=1;continue
                             if candidates and time.monotonic()-started>=12 and time.monotonic()-last[0]>=settings['browser_settle']:
                                 if any(c['kind']=='manifest' for c in candidates.values()):break
                                 try:select(list(candidates.values()),active,quality);break
@@ -218,6 +229,7 @@ def capture(url,jar,state,quality='best',settings=None,dest=None):
                             page.wait_for_timeout(500);iteration+=1
                         for c in context.cookies():
                             jar.set_cookie(http.cookiejar.Cookie(0,c['name'],c['value'],None,False,c['domain'],c['domain'].startswith('.'),c['domain'].startswith('.'),c['path'],True,c['secure'],int(c['expires']) if c.get('expires',-1)>0 else None,c.get('expires',-1)<=0,None,None,{'HTTPOnly':''} if c.get('httpOnly') else {},False))
+                        if thread_collection:return {'kind':'collection','items':[{'url':u,'headers':{'referer':page.url}} for u,e in thread_collection]},title,jar
                         probe_manifests(list(candidates.values()),jar,time.monotonic()+10)
                         result=select(list(candidates.values()),active,quality)
                         # Preserve the exact browser identity used for the request.

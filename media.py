@@ -106,6 +106,8 @@ def build_command(job, dest, cookie, settings, state):
             'cache': {'file': str(dest / '.gallery-cache.sqlite3')},
             'output': {'progress': False},
         }
+        lo,hi=sorted((settings.get('instagram_media_min',90),settings.get('instagram_media_max',180)))
+        config['extractor']['instagram'].update({'sleep-request':'10-25','sleep-download':f'{lo}-{hi}','retries':1,'sleep-retries':'60-120'})
         if job.get('profile_mode'):
             config['extractor']['instagram']['max-posts'] = None
             config['extractor']['instagram']['include'] = {'posts':['photos'],'reels':['reels'],'everything':['posts','reels'],'avatar':['avatar']}[job['profile_mode']]
@@ -115,7 +117,7 @@ def build_command(job, dest, cookie, settings, state):
         if job.get('profile_mode'):
             ig=config['extractor']['instagram']
             minimum=max(10,prefs['sleep_request'])
-            ig.update({'sleep-request':f'{minimum}-{minimum+15}','sleep-download':'15-40',
+            ig.update({'sleep-request':f'{minimum}-{minimum+15}','sleep-download':f'{lo}-{hi}',
                        'sleep-retries':'60-120','sleep-429':60,'retries':1,'timeout':45,
                        'videos':False if job.get('images_only') or job['profile_mode']=='avatar' else prefs['videos']})
             config['extractor']['postprocessors']=[{'name':'metadata','mode':'json'}]
@@ -216,8 +218,13 @@ def threads_media(page, shortcode, quality='best'):
             try:stack.append(json.loads(node))
             except ValueError:pass
     found = []
+    matches.sort(key=lambda p:len(p.get('carousel_media') or []),reverse=True)
     for post in matches:
-        for item in post.get('carousel_media') or [post]:
+        carousel=post.get('carousel_media') or []
+        expected=post.get('carousel_media_count',len(carousel) or 1)
+        if isinstance(expected,int) and expected>len(carousel or [post]):continue
+        current=[]
+        for item in carousel or [post]:
             videos = item.get('video_versions') or []
             images = (item.get('image_versions2') or {}).get('candidates') or []
             candidates = videos or images
@@ -227,8 +234,8 @@ def threads_media(page, shortcode, quality='best'):
             if candidates:
                 best = max(candidates, key=lambda c: (int(c.get('width') or 0) * int(c.get('height') or 0), int(c.get('bitrate') or 0)))
                 pair = (html.unescape(best['url']), 'mp4' if videos else 'jpg')
-                if pair not in found:
-                    found.append(pair)
+                if pair not in current:current.append(pair)
+        if len(current)==len(carousel or [post]) and len(current)>len(found):found=current
     if not found:
         raise ValueError('Threads structured data did not contain media for this post; rendered-player discovery is needed (this does not establish that cookies expired).' )
     return found

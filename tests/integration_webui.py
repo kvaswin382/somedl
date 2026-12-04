@@ -54,6 +54,7 @@ with sync_playwright() as pw:
             recovery=browser.new_page()
             recovery.route('**/app.js*',lambda route:route.abort())
             recovery.route('**/extras.js*',lambda route:route.abort())
+            recovery.route('**/queue_ux.js*',lambda route:route.abort())
             recovery.goto(f'http://127.0.0.1:{site.server_port}')
             expect(recovery.locator('#startup')).to_have_count(0)
             expect(recovery.locator('#shell')).to_be_visible()
@@ -89,7 +90,7 @@ with sync_playwright() as pw:
             page.locator('#authSubmit').click();expect(page.locator('#shell')).to_be_visible(timeout=12000)
             expect(page.locator('#startup')).to_have_count(0)
             page.unroute('**/api/state',initial_state)
-            expect(page.locator('#appVersion')).to_have_text('v2.3.12')
+            expect(page.locator('#appVersion')).to_have_text('v2.4.0')
             original_theme(page)
             # Toasts stay at the top and above nested modal backdrops, without stealing focus.
             for width,dark in [(1360,False),(1360,True),(390,False),(390,True)]:
@@ -125,7 +126,7 @@ with sync_playwright() as pw:
                 assert len(set(colours))==4
                 page.locator('#toastClose').click();expect(notice).not_to_be_visible()
                 expect(page.locator('#downloadDialog')).to_be_visible()
-                page.locator('#downloadForm button[type=submit]').click()
+                page.locator('#downloadNext').click()
                 expect(notice).to_have_attribute('data-type','warning');top_notice()
                 page.evaluate('() => closeDialog(document.querySelector("#downloadDialog"))');top_notice()
                 assert notice.evaluate('(el)=>el.parentElement===document.body')
@@ -138,10 +139,14 @@ with sync_playwright() as pw:
             expect(page.locator('#linkCount')).to_have_text('2 links')
             page.locator('#downloadForm [name=urls]').fill('https://files.example.com/photo.jpg')
             expect(page.locator('#linkCount')).to_have_text('1 link')
+            expect(page.locator('#downloadForm [name=folder]')).to_have_value('Example')
+            page.locator('#downloadNext').click()
+            page.locator('#downloadForm [name=batch_name]').fill('Browser fixture batch')
             page.locator('#downloadForm [name=filename]').fill('My photo.jpg')
             screenshot(page,'download-desktop')
             page.locator('#downloadForm button[type=submit]').click()
             expect(page.locator('#downloadDialog')).not_to_be_visible()
+            assert desk.rows("SELECT name FROM batches WHERE name='Browser fixture batch'")
             jobs=desk.rows('SELECT * FROM jobs');assert len(jobs)==1 and jobs[0]['quality']=='best' and jobs[0]['container']=='mp4' and not jobs[0]['remote']
             expect(page.locator('.source-icon')).to_have_class(__import__('re').compile('favicon-loaded'))
             expect(page.locator('.source-fallback')).to_be_hidden()
@@ -661,7 +666,7 @@ with sync_playwright() as pw:
             # Torrent details stay aligned with long file/tracker names on mobile and desktop.
             page.route('**/api/torrent?id=layout-fixture',lambda r:r.fulfill(json={
                 'name':'A long torrent title '+('example ' * 20),'files':[{'name':'nested/'+('long-folder/'*15)+'video.mp4','length':1000,'bytesCompleted':500}],
-                'fileStats':[{'wanted':True}],'trackerStats':[{'host':'tracker.'+('long-name-'*15)+'example.org','seederCount':12,'leecherCount':3,'lastAnnounceResult':'Success'}]}))
+                'folder':'Torrents','fileStats':[{'wanted':True}],'trackerStats':[{'host':'tracker.'+('long-name-'*15)+'example.org','seederCount':12,'leecherCount':3,'lastAnnounceResult':'Success'}]}))
             page.evaluate("() => showTorrentFiles('layout-fixture')")
             for width in (1360,390):
                 page.set_viewport_size({'width':width,'height':940})
@@ -669,6 +674,12 @@ with sync_playwright() as pw:
                 assert page.locator('#detailDialog').evaluate('(el)=>el.scrollWidth<=el.clientWidth'), 'Torrent modal overflows'
                 assert page.locator('#torrentFilesForm input').bounding_box()['width']>=18
                 no_overflow(page)
+                expect(page.locator('.torrent-folder-link')).to_be_visible()
+                page.locator('[data-torrent-tab=trackers]').click()
+                expect(page.locator('.torrent-trackers')).to_be_visible()
+                assert page.locator('#detailDialog').evaluate('(el)=>el.scrollWidth<=el.clientWidth')
+                screenshot(page,'torrent-trackers-'+str(width))
+                page.locator('[data-torrent-tab=files]').click()
                 screenshot(page,'torrent-details-'+str(width))
             page.locator('#detailDialog [data-close]').click()
             page.set_viewport_size({'width':1360,'height':940})
@@ -697,7 +708,7 @@ with sync_playwright() as pw:
             page.locator('#pauseAll').click()
             expect(page.locator('#toast')).to_contain_text('pausing')
             assert desk.job(failed_ids[0])['status']=='paused'
-            page.locator('[data-filter=waiting]').click()
+            page.locator('[data-filter=paused]').click()
             expect(page.locator('#pauseAll')).to_be_hidden()
             expect(page.locator('#startAll')).to_be_visible()
             page.locator('#startAll').click()
@@ -705,6 +716,7 @@ with sync_playwright() as pw:
             assert desk.job(failed_ids[0])['status']=='queued'
             assert desk.job(failed_ids[0])['attempts']==3
             assert desk.get_setting('hold') is True
+            page.locator("[data-filter=all]").click()
             page.locator("#searchJobs").fill("retry-fixture")
             page.locator("#queuePageSize").select_option("10")
             # Selection survives refresh/page changes, but actions appear only for 2+ items.
@@ -737,21 +749,43 @@ with sync_playwright() as pw:
             expect(page.locator('#selectedQueueActions')).to_be_hidden()
             page.locator('#selectQueuePage').check()
             expect(page.locator('#selectedQueueActions')).to_be_visible()
-            page.locator('[data-filter=all]').click()
+            page.locator('[data-filter=retrying]').click()
             expect(page.locator('#selectedQueueActions')).to_be_hidden()
             page.locator('[data-filter=waiting]').click()
             page.locator('#searchJobs').fill('')
             desk.update_job(failed_ids[0],status='paused')
+            fresh=desk.add_jobs({'urls':['https://example.com/fresh-waiting']})['ids'][0]
+            page.evaluate('() => refresh()')
+            expect(page.locator('#pauseWaiting')).to_be_visible()
             page.locator('#clearWaiting').click()
             expect(page.locator('#messageText')).to_contain_text('partial files will stay')
             page.locator('#messageCancel').click()
             assert desk.job(failed_ids[0])['status']=='paused'
             page.locator('#clearWaiting').click();page.locator('#messageAccept').click()
             expect(page.locator('#toast')).to_contain_text('Files kept')
-            assert not desk.rows("SELECT id FROM jobs WHERE status IN ('queued','retry','blocked','paused') AND remove_requested=0")
+            assert not desk.rows("SELECT id FROM jobs WHERE status IN ('queued','blocked') AND attempts=0 AND remove_requested=0")
+            assert desk.job(failed_ids[0])['status']=='paused'
             page.locator('[data-filter=all]').click()
-            expect(page.locator('#pauseAll')).to_be_hidden();expect(page.locator('#clearWaiting')).to_be_hidden();expect(page.locator('#retryAll')).to_be_hidden()
+            expect(page.locator('#pauseAll')).to_be_visible();expect(page.locator('#clearWaiting')).to_be_hidden();expect(page.locator('#retryAll')).to_be_hidden()
             no_overflow(page);assert not errors,errors
+            page.locator('#batchPanel summary').click()
+            expect(page.locator('#batchList')).to_contain_text('Browser fixture batch')
+            first_batch=desk.rows("SELECT id FROM batches WHERE name='Browser fixture batch'")[0]['id']
+            with page.expect_response('**/api/batches/action'):
+                page.locator('[data-batch="'+first_batch+'"][data-batch-action=parallel]').click()
+            assert desk.rows('SELECT parallel FROM batches WHERE id=?',(first_batch,))[0]['parallel']==1
+            page.locator('[data-page=settings]').click();page.locator('[data-settings-tab=general]').click()
+            expect(page.locator('[name=download_reserve_mib]')).to_have_count(0)
+            expect(page.locator('[name=download_worker_mib]')).to_have_count(0)
+            assert page.locator('#globalTimezone').bounding_box()['y']>page.locator('#settingsForm').bounding_box()['y']
+            # A touch scroll/change on an unarmed slider cannot modify the setting.
+            slider=page.locator('#settingsForm [name=simultaneous_downloads]')
+            original=slider.input_value()
+            slider.dispatch_event('pointerdown',{'pointerType':'touch'})
+            slider.evaluate("el=>{el.value='9';el.dispatchEvent(new Event('input',{bubbles:true}));el.dispatchEvent(new Event('change',{bubbles:true}));}")
+            expect(slider).to_have_value(original)
+            assert desk.get_setting('simultaneous_downloads')==int(original)
+            slider.dispatch_event('pointerdown',{'pointerType':'mouse'})
             print('PASS: original blue/neutral light and dark palettes, centered settings, border-free slider tracks and compact engine rows verified; real UI verified default MP4, live link count, stable single favicon, range autosave 1–20 step 1, masked token, release-aware engine cards, usage chart, exact highlight share, backdrop dismissal and mobile/dark layouts without overflow.')
         finally:
             browser.close();site.shutdown();site.server_close();thread.join();desk.close()

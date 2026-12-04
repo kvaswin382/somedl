@@ -43,13 +43,15 @@ def run(spec):
     install()
     from gallery_dl import config,extractor,job
     dest=Path(spec['dest']);settings=spec['settings']
+    lo,hi=sorted((settings.get('instagram_media_min',90),settings.get('instagram_media_max',180)))
+    delay='2-5' if spec.get('mode','stories')=='stories' else f'{lo}-{hi}'
     config.clear()
     config._config.update({'extractor':{'base-directory':str(dest),'directory':[],
         'filename':'{post_id}_{num}.{extension}', 'cookies':spec['cookie'], 'cookies-update':True,
         'archive':str(dest/'.stories-archive.sqlite3'),'archive-event':['file'],
         'postprocessors':[{'name':'metadata','mode':'json'}],
         'retries':2,'timeout':settings.get('http_timeout',30),
-        'instagram':{'videos':'dash','previews':False,'sleep-request':'10-20','sleep-download':'2-5'}},
+        'instagram':{'videos':'dash','previews':False,'sleep-request':'10-20','sleep-download':delay}},
         'downloader':{'http':{'rate':str(settings.get('media_kib',0))+'k' if settings.get('media_kib') else None},
                       'ytdl':{'options':{'format':'bv*+ba/b','concurrent_fragment_downloads':1}}}})
     # Normalize again for jobs queued before the share-link fix.

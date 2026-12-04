@@ -28,7 +28,8 @@ import time
 import queue
 import datetime
 import engine_settings
-from web_session import available_memory
+import batches
+import instagram_policy
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -181,7 +182,6 @@ class Desk:
         self.mount = Path(config['mount']).resolve()
         self.root = self.mount / 'Zedair'
         self.lock = threading.RLock()
-        self.media_launches={}
         self.queue_resource_notice=''
         self.db = sqlite3.connect(self.state / 'desk.sqlite3', check_same_thread=False)
         self.db.row_factory = sqlite3.Row
@@ -198,9 +198,10 @@ class Desk:
                 last_error TEXT DEFAULT '', position REAL);
         ''')
         columns = {r[1] for r in self.db.execute('PRAGMA table_info(jobs)')}
-        for key, definition in {'restart_pending':'INTEGER DEFAULT 0','retry_base':'INTEGER DEFAULT 0','remote':"TEXT DEFAULT ''", 'remote_path':"TEXT DEFAULT ''", 'container':"TEXT DEFAULT 'auto'", 'layout':'INTEGER DEFAULT 1', 'phase':"TEXT DEFAULT 'download'", 'error_kind':"TEXT DEFAULT ''", 'profile_mode':"TEXT DEFAULT ''", 'profile_username':"TEXT DEFAULT ''", 'scroll_limit':'INTEGER DEFAULT 2000', 'items':'INTEGER DEFAULT 0', 'filename':"TEXT DEFAULT ''", 'images_only':'INTEGER DEFAULT 0', 'browser_fallback':'INTEGER DEFAULT 1', 'engine':"TEXT DEFAULT 'video'", 'browser_force':'INTEGER DEFAULT 0', 'remove_requested':'INTEGER DEFAULT 0'}.items():
+        for key, definition in {'batch_id':"TEXT DEFAULT ''",'restart_pending':'INTEGER DEFAULT 0','retry_base':'INTEGER DEFAULT 0','remote':"TEXT DEFAULT ''", 'remote_path':"TEXT DEFAULT ''", 'container':"TEXT DEFAULT 'auto'", 'layout':'INTEGER DEFAULT 1', 'phase':"TEXT DEFAULT 'download'", 'error_kind':"TEXT DEFAULT ''", 'profile_mode':"TEXT DEFAULT ''", 'profile_username':"TEXT DEFAULT ''", 'scroll_limit':'INTEGER DEFAULT 2000', 'items':'INTEGER DEFAULT 0', 'filename':"TEXT DEFAULT ''", 'images_only':'INTEGER DEFAULT 0', 'browser_fallback':'INTEGER DEFAULT 1', 'engine':"TEXT DEFAULT 'video'", 'browser_force':'INTEGER DEFAULT 0', 'remove_requested':'INTEGER DEFAULT 0'}.items():
             if key not in columns:
                 self.db.execute('ALTER TABLE jobs ADD COLUMN '+key+' '+definition)
+        batches.initialize(self.db)
         self.db.execute('CREATE TABLE IF NOT EXISTS published(job TEXT, source TEXT, target TEXT, signature TEXT, complete INTEGER, PRIMARY KEY(job,source))')
         self.db.execute('CREATE INDEX IF NOT EXISTS published_pending ON published(complete,job)')
         self.db.execute('CREATE INDEX IF NOT EXISTS jobs_queue ON jobs(status,position)')
@@ -424,6 +425,7 @@ class Desk:
                 existing.add(key);pending.append((url,kind))
             if len(self.rows('SELECT id FROM jobs WHERE remove_requested=0'))+len(pending)>1000:
                 raise APIError('History is full (1,000 jobs). Clear finished history first.')
+            batch_id=batches.create(self,data) if pending else ''
             for url,kind in pending:
                 jid = secrets.token_hex(6)
                 prefs = self.platform_settings()[platforms.platform_for(url)]
@@ -433,6 +435,7 @@ class Desk:
                                  VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,2)''',
                     (jid, url, kind, folder, name or urllib.parse.urlsplit(url).hostname, subdir, selected_quality,
                      int(bool(data.get('playlist') or (quality=='platform' and prefs.get('playlist')))), int(bool(data.get('subtitles') or (quality=='platform' and prefs.get('subtitles')))), cookie, 'queued', now(), now(), now()))
+                self.db.execute('UPDATE jobs SET batch_id=? WHERE id=?',(batch_id,jid))
                 selected_container=prefs.get('container','auto') if container=='platform' else container
                 self.db.execute('UPDATE jobs SET container=?,filename=?,browser_fallback=? WHERE id=?',(selected_container,custom,int(data.get('browser_fallback',True) is True),jid))
                 if remote:self.db.execute('UPDATE jobs SET remote=?,remote_path=? WHERE id=?',(remote,remote_path,jid))
@@ -464,7 +467,8 @@ class Desk:
             jid=secrets.token_hex(6)
             self.db.execute("""INSERT INTO jobs(id,url,kind,folder,name,subdir,quality,playlist,subtitles,cookie_profile,status,created,updated,position,layout,profile_mode,profile_username,scroll_limit)
                 VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,2,?,?,?)""",(jid,url,engine_for(url),folder,platform.title()+' / '+username,subdir,'best',0,0,platform,'queued',now(),now(),now(),mode,username,limit))
-            self.db.execute('UPDATE jobs SET images_only=? WHERE id=?',(int(images_only),jid))
+            bid=data.get('_batch_id') or batches.create(self,data)
+            self.db.execute('UPDATE jobs SET images_only=?,batch_id=? WHERE id=?',(int(images_only),bid,jid))
             self.db.commit()
         return {'id':jid,'destination':'/'.join(x for x in ('Zedair',folder,subdir) if x)}
 
@@ -504,19 +508,19 @@ class Desk:
             except ProcessLookupError:pass
 
     def queue_bulk_action(self, action, data):
-        if action not in ('pause-all','start-all','clear-waiting'):
+        if action not in ('pause-all','pause-waiting','start-all','clear-waiting'):
             raise APIError('Unknown bulk queue action')
         if action=='clear-waiting' and data.get('confirm') is not True:
             raise APIError('Confirm clearing all waiting queue entries')
-        statuses=('running',) if action=='pause-all' else ('paused',) if action=='start-all' else ('queued','retry','blocked','paused')
+        statuses=('queued','blocked') if action in ('pause-waiting','clear-waiting') else ('running',) if action=='pause-all' else ('paused',) if action=='start-all' else ('queued','retry','blocked','paused')
         with self.lock:
             placeholders=','.join('?' for _ in statuses)
-            rows=self.rows(f'SELECT id FROM jobs WHERE remove_requested=0 AND status IN ({placeholders})',statuses)
+            rows=self.rows(f'SELECT id FROM jobs WHERE remove_requested=0 AND status IN ({placeholders})'+(' AND attempts=0' if action in ('pause-waiting','clear-waiting') else ''),statuses)
             count=skipped=0
             for row in rows:
                 if action=='start-all' and (row['id'] in self.workers or row['id'] in self.processes):
                     skipped+=1;continue
-                self.job_action(row['id'],{'pause-all':'pause','start-all':'resume','clear-waiting':'remove'}[action])
+                self.job_action(row['id'],{'pause-all':'pause','pause-waiting':'pause','start-all':'resume','clear-waiting':'remove'}[action])
                 count+=1
         return {'ok':True,'count':count,'skipped':skipped,'held':self.get_setting('hold',False)}
 
@@ -685,7 +689,7 @@ class Desk:
             args = build_command(command_job, dest, cookie, settings, self.state) if job.get('profile_mode') not in ('stories','highlights') else []
             if job.get('profile_mode') in ('stories','highlights'):
                 spec=self.state/('profile-'+jid+'.json')
-                spec.write_text(json.dumps({'url':job['url'],'dest':str(dest),'cookie':str(cookie or ''),'settings':settings}));spec.chmod(0o600)
+                spec.write_text(json.dumps({'url':job['url'],'mode':job['profile_mode'],'dest':str(dest),'cookie':str(cookie or ''),'settings':settings}));spec.chmod(0o600)
                 args=[sys.executable,str(HERE/'instagram_story.py'),str(spec)]
             if job['kind'] in ('video','threads') and not job.get('profile_mode') and 'yt_dlp' in args:
                 spec=self.state/('video-'+jid+'.json')
@@ -781,14 +785,17 @@ class Desk:
                 category, detail = platforms.failure_kind(error)
                 self.queue_notice(job,error)
                 cycle_attempts=max(1,attempts-job.get('retry_base',0))
-                profile_retry=job.get('profile_mode') in ('posts','reels','everything','avatar') and job['kind']=='instagram' and category in ('transient','rate_limit','access') and cycle_attempts<=96
+                instagram_stop=instagram_policy.failure(self,category,error) if job['kind']=='instagram' else None
+                profile_retry=not instagram_stop and job.get('profile_mode') in ('posts','reels','everything','avatar') and job['kind']=='instagram' and category in ('transient',) and cycle_attempts<=96
                 again = profile_retry or (category=='transient' and cycle_attempts <= self.get_setting('retry_count', 3))
                 delay=random.randint(1800,3600)*min(8,2**min(cycle_attempts-1,3)) if profile_retry else min(1800,60*2**min(cycle_attempts-1,5))
                 if profile_retry:detail='Collection incomplete. Saved progress kept; cooling down before automatic retry.'
+                if instagram_stop:again=False;detail=instagram_stop
                 self.update_job(jid, status='retry' if again else 'error', attempts=attempts,
                     next_try=now() + delay,
                     last_error=error, error_kind=category, detail=detail if category!='transient' or again else 'Needs attention')
         finally:
+            if job['kind']=='instagram':instagram_policy.finish(self)
             if instagram_session:
                 instagram_session.close()
             with self.lock:
@@ -828,26 +835,18 @@ class Desk:
             # Exiting and preparing workers still own their slots until cleanup.
             available=limit-len(self.workers)
             if available<=0:return
-            stamp=time.monotonic()
-            self.media_launches={jid:t for jid,t in self.media_launches.items() if jid in self.workers and stamp-t<10}
-            headroom=available_memory(include_high=True)
-            reserve=self.get_setting('download_reserve_mib',128)*1024**2
-            worker_budget=self.get_setting('download_worker_mib',160)*1024**2
-            slots=max(0,(headroom-reserve)//worker_budget-len(self.media_launches))
-            self.queue_resource_notice='' if slots>0 else 'New downloads are waiting for memory headroom. Active downloads can finish; the queue resumes automatically.'
-            available=min(available,slots)
-            if available<=0:return
+            self.queue_resource_notice=''
             rows=self.rows("SELECT * FROM jobs WHERE status IN ('queued','retry','blocked') AND next_try<=? ORDER BY position",(now(),))
-            for row in rows:
+            for row in batches.runnable(self,rows):
                 if available<=0:break
                 if row['id'] in self.workers:continue
                 if not row.get('remote') and not self.storage()['ready']:continue
                 key=platforms.platform_for(row['url'])
                 running=[self.job(jid) for jid in self.workers]
+                if key=='instagram' and not instagram_policy.eligible(self,row):continue
                 if key in ('instagram','facebook') and any(platforms.platform_for(r['url'])==key for r in running):continue
                 thread=threading.Thread(target=self.run_job,args=(row,),daemon=True)
                 self.workers[row['id']]=thread
-                self.media_launches[row['id']]=stamp
                 thread.start();available-=1
 
     def media_loop(self):
@@ -968,11 +967,11 @@ class Desk:
         for job in jobs:
             job.update(self.live_progress(job['id']))
             job.pop('last_error', None)
-        return {'queue_resource_notice':self.queue_resource_notice,'storage': self.storage(), 'jobs': jobs, 'torrents': self.torrents,
+        return {'batches':batches.snapshot(self),'instagram_policy':{'review':self.get_setting('instagram_review_required',False),'cooldown_until':self.get_setting('instagram_cooldown_until',0),'next_start':self.get_setting('instagram_next_start',0)},'queue_resource_notice':self.queue_resource_notice,'storage': self.storage(), 'jobs': jobs, 'torrents': self.torrents,
                 'torrent_error': self.torrent_error, 'telegram_result':self.get_setting('telegram_last_result',{}), 'settings_schema':engine_settings.schema(), 'settings': {**self.settings(),'telegram_bot_token':'','telegram_token_set':bool(self.get_setting('telegram_bot_token',''))}, 'speedtest': self.speedtest.snapshot(),
                 'cookies': {s: (self.state / ('cookies-' + s + '.txt')).exists() for s in COOKIE_SLOTS},
                 'platforms': self.platform_settings(), 'cookie_status': {s: platforms.cookie_status(self.state,s) for s in COOKIE_SLOTS},
-                'engine_versions':self.engine_versions,'uptime': int(now()-self.started), 'version': '2.3.12', 'tools': {'facebook_browser': profiles.browser_ready(), 'local_url': 'http://zed.local', 'local_enabled': Path('/etc/zedair/local-address-enabled').exists()}, 'session_days': DAYS}
+                'engine_versions':self.engine_versions,'uptime': int(now()-self.started), 'version': '2.4.0', 'tools': {'facebook_browser': profiles.browser_ready(), 'local_url': 'http://zed.local', 'local_enabled': Path('/etc/zedair/local-address-enabled').exists()}, 'session_days': DAYS}
 
     def add_stories(self,data):
         from instagram_story import target
@@ -985,7 +984,8 @@ class Desk:
             if len(self.rows('SELECT id FROM jobs'))>=1000:raise APIError('History is full; clear finished history')
             jid=secrets.token_hex(6);subdir='' if folder else ('Instagram/'+owner if owner else 'Instagram')
             self.db.execute("""INSERT INTO jobs(id,url,kind,folder,name,subdir,quality,playlist,subtitles,cookie_profile,status,created,updated,position,layout,profile_mode,profile_username)
-                VALUES(?,?,?,?,?,?,'best',0,0,'instagram','queued',?,?,?,2,?,?)""",(jid,url,'instagram',folder,'Instagram '+mode,subdir,now(),now(),now(),mode,owner));self.db.commit()
+                VALUES(?,?,?,?,?,?,'best',0,0,'instagram','queued',?,?,?,2,?,?)""",(jid,url,'instagram',folder,'Instagram '+mode,subdir,now(),now(),now(),mode,owner))
+            self.db.execute('UPDATE jobs SET batch_id=? WHERE id=?',(data.get('_batch_id') or batches.create(self,data),jid));self.db.commit()
         return {'id':jid,'destination':'Zedair/'+(folder or ('Instagram/'+(owner or '<resolved owner>')))}
 
     def record_usage(self,jid,count):
@@ -1226,7 +1226,7 @@ class Handler(BaseHTTPRequestHandler):
         p = urllib.parse.urlsplit(self.path)
         query = urllib.parse.parse_qs(p.query)
         d = self.desk
-        if p.path in ('/', '/app.js', '/extras.js', '/style.css', '/favicon.svg'):
+        if p.path in ('/', '/app.js', '/extras.js', '/queue_ux.js', '/style.css', '/favicon.svg'):
             file = HERE / 'static' / ('index.html' if p.path == '/' else p.path[1:])
             raw = file.read_bytes()
             self.send_response(200)
@@ -1270,6 +1270,18 @@ class Handler(BaseHTTPRequestHandler):
             self.reply({'timezones':sorted(available_timezones())})
         elif p.path == '/api/schedules':
             self.reply({k:d.get_setting(k+'_schedule',{}) for k in ('backup','reboot')})
+        elif p.path == '/api/folder-suggestions':
+            prefix=query.get('prefix',[''])[0]
+            if len(prefix)>220:raise APIError('Folder path too long')
+            parent,_,leaf=prefix.rpartition('/')
+            root=d.destination(parent,reserve=False)
+            paths=[]
+            with os.scandir(root) as entries:
+                for entry in entries:
+                    if not entry.name.startswith('.') and not entry.is_symlink() and entry.is_dir(follow_symlinks=False) and entry.name.casefold().startswith(leaf.casefold()):
+                        paths.append('/'.join(p for p in (parent,entry.name) if p))
+                        if len(paths)>=50:break
+            self.reply({'paths':sorted(paths,key=str.casefold)});return
         elif p.path == '/api/system/control':
             try:self.reply(json.loads(Path('/var/lib/zedair-updates/system.json').read_text()))
             except (OSError,ValueError):self.reply({})
@@ -1434,7 +1446,7 @@ class Handler(BaseHTTPRequestHandler):
             torrents = d.rpc.call('torrent-get', {'ids': [tid], 'fields': ['hashString', 'name', 'files', 'fileStats', 'downloadDir', 'trackerStats', 'peersConnected', 'peersSendingToUs', 'peersGettingFromUs']}).get('torrents', [])
             if not torrents or not d.owned_torrent(torrents[0]):
                 raise APIError('Torrent not found', 404)
-            self.reply(torrents[0])
+            torrent=torrents[0];torrent['folder']=Path(torrent['downloadDir']).resolve().relative_to(d.root.resolve()).as_posix();torrent['folder']='' if torrent['folder']=='.' else torrent['folder'];self.reply(torrent)
         else:
             raise APIError('Not found', 404)
 
@@ -1617,9 +1629,24 @@ class Handler(BaseHTTPRequestHandler):
             if 'torrent_memory_mib' in values and values['torrent_memory_mib']!=prior_memory:
                 result=subprocess.run(['/usr/bin/systemctl','--no-ask-password','start','--no-block','zedair-memory.service'],capture_output=True,text=True,timeout=10)
                 if result.returncode:raise APIError('Setting saved but systemd limit could not be applied. Run upgrade.sh to install memory controls.')
+        elif path=='/api/jobs/tab-action':
+            tab=data.get('tab');op=data.get('action')
+            predicates={'retrying':"(status='retry' OR (status IN ('queued','blocked') AND attempts>0))",'paused':"status='paused'",'error':"status='error'",'done':"status IN ('done','cancelled')"}
+            if tab not in predicates or op not in ('pause','remove') or (op=='pause' and tab!='retrying'):raise APIError('Unsupported tab action')
+            if op=='remove' and data.get('confirm') is not True:raise APIError('Confirm clearing queue entries')
+            with d.lock:
+                rows=d.rows('SELECT id FROM jobs WHERE remove_requested=0 AND '+predicates[tab])
+                for row in rows:d.job_action(row['id'],op)
+            self.reply({'count':len(rows)});return
+        elif path=='/api/batches/action':
+            self.reply(batches.action(d,data));return
+        elif path=='/api/instagram/resume':
+            if data.get('confirm') is not True:raise APIError('Confirm that account verification is complete')
+            d.set_setting('instagram_review_required',False)
+            self.reply({'ok':True});return
         elif path=='/api/jobs/selected':
             self.reply(d.selected_queue_action(data));return
-        elif path in ('/api/jobs/pause-all','/api/jobs/start-all','/api/jobs/clear-waiting'):
+        elif path in ('/api/jobs/pause-all','/api/jobs/pause-waiting','/api/jobs/start-all','/api/jobs/clear-waiting'):
             self.reply(d.queue_bulk_action(path.rsplit('/',1)[1],data));return
         elif path == '/api/jobs/retry-all':
             retried=skipped=0

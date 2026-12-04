@@ -61,11 +61,11 @@ class FeatureTests(Fixture):
             jid=self.desk.add_profile({'platform':'instagram','profile':'fixture','mode':mode,'images_only':True})['id'];job=self.desk.job(jid)
             args=build_command(job,self.desk.staging(jid),self.desk.cookie_for(job),self.desk.settings(),self.desk.state)
             spec=json.loads(Path(args[2]).read_text());self.assertFalse(spec['config']['extractor']['instagram']['videos'])
-            self.assertEqual(spec['config']['extractor']['instagram']['sleep-download'],'15-40')
+            self.assertEqual(spec['config']['extractor']['instagram']['sleep-download'],'90-180')
             self.assertEqual(job['subdir'],'Instagram/fixture')
         jid=self.desk.add_profile({'platform':'instagram','profile':'other'})['id']
         with patch('server.validate_url'),patch('server.build_command',return_value=[sys.executable,'-c',"print('429 Too Many Requests');raise SystemExit(1)"]):self.desk.run_job(self.desk.job(jid))
-        job=self.desk.job(jid);self.assertEqual(job['status'],'retry');self.assertGreaterEqual(job['next_try']-job['updated'],1790)
+        job=self.desk.job(jid);self.assertEqual(job['status'],'error');self.assertGreater(self.desk.get_setting('instagram_cooldown_until'),__import__('time').time()+5*3600)
     def test_browser_detection_selection_and_safe_failure(self):
         self.assertEqual(media_kind('https://cdn/a.m3u8?q=x'),'manifest')
         self.assertEqual(media_kind('https://cdn/a.m4s','video/mp4'),'')

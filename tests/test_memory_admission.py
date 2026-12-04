@@ -5,31 +5,17 @@ from web_session import available_memory
 MIB=1024**2
 
 class AdmissionTests(Fixture):
-    def test_low_memory_waits_without_changing_queue_or_attempts(self):
+    def test_ordinary_downloads_ignore_memory_admission(self):
         with patch('server.validate_url'):
-            jid=self.create_job('https://example.com/file')
-        with patch('server.available_memory',return_value=200*MIB),patch('server.threading.Thread') as thread:
-            self.desk.media_tick()
-            thread.assert_not_called()
-        self.assertEqual(self.desk.job(jid)['status'],'queued')
-        self.assertEqual(self.desk.job(jid)['attempts'],0)
-        self.assertIn('memory',self.desk.queue_resource_notice)
-        try:
-            with patch('server.available_memory',return_value=600*MIB),patch('server.threading.Thread') as thread:
-                self.desk.media_tick()
-                self.assertEqual(thread.call_count,1)
-                self.assertEqual(self.desk.queue_resource_notice,'')
-        finally:self.desk.workers.clear()
-
-    def test_launch_reservations_prevent_burst_before_rss_catches_up(self):
-        with patch('server.validate_url'):
-            for i in range(50):self.create_job(f'https://example.com/{i}')
+            self.desk.add_jobs({'urls':['https://example.com/'+str(i) for i in range(50)]})
         self.desk.set_setting('simultaneous_downloads',50)
         try:
-            with patch('server.available_memory',return_value=650*MIB),patch('server.threading.Thread') as thread:
+            with patch('web_session.available_memory',return_value=0),patch('server.threading.Thread') as thread:
                 self.desk.media_tick();self.desk.media_tick()
-                self.assertEqual(thread.call_count,3)
-                self.assertEqual(self.desk.get_setting('simultaneous_downloads'),50)
+                self.assertEqual(thread.call_count,50)
+                self.assertEqual(self.desk.queue_resource_notice,'')
+            self.assertNotIn('download_reserve_mib',self.desk.settings())
+            self.assertNotIn('download_worker_mib',self.desk.settings())
         finally:self.desk.workers.clear()
 
     def test_soft_limit_swap_and_reclaimable_cache(self):

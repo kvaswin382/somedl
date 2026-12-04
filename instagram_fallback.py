@@ -2,6 +2,8 @@
 import json
 import sys
 import os
+import random
+import time
 import subprocess
 from pathlib import Path
 import download_http as http
@@ -20,7 +22,7 @@ def run(spec):
     # Profile checkpoint and intentionally empty image-only feeds have their own
     # protocol. An archived, already-published collection can also finish empty.
     if code in (75,79):return code
-    if any(word in log.lower() for word in ('http error 429','too many requests','checkpoint_required','challenge_required','consent_required')):
+    if any(word in log.lower() for word in ('http error 429','too many requests','checkpoint_required','challenge_required','consent_required','login_required','feedback_required','please wait a few minutes','suspicious','login required','loginrequired')):
         if code:return code
         raise ValueError('Instagram requires a cooldown or account verification; '+log[-1500:])
     if code==0 and (outputs(spec['dest']) or spec.get('published')):return 0
@@ -43,7 +45,10 @@ def run(spec):
             stage=dest/'.instagram-browser'
             if stage.is_symlink():raise ValueError('Unsafe Instagram staging directory')
             stage.mkdir(mode=0o700,exist_ok=True)
-            for item in items:
+            for index,item in enumerate(items):
+                if index:
+                    delay=random.uniform(*sorted((settings.get('instagram_media_min',90),settings.get('instagram_media_max',180))))
+                    print('ZEDPROFILE Instagram pacing: resting between media',flush=True);time.sleep(delay)
                 print('ZEDPROFILE Instagram browser downloading '+item['key'],flush=True)
                 candidate=http.inspect(client,item['url'],item.get('headers'),settings['http_timeout'])
                 expected='video' if item['video'] else 'image'

@@ -16,7 +16,7 @@ The default is **Highest quality + MP4**. The video extractor requests the best 
 
 Website cookie persistence is optional, private and domain-scoped. Browser requests and file transfers share the relevant cookie jar, Referer and browser identity. **No cookies** disables saved-session reuse for that job. Deleting a platform's cookies also removes its saved browser sessions and prevents in-flight jobs from restoring them. Cookies improve continuity where a site accepts them; they do not guarantee exemption from bot detection. Login/verification, rate limits and DRM are not bypassed.
 
-No extractor can promise every website. Ambiguous unrelated players, protected content, changed site APIs and some browser-only session mechanisms can still fail. The supplied Threads share/post and expiring CDN examples have not been confirmed as working live in this environment. See [TEST-REPORT.md](../TEST-REPORT.md) for what was actually tested.
+No extractor can promise every website. Ambiguous unrelated players, protected content, changed site APIs and some browser-only session mechanisms can still fail. The supplied Threads share/post and expiring CDN examples have not been confirmed as working live in this environment. See the GitHub Actions run for the current commit’s test results.
 
 ## Code map
 
@@ -59,7 +59,7 @@ python tests/integration_instagram_stories.py
 python tests/integration_browser_capture.py  # requires matching sandboxed Chromium
 ```
 
-See `TEST-REPORT.md` for actual verification and its limits. This release was not installed on your physical laptop. Live account-specific Instagram/X access, real torrent swarms, SSD/systemd behavior and real laptop speed need confirmation there. No preview account, browser screenshot, cookie file or populated database is included in the release.
+GitHub Actions records automated verification for each change. This release was not installed on your physical laptop. Live account-specific Instagram/X access, real torrent swarms, SSD/systemd behavior and real laptop speed need confirmation there. No preview account, browser screenshot, cookie file or populated database is included in the release.
 
 ## Upstream documentation
 

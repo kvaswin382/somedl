@@ -8,7 +8,7 @@ let fileSort=localStorage.getItem('zedair-file-sort')||'date-desc';
 if(!['date-desc','date-asc','name-asc','name-desc','size-desc','size-asc'].includes(fileSort))fileSort='date-desc';
 let filePageSize=Number(localStorage.getItem('zedair-page-size'))||24;
 if(![24,50,100].includes(filePageSize))filePageSize=24;
-let lastFullRefresh=0;
+let lastFullRefresh=0,visibilityGeneration=0,refreshFailures=0;
 let queueOffset=0,queuePageSize=Number(localStorage.getItem('zedair-queue-page-size'))||10;
 if(![10,25,50].includes(queuePageSize))queuePageSize=10;
 const selectedJobs=new Set();let visibleQueueIds=[],queueBulkBusy=false;
@@ -79,7 +79,7 @@ async function api(path, data, options={}){
 
 }
 async function action(fn){ try{await fn();}catch(error){toast(error.message,'error');} }
-function openDialog(id){const dialog=$('#'+id);for(const form of $$('form',dialog))form.noValidate=true; if(!dialog.open)dialog.showModal();toastDialogs=toastDialogs.filter(d=>d!==dialog);toastDialogs.push(dialog);raiseToast();}
+function openDialog(id){const dialog=$('#'+id);if(id==='downloadDialog'&&typeof setDownloadStep==='function')setDownloadStep(0);for(const form of $$('form',dialog))form.noValidate=true; if(!dialog.open)dialog.showModal();toastDialogs=toastDialogs.filter(d=>d!==dialog);toastDialogs.push(dialog);raiseToast();}
 function closeDialog(dialog){if(dialog.id==='previewDialog')clearPreview();dialog.close();raiseToast();}
 function uiMessage(text,{title='Confirm',accept='Confirm',input=false,danger=false}={}){
   if($('#messageDialog').open)return Promise.resolve(input?null:false);
@@ -92,7 +92,7 @@ function uiMessage(text,{title='Confirm',accept='Confirm',input=false,danger=fal
   });
 }
 function engineName(j){return j.kind==='instagram'?'Instagram engine':j.kind==='threads'?'Threads engine':j.engine==='browser'?'Browser engine':j.engine==='page'?'Page engine':j.engine==='direct'?'HTTP file engine':j.engine==='gallery'?'Gallery engine':'Video engine';}
-function jobMatches(j,type){return type==='all'||type==='active'&&j.status==='running'||type==='waiting'&&['queued','retry','blocked','paused'].includes(j.status)||type==='error'&&j.status==='error'||type==='done'&&['done','cancelled'].includes(j.status);}
+function jobMatches(j,type){return type==='all'||type==='active'&&j.status==='running'||type==='waiting'&&['queued','blocked'].includes(j.status)&&!j.attempts||type==='retrying'&&(j.status==='retry'||['queued','blocked'].includes(j.status)&&j.attempts>0)||type==='paused'&&j.status==='paused'||type==='error'&&j.status==='error'||type==='done'&&['done','cancelled'].includes(j.status);}
 function empty(icon,title,message,button=''){return `<div class="empty"><div class="empty-icon">${icon}</div><h3>${E(title)}</h3><p>${E(message)}</p>${button}</div>`;}
 function button(symbol,title,attrs){return `<button class="icon-button" title="${E(title)}" aria-label="${E(title)}" ${attrs}>${symbol}</button>`;}
 function shortFolder(job){return ['Zedair',job.folder,job.subdir].filter(Boolean).join('/');}
@@ -119,17 +119,17 @@ async function showAuth(){
   $('#authForm [name=password]').autocomplete=auth.setup?'new-password':'current-password';
 }
 async function refresh(tick=false){
-  if(busy)return;busy=true;clearTimeout(timer);
+  if(busy)return;busy=true;clearTimeout(timer);const generation=visibilityGeneration;
   try{
     if(tick&&!document.hidden&&page==='queue'&&state?.jobs.some(j=>j.status==='running')&&Date.now()-lastFullRefresh<4000){
       const progress=await api('progress');
       const old=state.jobs.filter(j=>j.status==='running').map(j=>j.id).sort().join(',');
       if(progress.jobs.map(j=>j.id).sort().join(',')===old){for(const live of progress.jobs)Object.assign(state.jobs.find(j=>j.id===live.id),live);renderJobs(true);renderOverview();return true;}
     }
-    const initial=!state;state=await api('state');lastFullRefresh=Date.now(); $('#connection').textContent='● Connected';$('#connection').classList.remove('offline');
+    const initial=!state;state=await api('state');lastFullRefresh=Date.now();refreshFailures=0; $('#connection').textContent='● Connected';$('#connection').classList.remove('offline');
     renderOverview(); if(initial&&page!=='queue')await setPage(page); if(page==='queue')renderJobs(); if(page==='torrents')renderTorrents(); if(page==='speed')renderSpeed(); if(page==='tools')renderProfileJobs(); if(page==='settings'&&settingsTab==='system'&&!document.hidden)await renderSystem();
     return true;
-  }catch(error){$('#connection').textContent='● Reconnecting';$('#connection').classList.add('offline');$('#connection').title=error.message;return false;}
+  }catch(error){if(document.hidden||generation!==visibilityGeneration)return false;if(++refreshFailures<2)return false;$('#connection').textContent='● Reconnecting';$('#connection').classList.add('offline');$('#connection').title=error.message;return false;}
   finally{busy=false;if(!$('#shell').hidden)timer=setTimeout(()=>refresh(true),document.hidden?15000:page==='queue'&&state?.jobs.some(j=>j.status==='running')?1000:4000);}
 }
 function renderOverview(){
@@ -177,12 +177,14 @@ async function selectedQueueAction(actionName){
   }finally{queueBulkBusy=false;updateQueueSelection();}
 }
 function renderJobs(fast=false){
-  $('#pauseAll').hidden=filter!=='active';$('#clearWaiting').hidden=filter!=='waiting';$('#startAll').hidden=filter!=='waiting';$('#retryAll').hidden=filter!=='error';
+  $('#pauseAll').hidden=!['all','active'].includes(filter);$('#pauseWaiting').hidden=filter!=='waiting';$('#pauseRetrying').hidden=filter!=='retrying';$('#clearTab').hidden=!['retrying','paused','error'].includes(filter);$('#clearHistory').hidden=filter!=='done';$('#clearWaiting').hidden=filter!=='waiting';$('#startAll').hidden=filter!=='paused';$('#retryAll').hidden=filter!=='error';
+  if(typeof renderBatches==='function')renderBatches();
   if(fast){for(const j of state.jobs.filter(j=>j.status==='running')){const node=$('[data-progress-job="'+j.id+'"]');if(!node)continue;const percent=Math.max(0,Math.min(100,Number(j.progress)||0));$('.job-title',node).textContent=j.name;$('.engine-badge',node).textContent=engineName(j);$('.job-state span:last-child',node).textContent=j.profile_mode?'Working…':percent.toFixed(1)+'%';$('.progress i',node).style.width=percent+'%';$('.job-speed',node).textContent=j.profile_mode?`${j.items||0} files this job · ${j.profile_mode} · total unknown`:transferInfo(j);}return;}
 
   const query=$('#searchJobs').value.trim().toLowerCase();
-  for(const b of $$('[data-filter]')){const count=state.jobs.filter(j=>jobMatches(j,b.dataset.filter)).length;const label={all:'All',active:'Active',waiting:'Waiting',error:'Attention',done:'Finished'}[b.dataset.filter];b.innerHTML=label+(count?`<span class="tab-count">${count}</span>`:'');}
-  const jobs=state.jobs.filter(j=>(!query||`${j.name} ${j.url} ${j.folder}`.toLowerCase().includes(query))&&(filter==='all'||(filter==='active'&&j.status==='running')||(filter==='waiting'&&['queued','retry','blocked','paused'].includes(j.status))||(filter==='error'&&j.status==='error')||(filter==='done'&&['done','cancelled'].includes(j.status))));
+  for(const b of $$('[data-filter]')){const count=state.jobs.filter(j=>jobMatches(j,b.dataset.filter)).length;const label={all:'All',active:'Active',waiting:'Waiting',retrying:'Retrying',paused:'Paused',error:'Attention',done:'Finished'}[b.dataset.filter];b.innerHTML=label+(count?`<span class="tab-count">${count}</span>`:'');}
+  const batch=$('#batchFilter').value;
+  const jobs=state.jobs.filter(j=>(!query||`${j.name} ${j.url} ${j.folder}`.toLowerCase().includes(query))&&jobMatches(j,filter)&&(!batch||(batch==='legacy'?!j.batch_id:j.batch_id===batch)));
   const eligibleIds=new Set(jobs.map(j=>j.id));for(const id of selectedJobs)if(!eligibleIds.has(id))selectedJobs.delete(id);
   if(!jobs.length){visibleQueueIds=[];updateQueueSelection();$('#queuePageLabel').textContent='0 of 0';$('#queuePrev').disabled=true;$('#queueNext').disabled=true;$('#jobs').innerHTML=empty('↙',state.jobs.length?'No matches here.':'No downloads yet.',state.jobs.length?'Try another filter or search.':'Add a link to start downloading.',state.jobs.length?'':'<button class="secondary" data-open="downloadDialog">＋ Add download</button>');return;}
   if(queueOffset>=jobs.length)queueOffset=Math.max(0,Math.floor((jobs.length-1)/queuePageSize)*queuePageSize);
@@ -200,7 +202,7 @@ function renderTorrents(){
   $('#torrentAlert').hidden=!state.torrent_error;$('#torrentAlert').textContent=state.torrent_error;
   if(!state.torrents.length){$('#torrents').innerHTML=empty('⇄','No torrents yet.','Add a magnet link or upload a .torrent file. Files download directly into your chosen SSD folder.');return;}
   const status=['Paused','Verify queued','Verifying','Queued','Downloading','Seed queued','Seeding'];
-  $('#torrents').innerHTML=state.torrents.map(t=>`<article class="job"><div class="source-icon torrent">⇄</div><div><div class="job-title">${E(t.name)}</div><div class="job-meta">${bytes(t.totalSize)} <b>·</b> Peers ${t.peersConnected||0} · ↓ ${t.peersSendingToUs||0} · ↑ ${t.peersGettingFromUs||0} <b>·</b> Ratio ${Number(t.uploadRatio||0).toFixed(2)}</div>${t.errorString?`<p class="form-error">${E(t.errorString)}</p>`:''}</div><div class="job-progress"><div class="job-state"><span class="pill ${t.status===4?'running':''}">${E(status[t.status]||'Waiting')}</span><span>${(100*t.percentDone).toFixed(1)}%</span></div><div class="progress"><i style="width:${100*t.percentDone}%"></i></div><div class="job-speed">↓ ${bytes(t.rateDownload)}/s · ↑ ${bytes(t.rateUpload)}/s</div></div><div class="job-controls">${button(t.status===0?'▶':'Ⅱ',t.status===0?'Resume':'Pause',`data-torrent="${E(t.hashString)}" data-action="${t.status===0?'resume':'pause'}"`)}${button('▤','Select files',`data-torrent-files="${E(t.hashString)}"`)}${button('×','Remove torrent, keep files',`data-torrent="${E(t.hashString)}" data-action="remove"`)}</div></article>`).join('');
+  $('#torrents').innerHTML=state.torrents.map(t=>`<article class="job torrent-job">${[4,6].includes(t.status)?'<span class="torrent-active-dot" title="Active: downloading or seeding" aria-label="Active torrent"></span>':''}<div class="source-icon torrent">⇄</div><div><div class="job-title">${E(t.name)}</div><div class="job-meta">${bytes(t.totalSize)} <b>·</b> Peers ${t.peersConnected||0} · ↓ ${t.peersSendingToUs||0} · ↑ ${t.peersGettingFromUs||0} <b>·</b> Ratio ${Number(t.uploadRatio||0).toFixed(2)}</div>${t.errorString?`<p class="form-error">${E(t.errorString)}</p>`:''}</div><div class="job-progress"><div class="job-state"><span class="pill ${t.status===4?'running':''}">${E(status[t.status]||'Waiting')}</span><span>${(100*t.percentDone).toFixed(1)}%</span></div><div class="progress"><i style="width:${100*t.percentDone}%"></i></div><div class="job-speed">↓ ${bytes(t.rateDownload)}/s · ↑ ${bytes(t.rateUpload)}/s</div></div><div class="job-controls">${button(t.status===0?'▶':'Ⅱ',t.status===0?'Resume':'Pause',`data-torrent="${E(t.hashString)}" data-action="${t.status===0?'resume':'pause'}"`)}${button('▤','Select files',`data-torrent-files="${E(t.hashString)}"`)}${button('×','Remove torrent, keep files',`data-torrent="${E(t.hashString)}" data-action="remove"`)}</div></article>`).join('');
 }
 async function setPage(next){
   page=next; for(const name of ['queue','torrents','files','tools','speed','settings'])$('#'+name+'Page').hidden=name!==next;
@@ -329,11 +331,14 @@ async function showTorrentFiles(id){
   const torrent=await api('torrent?id='+encodeURIComponent(id));$('#detailTitle').textContent=torrent.name;
   if(!torrent.files.length){$('#detailBody').innerHTML='<p class="hint">Metadata is not available yet. Start the torrent briefly and reopen Files. Magnet links need peers to discover their file list.</p>';}
   else{$('#detailBody').innerHTML=`<p class="hint">Unchecking a file stops future downloading; it does not delete existing data. Shared torrent pieces may contain small portions of adjacent files.</p><form id="torrentFilesForm" novalidate data-id="${E(id)}"><div class="torrent-files">${torrent.files.map((f,i)=>`<label><input type="checkbox" name="file" value="${i}" ${torrent.fileStats?.[i]?.wanted!==false?'checked':''}><span class="torrent-file-info"><strong>${E(f.name)}</strong><small>${bytes(f.length)} · ${f.length?(100*f.bytesCompleted/f.length).toFixed(0):100}% downloaded</small></span></label>`).join('')}</div><div class="dialog-footer"><button type="button" class="secondary" data-torrent="${E(id)}" data-action="verify">Verify existing data</button><button class="primary" type="submit">Save file selection</button></div></form>`;}
+  if(torrent.folder!==undefined)$('#detailBody').insertAdjacentHTML('afterbegin',`<button class="secondary torrent-folder-link" type="button" data-job-folder="${E(torrent.folder)}">Open downloaded files folder ↗</button>`);
+  $('#detailBody').insertAdjacentHTML('afterbegin','<nav class="torrent-detail-tabs"><button type="button" class="secondary selected" data-torrent-tab="files">Files</button><button type="button" class="secondary" data-torrent-tab="trackers">Trackers &amp; peers</button></nav>');
   appendTorrentTrackers(torrent,id);
+  $('.torrent-trackers').hidden=true;
   openDialog('detailDialog');
 }
 $('#authForm').addEventListener('submit',async event=>{event.preventDefault();const form=event.target;const button=$('button[type=submit]',form);button.disabled=true;$('#authError').textContent='';try{const data=Object.fromEntries(new FormData(form));await api(form.dataset.setup==='true'?'setup':'login',data);form.reset();await showAuth();}catch(error){$('#authError').textContent=error.message;if($('#auth').hidden&&!state)startDesk();}finally{button.disabled=false;}});
-$('#downloadForm').addEventListener('submit',event=>{event.preventDefault();action(async()=>{const form=event.target,data=Object.fromEntries(new FormData(form));data.urls=cleanLinks(data.urls);data.filename=form.filename.value.trim();data.folder_selected=form.folder_selected.checked;data.browser_fallback=form.browser_fallback.checked;data.playlist=form.playlist.checked;data.subtitles=form.subtitles.checked;const result=await api('jobs',data);closeDialog($('#downloadDialog'));form.urls.value='';updateLinkCount();toast(`${result.ids.length} download(s) queued${result.skipped?`; ${result.skipped} duplicate(s) skipped`:''}.`);await refresh();});});
+$('#downloadForm').addEventListener('submit',event=>{event.preventDefault();action(async()=>{const form=event.target,data=Object.fromEntries(new FormData(form));data.urls=cleanLinks(data.urls);data.filename=form.filename.value.trim();data.folder_selected=form.folder_selected.checked;data.batch_parallel=form.batch_parallel.checked;data.browser_fallback=form.browser_fallback.checked;data.playlist=form.playlist.checked;data.subtitles=form.subtitles.checked;const result=await api('jobs',data);closeDialog($('#downloadDialog'));form.urls.value='';form.batch_name.value='';form.batch_parallel.checked=false;updateLinkCount();toast(`${result.ids.length} download(s) queued${result.skipped?`; ${result.skipped} duplicate(s) skipped`:''}.`);await refresh();});});
 let torrentBatchBusy=false;
 const torrentFileInput=$('#torrentForm [name=torrent]');
 torrentFileInput.onchange=()=>{
@@ -404,7 +409,7 @@ $('#settingsForm').addEventListener('submit',event=>{event.preventDefault();acti
 $('#passwordForm').addEventListener('submit',event=>{event.preventDefault();action(async()=>{await api('password',Object.fromEntries(new FormData(event.target)));event.target.reset();toast('Password changed. Sign in again on each device.');await showAuth();});});
 $('#folderCreate').addEventListener('submit',event=>{event.preventDefault();action(async()=>{const path=join(folderPath,event.target.elements.name.value.trim());await api('folders',{path});event.target.reset();folderPath=path;await loadFolders();});});
 $('#folderUp').onclick=()=>action(async()=>{folderPath=parent(folderPath);await loadFolders();});
-$('#chooseFolder').onclick=()=>{if(folderTarget==='downloadForm')$('#downloadForm [name=folder_selected]').checked=true;$('#'+folderTarget+' [name=folder]').value=folderPath;closeDialog($('#folderDialog'));};
+$('#chooseFolder').onclick=()=>{if(folderTarget==='downloadForm')folderEdited=true;if(folderTarget==='downloadForm')$('#downloadForm [name=folder_selected]').checked=true;$('#'+folderTarget+' [name=folder]').value=folderPath;closeDialog($('#folderDialog'));};
 $('#filesUp').onclick=()=>action(async()=>{await fileNavigate(parent(filePath));});
 $('#refreshFiles').onclick=()=>action(loadFiles);
 $('#newFileFolder').onclick=()=>action(async()=>{const name=await uiMessage('Create inside Zedair/'+filePath,{title:'New folder',accept:'Create folder',input:true});if(!name)return;await api('folders',{path:join(filePath,name.trim())});await loadFiles();});
@@ -457,7 +462,7 @@ document.addEventListener('click',event=>{
   });
 });
 document.addEventListener('submit',event=>{if(event.target.id==='torrentFilesForm'){event.preventDefault();action(async()=>{const wanted=$$('input:checked',event.target).map(i=>Number(i.value));await api('torrent/action',{id:event.target.dataset.id,action:'files',wanted});closeDialog($('#detailDialog'));toast('File selection saved.');});}});
-document.addEventListener('visibilitychange',()=>{if(!document.hidden&&!$('#shell').hidden)refresh();});
+document.addEventListener('visibilitychange',()=>{visibilityGeneration++;clearTimeout(timer);if(!document.hidden&&!$('#shell').hidden){refreshFailures=0;setTimeout(()=>refresh(),350);}});
 let startupRetry=null,startupFailures=0;
 async function startDesk(){
   clearTimeout(startupRetry);
@@ -629,7 +634,7 @@ $('#startAll').onclick=()=>action(async()=>{
 });
 $('#clearWaiting').onclick=()=>action(async()=>{
   const button=$('#clearWaiting');if(button.disabled)return;
-  if(!await uiMessage('Remove ALL waiting queue entries, including paused downloads and scheduled retries, across every page and search? Downloaded and partial files will stay. Active, failed and finished downloads are not removed.',{title:'Clear waiting queue',accept:'Clear All',danger:true}))return;
+  if(!await uiMessage('Remove ALL waiting queue entries, that have never started, across every page and search? Downloaded and partial files will stay. Retries, paused, active, failed and finished downloads are not removed.',{title:'Clear waiting queue',accept:'Clear All',danger:true}))return;
   button.disabled=true;button.textContent='Clearing…';
   try{const r=await api('jobs/clear-waiting',{confirm:true});toast(r.count?`${r.count} waiting queue entries removed. Files kept.`:'No waiting downloads to clear.');await refresh();}
   finally{button.disabled=false;button.textContent='Clear All';}
@@ -701,8 +706,6 @@ for(const dialog of $$('dialog')){
 }
 const settingGroups={
   transferControls:[
-    ['download_reserve_mib','Memory headroom to keep','MiB','New downloads wait when host or service memory is low.'],
-    ['download_worker_mib','Memory budget per new download','MiB','Startup estimate, not a process memory limit. Higher values launch fewer jobs at once.'],
     ['simultaneous_downloads','Concurrent downloads','jobs','Website downloads. Reducing this limit safely returns excess jobs to the queue. Browser extraction stays one at a time; torrents have a separate limit.'],
     ['reserve_gib','Keep SSD space free','GiB','Pause new downloads before the SSD fills up.'],
     ['media_kib','Website speed limit','speed','Per active website download; 0 means unlimited.'],
@@ -715,6 +718,7 @@ const settingGroups={
     ['seed_ratio','Stop seeding at ratio','×','0 stops seeding after the download.'],
     ['retry_count','Automatic retries','retries','Waits 1, 2, 4… minutes between attempts.'],
     ['playlist_limit','Playlist item limit','items','Maximum items per playlist.']],
+  instagramControls:[['instagram_gap_min','Gap between jobs · minimum','s'],['instagram_gap_max','Gap between jobs · maximum','s'],['instagram_media_min','Gap between media · minimum','s'],['instagram_media_max','Gap between media · maximum','s'],['instagram_cooldown_hours','Rate-limit cooldown','h']],
   browserControls:[
     ['browser_timeout','Discovery budget','s'],['browser_settle','Wait for quality variants','s'],
     ['browser_min_memory_mib','Minimum memory headroom','MiB'],['browser_max_frames','Frames inspected','frames'],
@@ -728,7 +732,7 @@ const savingSettings=new Map();let settingsSaveChain=Promise.resolve();
 function buildSettingControls(){
   if($('#transferControls').children.length)return;
   for(const [id,entries] of Object.entries(settingGroups))$('#'+id).innerHTML=entries.map(([key,label,unit,note])=>{
-    const spec=state.settings_schema[key];return `<label class="range-control"><span class="range-heading"><span>${E(label)}</span><output id="value-${key}" for="setting-${key}"></output></span><input id="setting-${key}" name="${key}" type="range" min="${spec.min}" max="${spec.max}" step="${spec.step}" data-unit="${E(unit)}" data-autosave><span class="range-bounds"><span>${spec.min}</span><span>${spec.max}</span></span>${note?`<small>${E(note)}</small>`:''}</label>`;
+    const spec=state.settings_schema[key];return `<label class="range-control"><span class="range-heading"><span>${E(label)}</span><output id="value-${key}" for="setting-${key}"></output></span><input id="setting-${key}" name="${key}" type="range" min="${spec.min}" max="${spec.max}" step="${spec.step}" data-unit="${E(unit)}" data-autosave><button type="button" class="range-edit" data-adjust-range="setting-${key}">Adjust</button><span class="range-bounds"><span>${spec.min}</span><span>${spec.max}</span></span>${note?`<small>${E(note)}</small>`:''}</label>`;
   }).join('');
 }
 function rangeValue(field){return field._choices?field._choices[Number(field.value)]:Number(field.value);}

@@ -20,20 +20,22 @@ class BulkQueueTests(Fixture):
         self.assertFalse(self.desk.get_setting('hold',False))
 
     def test_clear_requires_confirmation_and_keeps_files_and_other_states(self):
-        jobs=self.prepare();file=self.desk.root/'keep.mp4';file.write_bytes(b'keep')
+        jobs=self.prepare()
+        for state in ('queued','blocked'):self.desk.update_job(jobs[state],attempts=0)
+        file=self.desk.root/'keep.mp4';file.write_bytes(b'keep')
         with self.assertRaises(APIError):self.desk.queue_bulk_action('clear-waiting',{})
         self.assertEqual(len(self.desk.rows('SELECT id FROM jobs')),8)
         result=self.desk.queue_bulk_action('clear-waiting',{'confirm':True})
-        self.assertEqual(result['count'],4)
+        self.assertEqual(result['count'],2)
         remaining={r['status'] for r in self.desk.rows('SELECT status FROM jobs')}
-        self.assertEqual(remaining,{'running','error','done','cancelled'})
+        self.assertEqual(remaining,{'running','error','done','cancelled','retry','paused'})
         self.assertEqual(file.read_bytes(),b'keep')
         self.assertEqual(self.desk.queue_bulk_action('clear-waiting',{'confirm':True})['count'],0)
 
     def test_stopping_worker_uses_deferred_removal(self):
         jobs=self.prepare();jid=jobs['paused'];self.desk.workers[jid]=object()
         try:
-            self.desk.queue_bulk_action('clear-waiting',{'confirm':True})
+            self.desk.selected_queue_action({'action':'remove','ids':[jid],'confirm':True})
             job=self.desk.job(jid)
             self.assertEqual(job['remove_requested'],1)
             self.assertEqual(job['status'],'cancelled')
