@@ -55,6 +55,8 @@ def add(desk,data):
         if not isinstance(item,dict) or not re.fullmatch(r'(?:[0-9a-fA-F]{40}|[0-9a-fA-F]{64})',str(item.get('hashString',''))):raise APIError('Torrent engine returned no valid torrent identifier',502)
         key=item['hashString']
         if 'torrent-duplicate' not in result:
+            protected=desk.get_setting('torrent_protected_paths',[])
+            desk.set_setting('torrent_protected_paths',sorted(set(protected+[str((folder/item['name']).resolve()) if item.get('name') and 'filename' not in arguments else str(folder.resolve())])))
             baseline(desk,key)
             if not paused:
                 ready(desk);desk.rpc.call('torrent-start',{'ids':[key]})
@@ -109,6 +111,7 @@ def fresh_copy(desk,data):
             desk.rpc.call('torrent-remove',{'ids':[key],'delete-local-data':False})
             added=desk.rpc.call('torrent-add',{**arguments,'download-dir':str(folder)})
             if added.get('torrent-added',{}).get('hashString')!=key:raise APIError('Fresh torrent registration was not confirmed',502)
+            desk.set_setting('torrent_protected_paths',sorted(set(desk.get_setting('torrent_protected_paths',[])+[str(folder.resolve())])))
             baseline(desk,key)
             desk.rpc.call('torrent-verify',{'ids':[key]})
             if not pending['paused']:

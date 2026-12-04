@@ -4,6 +4,7 @@ import secrets
 import shutil
 from pathlib import Path
 from publishing import filename, MEDIA
+from torrent_ownership import paths as torrent_paths, overlaps
 
 
 def finish_folder_rename(desk):
@@ -59,8 +60,7 @@ def rename_folder(desk,data):
         for jid in set(desk.workers)|set(desk.processes):
             job=desk.job(jid)
             if (desk.root/job['folder']/job['subdir']).is_relative_to(source):raise ValueError('Wait for this folder’s download worker to stop')
-        for path in protection(desk)['torrents']:
-            if path.is_relative_to(source):raise ValueError('Remove the torrent using this folder first; keep its files')
+        if overlaps(source,protection(desk)['torrents']):raise ValueError('Remove the torrent using this folder first; keep its files')
         inventory=folder_inventory(desk,source)  # Refuse symlinks, nested mounts and special files.
         new=target.relative_to(desk.root).as_posix();st=source.stat()
         journal=desk.state/'folder-rename.json';temp=journal.with_suffix('.tmp')
@@ -75,12 +75,12 @@ def rename_folder(desk,data):
 
 
 def protection(desk):
-    """One fresh ownership snapshot per batch; fail closed when RPC is unavailable."""
-    torrents=desk.rpc.call('torrent-get',{'fields':['downloadDir','files']}).get('torrents',[])
+    """One ownership snapshot per batch, with persisted torrent protection offline."""
+    torrents=torrent_paths(desk)
     return {
         'legacy':[desk.root/j['folder']/j['subdir'] for j in desk.rows("SELECT * FROM jobs WHERE status IN ('running','queued','retry','paused','blocked')") if j['layout']==1],
         'reserved':{desk.root/r['folder']/r['subdir']/r['target'] for r in desk.rows('SELECT p.target,j.folder,j.subdir FROM published p JOIN jobs j ON p.job=j.id WHERE p.complete=0')},
-        'torrents':{(Path(t['downloadDir'])/f['name']).resolve() for t in torrents for f in t.get('files',[])}
+        'torrents':torrents
     }
 
 
@@ -98,7 +98,7 @@ def guard(desk,path,stamp=None,ownership=None):
         if path.is_relative_to(folder):
             raise ValueError('Cancel the legacy download before changing its files')
     if path in ownership['reserved']:raise ValueError('This file is still being saved')
-    if path.resolve() in ownership['torrents']:raise ValueError('Remove this torrent from its queue before changing its files')
+    if overlaps(path,ownership['torrents']):raise ValueError('Remove this torrent from its queue before changing its files')
     return st
 
 
@@ -219,10 +219,7 @@ def delete_folder(desk,data):
             if any((desk.root/j['folder']/j['subdir']).is_relative_to(path) for j in active):raise ValueError('Wait for the current download to stop')
         for r in desk.rows('SELECT p.target,j.folder,j.subdir FROM published p JOIN jobs j ON p.job=j.id WHERE p.complete=0'):
             if (desk.root/r['folder']/r['subdir']/r['target']).is_relative_to(path):raise ValueError('A file in this folder is still being saved')
-        for t in desk.rpc.call('torrent-get',{'fields':['downloadDir','files']}).get('torrents',[]):
-            base=Path(t['downloadDir']).resolve()
-            if base.is_relative_to(path.resolve()) or any((base/f['name']).resolve().is_relative_to(path.resolve()) for f in t.get('files',[])):
-                raise ValueError('Remove the torrent using this folder before deleting its files')
+        if overlaps(path,torrent_paths(desk)):raise ValueError('Remove the torrent using this folder before deleting its files')
         desk.destination(data['path'],reserve=False)
         shutil.rmtree(path)  # Python's fd-based implementation does not follow substituted symlinks.
         relative=path.relative_to(desk.root).as_posix()
