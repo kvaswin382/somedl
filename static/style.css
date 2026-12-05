@@ -255,3 +255,21 @@ body.dark #toast[data-type=warning]{--toast-bg:#40331b;--toast-ink:#ffe1a0;--toa
 @media(max-width:760px){.batch-row{align-items:stretch;flex-direction:column}.batch-buttons{justify-content:flex-start}.download-dialog .dialog-footer{flex-wrap:wrap}.download-dialog .dialog-footer>span{display:none}.download-dialog [data-download-panel] .form-grid{grid-template-columns:1fr 1fr}}
 
 .torrent-detail-tabs{display:flex;gap:8px;margin-bottom:16px}.torrent-detail-tabs .selected{background:var(--blue);color:white;border-color:var(--blue)}.torrent-tracker-list{display:grid;gap:10px;margin-bottom:16px}.torrent-tracker-list article{border:1px solid var(--line);border-radius:8px;padding:12px;min-width:0}.torrent-tracker-list strong,.torrent-tracker-list small{display:block;overflow-wrap:anywhere}.torrent-tracker-list article>div{display:flex;flex-wrap:wrap;gap:16px;margin:8px 0}.torrent-tracker-list small{color:var(--muted)}
+
+/* Keep the queue visible beneath compact mobile controls. */
+@media(max-width:760px){
+ #queuePage>.page-heading{flex-direction:row;align-items:center;gap:10px}
+ #queuePage>.page-heading h1{font-size:24px}
+ #queuePage>.page-heading .muted:empty{display:none}
+ #queuePage>.page-heading>button{width:auto;padding:12px;font-size:12px}
+ #queuePage>.stats{grid-template-columns:repeat(4,minmax(0,1fr));margin-bottom:12px}
+ #queuePage>.stats>div{padding:10px 7px!important;grid-column:auto}
+ #queuePage>.stats strong{font-size:18px!important;white-space:nowrap}
+ #queuePage>.stats small{display:none}
+ #queuePage>.stats .disk-track{margin-top:8px}
+ .batch-panel{padding:12px 14px;margin-bottom:10px}
+ .batch-filter{display:flex;align-items:center;gap:12px;max-width:none;margin:0 0 12px;white-space:nowrap}
+ .batch-filter select{margin:0;min-width:0;flex:1}
+ .board-toolbar .filters{flex-wrap:nowrap;overflow-x:auto;justify-content:flex-start;width:100%;padding-bottom:4px}
+ .board-toolbar .filters button{flex:none;white-space:nowrap}
+}

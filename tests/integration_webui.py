@@ -146,7 +146,7 @@ with sync_playwright() as pw:
             screenshot(page,'download-desktop')
             page.locator('#downloadForm button[type=submit]').click()
             expect(page.locator('#downloadDialog')).not_to_be_visible()
-            assert desk.rows("SELECT name FROM batches WHERE name='Browser fixture batch'")
+            assert desk.rows("SELECT name FROM batches WHERE name='UI controls batch'")
             jobs=desk.rows('SELECT * FROM jobs');assert len(jobs)==1 and jobs[0]['quality']=='best' and jobs[0]['container']=='mp4' and not jobs[0]['remote']
             expect(page.locator('.source-icon')).to_have_class(__import__('re').compile('favicon-loaded'))
             expect(page.locator('.source-fallback')).to_be_hidden()
@@ -382,7 +382,7 @@ with sync_playwright() as pw:
                 page.locator('#messageCancel').click();page.locator('#filesUp').click()
             page.locator('[data-page=settings]').click()
             page.route('**/api/state',lambda r:r.abort())
-            page.evaluate('() => refresh()');expect(page.locator('#connection')).to_have_class(__import__('re').compile('offline'))
+            page.evaluate('async () => { await refresh(); await refresh(); }');expect(page.locator('#connection')).to_have_class(__import__('re').compile('offline'))
             assert page.locator('#connection').evaluate('(el) => getComputedStyle(el).color')=='rgb(255, 148, 117)'
             page.unroute('**/api/state');page.evaluate('() => refresh()')
             expect(page.locator('#connection')).not_to_have_class(__import__('re').compile('offline'))
@@ -768,9 +768,11 @@ with sync_playwright() as pw:
             page.locator('[data-filter=all]').click()
             expect(page.locator('#pauseAll')).to_be_visible();expect(page.locator('#clearWaiting')).to_be_hidden();expect(page.locator('#retryAll')).to_be_hidden()
             no_overflow(page);assert not errors,errors
+            desk.add_jobs({'urls':['https://example.com/batch-controls'], 'batch_name':'UI controls batch'})
+            page.evaluate('() => refresh()')
             page.locator('#batchPanel summary').click()
-            expect(page.locator('#batchList')).to_contain_text('Browser fixture batch')
-            first_batch=desk.rows("SELECT id FROM batches WHERE name='Browser fixture batch'")[0]['id']
+            expect(page.locator('#batchList')).to_contain_text('UI controls batch')
+            first_batch=desk.rows("SELECT id FROM batches WHERE name='UI controls batch'")[0]['id']
             with page.expect_response('**/api/batches/action'):
                 page.locator('[data-batch="'+first_batch+'"][data-batch-action=parallel]').click()
             assert desk.rows('SELECT parallel FROM batches WHERE id=?',(first_batch,))[0]['parallel']==1

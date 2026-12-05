@@ -38,7 +38,7 @@ jobs:
           for test in tests/integration_*.py; do
             python "$test" || exit $?
           done
-      - run: node --check static/app.js && node --check static/extras.js
+      - run: node --check static/app.js && node --check static/extras.js && node --check static/queue_ux.js
       - run: sha256sum -c MANIFEST.sha256
       - name: Save UI screenshots
         if: always()
