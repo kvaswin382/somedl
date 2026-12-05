@@ -45,7 +45,7 @@ with tempfile.TemporaryDirectory() as root:
     def validate(url):
         if not url.startswith(base+'/'):raise ValueError('Fixture forbids external requests')
         return url
-    spec={'args':[sys.executable,'-c','pass'],'state':str(root),'dest':str(dest),'url':'https://www.instagram.com/p/Exact/','container':'mp4','quality':'best','settings':{}}
+    spec={'args':[sys.executable,'-c','pass'],'state':str(root),'dest':str(dest),'url':'https://www.instagram.com/p/Exact/','container':'mp4','quality':'best','settings':{'instagram_media_min':0,'instagram_media_max':0}}
     output=io.StringIO()
     try:
         with patch('instagram_browser.discover',side_effect=discover),patch('download_http.validate_url',side_effect=validate),contextlib.redirect_stdout(output):assert fallback.run(spec)==0

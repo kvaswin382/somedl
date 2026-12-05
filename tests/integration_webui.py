@@ -134,6 +134,8 @@ with sync_playwright() as pw:
             page.set_viewport_size({'width':1360,'height':940})
             page.evaluate('() => {document.body.classList.remove("dark");scrollTo(0,0)}')
             page.locator('[data-open=downloadDialog]').first.click()
+            expect(page.locator('#downloadForm [data-download-step]')).to_have_count(2)
+            expect(page.locator('#remoteDownloadForm [data-download-panel]')).to_have_count(0)
             expect(page.locator('#downloadForm [name=container]')).to_have_value('mp4')
             page.locator('#downloadForm [name=urls]').fill('https://files.example.com/photo.jpg\nhttps://example.net/master.m3u8')
             expect(page.locator('#linkCount')).to_have_text('2 links')

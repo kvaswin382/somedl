@@ -58,7 +58,9 @@ def action(desk,data):
             if type(value) is not bool:raise ValueError('Choose whether this batch may run in parallel')
             desk.db.execute('UPDATE batches SET parallel=? WHERE id=?',(int(value),bid))
         elif op in ('up','down'):
-            ordered=desk.rows('SELECT id FROM batches ORDER BY position,created,id');ids=[r['id'] for r in ordered];i=ids.index(bid);other=i+(-1 if op=='up' else 1)
+            ordered=snapshot(desk);ids=[r['id'] for r in ordered];
+            if bid not in ids:raise ValueError('Batch has no queue entries')
+            i=ids.index(bid);other=i+(-1 if op=='up' else 1)
             if 0<=other<len(ids):ids[i],ids[other]=ids[other],ids[i]
             for pos,key in enumerate(ids):desk.db.execute('UPDATE batches SET position=? WHERE id=?',(pos,key))
         elif op in ('pause','start','remove'):

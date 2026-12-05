@@ -23,6 +23,12 @@ class BatchPolicyTests(Fixture):
         self.assertEqual(self.desk.job(first[0])['batch_id'],'')
         batches.action(self.desk,{'id':a,'action':'pause'})
         self.assertIn(first[0],[j['id'] for j in self.ready()])
+    def test_reorder_skips_deleted_batches(self):
+        ids=[self.add(['https://example.com/'+suffix])[0] for suffix in ('first','deleted','last')]
+        bids=[self.desk.job(j)['batch_id'] for j in ids]
+        batches.action(self.desk,{'id':bids[1],'action':'remove','confirm':True})
+        batches.action(self.desk,{'id':bids[2],'action':'up'})
+        self.assertEqual([b['id'] for b in batches.snapshot(self.desk)],[bids[2],bids[0]])
     def test_reorder_does_not_interrupt_active_sequential_batch(self):
         a=self.add(['https://example.com/a'])[0];b=self.add(['https://example.com/b'])[0]
         self.desk.workers[a]=object();self.desk.update_job(a,status='running')
@@ -72,3 +78,16 @@ class BatchPolicyTests(Fixture):
     def test_incomplete_threads_carousel_is_not_success(self):
         raw='<script type="application/json">'+json.dumps({'code':'wanted','carousel_media_count':3,'carousel_media':[{'image_versions2':{'candidates':[{'url':'https://cdn/one','width':1,'height':1}]}}]})+'</script>'
         with self.assertRaises(ValueError):threads_media(raw,'wanted')
+
+    def test_page_markup_is_balanced(self):
+        from html.parser import HTMLParser
+        from pathlib import Path
+        class Markup(HTMLParser):
+            def __init__(self):super().__init__();self.stack=[];self.errors=[]
+            def handle_starttag(self,tag,attrs):
+                if tag not in {'area','base','br','col','embed','hr','img','input','link','meta','param','source','track','wbr'}:self.stack.append(tag)
+            def handle_endtag(self,tag):
+                if not self.stack or self.stack[-1]!=tag:self.errors.append((self.getpos(),tag))
+                else:self.stack.pop()
+        page=Markup();page.feed((Path(__file__).resolve().parents[1]/'static/index.html').read_text())
+        self.assertEqual(page.errors,[]);self.assertEqual(page.stack,[])
