@@ -146,7 +146,7 @@ with sync_playwright() as pw:
             screenshot(page,'download-desktop')
             page.locator('#downloadForm button[type=submit]').click()
             expect(page.locator('#downloadDialog')).not_to_be_visible()
-            assert desk.rows("SELECT name FROM batches WHERE name='UI controls batch'")
+            assert desk.rows("SELECT name FROM batches WHERE name='Browser fixture batch'")
             jobs=desk.rows('SELECT * FROM jobs');assert len(jobs)==1 and jobs[0]['quality']=='best' and jobs[0]['container']=='mp4' and not jobs[0]['remote']
             expect(page.locator('.source-icon')).to_have_class(__import__('re').compile('favicon-loaded'))
             expect(page.locator('.source-fallback')).to_be_hidden()
