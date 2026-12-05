@@ -682,6 +682,8 @@ with sync_playwright() as pw:
                 assert page.locator('#detailDialog').evaluate('(el)=>el.scrollWidth<=el.clientWidth')
                 screenshot(page,'torrent-trackers-'+str(width))
                 page.locator('[data-torrent-tab=files]').click()
+                for button in page.locator('.torrent-detail .dialog-footer button,.torrent-detail .dialog-actions button').all():
+                    if button.is_visible():assert button.bounding_box()['height']<80, 'Torrent action is stretched vertically'
                 screenshot(page,'torrent-details-'+str(width))
             page.locator('#detailDialog [data-close]').click()
             page.set_viewport_size({'width':1360,'height':940})
