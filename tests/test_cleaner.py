@@ -63,3 +63,14 @@ class CleanerTests(Fixture):
         instagram_policy.failure(self.desk,'rate_limit','429',platform='threads')
         self.assertFalse(instagram_policy.eligible(self.desk,self.desk.job(a[0]),'threads'))
         self.assertTrue(instagram_policy.eligible(self.desk,{}))
+
+    def test_new_scan_replaces_old_results_and_deduplicates_pending(self):
+        self.desk.tasks.jobs['old']={'kind':'cleaner-large','status':'done','result':{'entries':[]}}
+        first=cleaner.start(self.desk,'large')
+        self.assertNotIn('old',self.desk.tasks.jobs)
+        self.assertEqual(cleaner.start(self.desk,'large'),first)
+
+    def test_server_retry_after_is_not_shortened(self):
+        before=time.time()
+        instagram_policy.failure(self.desk,'rate_limit','HTTP 429 Retry-After: 28800',platform='threads')
+        self.assertGreaterEqual(self.desk.get_setting('threads_cooldown_until'),before+28800)

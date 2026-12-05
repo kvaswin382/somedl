@@ -155,13 +155,20 @@ def capture(url,jar,state,quality='best',settings=None,dest=None):
                             errors.append('request: '+type(exc).__name__);r.abort()
                     context.route('**/*',route)
                     context.route_web_socket('**/*',lambda ws:ws.close())
-                    thread_documents=[];thread_bytes=[0];rate_limited=[False]
+                    thread_documents=[];thread_bytes=[0];rate_limited=[False];retry_after=[0]
                     thread_collection=None;thread_changed=0
                     def response(res):
                         try:
                             mime=res.headers.get('content-type','');k=kind(res.url,mime)
                             host=(urlsplit(res.url).hostname or '').lower()
-                            if res.status==429 and (host in ('threads.com','threads.net') or host.endswith(('.threads.com','.threads.net'))):rate_limited[0]=True
+                            if res.status==429 and (host in ('threads.com','threads.net') or host.endswith(('.threads.com','.threads.net'))):
+                                rate_limited[0]=True
+                                header=res.headers.get('retry-after','')
+                                try:
+                                    from email.utils import parsedate_to_datetime
+                                    seconds=int(header) if header.isdigit() else int(parsedate_to_datetime(header).timestamp()-time.time())
+                                    retry_after[0]=max(retry_after[0],seconds)
+                                except (TypeError,ValueError,OverflowError):pass
                             if res.status>=400:
                                 if k or res.request.resource_type=='document':errors.append(f'HTTP {res.status} {urlsplit(res.url).hostname}{urlsplit(res.url).path}')
                                 return
@@ -198,7 +205,7 @@ def capture(url,jar,state,quality='best',settings=None,dest=None):
                         print('ZEDPROFILE Browser inspecting rendered players, frames and network variants…',flush=True)
                         iteration=0
                         while time.monotonic()<deadline:
-                            if rate_limited[0]:raise ValueError('HTTP 429 Too Many Requests: Threads cooldown required')
+                            if rate_limited[0]:raise ValueError(f'HTTP 429 Too Many Requests: Threads cooldown required. Retry-After: {retry_after[0]}')
                             if available_memory()<120*1024**2:raise ValueError('Browser stopped: service memory headroom below 120 MiB')
                             for frame in page.frames[:settings['browser_max_frames']]:
                                 if time.monotonic()>=deadline:break
@@ -210,7 +217,7 @@ def capture(url,jar,state,quality='best',settings=None,dest=None):
                                         for n in range(min(3,controls.count())):
                                             if controls.nth(n).is_visible():controls.nth(n).click(timeout=800);break
                                 except Exception as exc:errors.append('player: '+type(exc).__name__)
-                            if rate_limited[0]:raise ValueError('HTTP 429 Too Many Requests: Threads cooldown required')
+                            if rate_limited[0]:raise ValueError(f'HTTP 429 Too Many Requests: Threads cooldown required. Retry-After: {retry_after[0]}')
                             if (urlsplit(page.url).hostname or '') in ('threads.com','www.threads.com','threads.net','www.threads.net'):
                                 post=re.search(r'/(?:post|t)/([\w-]+)',urlsplit(page.url).path)
                                 if post:

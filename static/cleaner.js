@@ -5,9 +5,10 @@ async function loadCleaner(){
   if(!id){const tasks=await api('tasks');if(req!==cleanerRequest)return;const last=tasks.tasks.filter(t=>t.kind==='cleaner-'+cleanerMode).pop();if(last){id=last.id;cleanerScans[cleanerMode]=id;}}
   $('#cleanerThresholdLabel').hidden=cleanerMode!=='large';
   $$('[data-cleaner-mode]').forEach(b=>b.classList.toggle('selected',b.dataset.cleanerMode===cleanerMode));
-  if(!id){$('#cleanerScan').disabled=false;cleanerRows=[];renderCleaner();$('#cleanerStatus').textContent='Scan the entire Zedair folder to review '+(cleanerMode==='duplicates'?'byte-identical copies. Keep one copy per group.':'large files, largest first.');return;}
+  if(!id){$('#cleanerScan').disabled=false;$('#cleanerPrevious').disabled=true;$('#cleanerNext').disabled=true;$('#cleanerCount').textContent='';cleanerRows=[];renderCleaner();$('#cleanerStatus').textContent='Scan the entire Zedair folder to review '+(cleanerMode==='duplicates'?'byte-identical copies. Keep one copy per group.':'large files, largest first.');return;}
   const r=await api('cleaner?id='+encodeURIComponent(id)+'&threshold='+$('#cleanerThreshold').value+'&offset='+cleanerOffset);
   if(req!==cleanerRequest)return;
+  if(r.status==='done'&&cleanerOffset&&(r.total||0)<=cleanerOffset){cleanerOffset=Math.max(0,Math.floor(((r.total||1)-1)/60)*60);return loadCleaner();}
   $('#cleanerStatus').textContent=r.status==='done'?`${r.total} matches · ${r.files} files checked · ${new Date(r.scanned_at*1000).toLocaleString()}`:`${r.status}: ${r.detail}${r.bytes?' · '+bytes(r.bytes)+' checked':''}`;
   $('#cleanerScan').disabled=['queued','running'].includes(r.status);
   cleanerRows=r.entries||[];$('#cleanerPrevious').disabled=!cleanerOffset;$('#cleanerNext').disabled=cleanerOffset+60>=(r.total||0);$('#cleanerCount').textContent=r.total?`${cleanerOffset+1}–${Math.min(cleanerOffset+60,r.total)} of ${r.total}`:'';

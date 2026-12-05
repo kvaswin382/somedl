@@ -824,10 +824,8 @@ with sync_playwright() as pw:
                 (desk.root/name).write_bytes(b'cleaner duplicate fixture')
             page.locator('[data-page=settings]').click();page.locator('[data-settings-tab=cleaner]').click()
             page.locator('#cleanerScan').click()
-            expect(page.locator('#cleanerStatus')).to_contain_text('queued')
-            key,work=next((key,work) for key,work in desk.tasks.pending if desk.tasks.jobs[key]['kind']=='cleaner-duplicates')
-            job=desk.tasks.jobs[key];job.update(status='done',result=work(job))
-            page.evaluate('() => loadCleaner()')
+            # A tiny scan may finish before the first status response; await its result.
+            expect(page.locator('#cleanerStatus')).to_contain_text('matches',timeout=15000)
             expect(page.locator('#cleanerResults .cleaner-item').first).to_be_visible()
             for width in (390,1360):
                 page.set_viewport_size({'width':width,'height':940})

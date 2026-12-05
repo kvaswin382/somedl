@@ -127,7 +127,7 @@ def forget_dates(desk,paths):
         desk.db.commit()
 
 
-def delete_batch(desk,data):
+def delete_batch(desk,data,job=None):
     items=data.get('files',[])
     if data.get('confirm') is not True or not isinstance(items,list) or not 1<=len(items)<=100:raise ValueError('Confirm deleting 1–100 files')
     if len({i.get('path') for i in items})!=len(items):raise ValueError('Duplicate file selection')
@@ -137,7 +137,11 @@ def delete_batch(desk,data):
             p=desk.destination(i.get('path',''),reserve=False);check_file(p,i.get('stamp'));paths.append(p)
         ownership=protection(desk)
         for p,i in zip(paths,items):guard(desk,p,i.get('stamp'),ownership)
-        for p in paths:p.unlink()
+        if job is not None:job.update(total=len(paths),removed=0,progress=0)
+        for index,p in enumerate(paths,1):
+            if job is not None:desk.tasks.check(job)
+            p.unlink()
+            if job is not None:job.update(removed=index,progress=100*index/len(paths),detail=f'Deleted {index} of {len(paths)} files')
         forget_dates(desk,paths)
     record(desk,'files deleted',f'{len(paths)} selected files')
     return {'removed':len(paths)}

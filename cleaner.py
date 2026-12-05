@@ -46,7 +46,11 @@ def start(desk,mode):
     with desk.lock,desk.tasks.lock:
         for j in desk.tasks.jobs.values():
             if j['kind']=='cleaner-'+mode and j['status'] in ('queued','running'):return {'id':j['id']}
-        return desk.tasks.submit('cleaner-'+mode,lambda job:scan(desk,job,mode))
+        queued=desk.tasks.submit('cleaner-'+mode,lambda job:scan(desk,job,mode))
+        # Keep one result per tab; repeated whole-drive scans must not accumulate RAM.
+        for key,j in list(desk.tasks.jobs.items()):
+            if j['kind']=='cleaner-'+mode and j['status'] not in ('queued','running'):del desk.tasks.jobs[key]
+        return queued
 
 
 def result(desk,key,threshold=100,offset=0):
@@ -90,9 +94,9 @@ def remove(desk,data,task=None):
                 if not keep:raise ValueError('Keep at least one copy in each duplicate group')
                 a=desk.destination(name,reserve=False);b=desk.destination(keep['path'],reserve=False)
                 if task:task['detail']='Verifying '+name;desk.tasks.check(task)
-                if stamp(b)!=keep['stamp'] or not identical(a,b,lambda:desk.tasks.check(task) if task else None):raise ValueError('Duplicate files changed; scan again')
+                if stamp(a)!=row['stamp'] or stamp(b)!=keep['stamp'] or not identical(a,b,lambda:desk.tasks.check(task) if task else None) or stamp(b)!=keep['stamp']:raise ValueError('Duplicate files changed; scan again')
         if task:desk.tasks.check(task);task['detail']=f'Deleting {len(selected)} selected files'
-        answer=delete_batch(desk,{'confirm':True,'files':[{'path':n,'stamp':lookup[n]['stamp']} for n in selected]})
+        answer=delete_batch(desk,{'confirm':True,'files':[{'path':n,'stamp':lookup[n]['stamp']} for n in selected]},task)
         for n in selected:lookup[n]['deleted']=True
         return answer
 
