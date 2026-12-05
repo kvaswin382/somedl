@@ -209,6 +209,19 @@ def run(spec):
                 except (ValueError,OSError):pass
         return result
     try:
+        if platforms.platform_for(spec['url'])=='threads':
+            # A single rendered visit avoids resolver/HEAD/extractor/static-page bursts.
+            # Use Chromium's matching native user agent and the saved session cookies.
+            source=normalize_url(spec['url'])
+            from web_session import browser_download_lease
+            from browser_capture import capture
+            browser_job.enter_context(browser_download_lease(state));browser_slot=True
+            print('ZEDENGINE browser',flush=True)
+            found,title,jar=capture(source,session.jar,state,spec.get('quality','best'),settings,dest)
+            for c in jar:session.jar.set_cookie(c)
+            save_jar()
+            if download(found,spec.get('filename') or title or 'Threads')==0:return completed()
+            raise ValueError('Threads media transfer did not finish')
         for attempt in range(settings['refresh_attempts']+1):
             save_jar()
             if attempt:say('Refreshing the original page and expiring playback URL; keeping resumable partial files.')
@@ -228,6 +241,7 @@ def run(spec):
                     if download(info,title)==0:return completed()
             except Exception as exc:
                 problems.append('HTTP inspection/transfer: '+diagnostic(exc));say(problems[-1])
+                if '429' in str(exc) or 'too many requests' in str(exc).lower():raise PermissionError('HTTP 429: stop requests and wait for the platform cooldown') from exc
             force=bool(spec.get('force')) or attempt>0
             if not force:
                 if platforms.platform_for(source)=='reddit':
@@ -268,7 +282,9 @@ def run(spec):
                 found,page_title,jar=discover(source,str(jarfile),spec.get('quality','best'),False)
                 for c in jar:session.jar.set_cookie(c)
                 if download(found,spec.get('filename') or page_title or title)==0:return completed()
-            except Exception as exc:problems.append('page: '+diagnostic(exc));say(problems[-1])
+            except Exception as exc:
+                problems.append('page: '+diagnostic(exc));say(problems[-1])
+                if '429' in str(exc) or 'too many requests' in str(exc).lower():raise PermissionError('HTTP 429: stop requests and wait for the platform cooldown') from exc
             print('ZEDENGINE browser',flush=True)
             try:
                 if not browser_slot:
@@ -279,6 +295,7 @@ def run(spec):
                 if download(found,spec.get('filename') or page_title or title)==0:return completed()
             except Exception as exc:
                 problems.append('browser: '+diagnostic(exc));say(problems[-1])
+                if '429' in str(exc) or 'too many requests' in str(exc).lower():raise PermissionError('HTTP 429: stop requests and wait for the platform cooldown') from exc
                 if any(s in str(exc).lower() for s in ('insufficient','executable doesn\'t exist','no playable media','unrelated or unranked')):break
             if attempt<settings['refresh_attempts']:time.sleep(min(10,2**attempt))
         raise ValueError('All applicable extraction stages failed.\n'+'\n'.join(p[:180]+' … '+p[-320:] if len(p)>520 else p for p in problems[-5:]))

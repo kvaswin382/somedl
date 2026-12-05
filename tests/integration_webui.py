@@ -90,7 +90,7 @@ with sync_playwright() as pw:
             page.locator('#authSubmit').click();expect(page.locator('#shell')).to_be_visible(timeout=12000)
             expect(page.locator('#startup')).to_have_count(0)
             page.unroute('**/api/state',initial_state)
-            expect(page.locator('#appVersion')).to_have_text('v2.4.1')
+            expect(page.locator('#appVersion')).to_have_text('v2.4.2')
             original_theme(page)
             # Toasts stay at the top and above nested modal backdrops, without stealing focus.
             for width,dark in [(1360,False),(1360,True),(390,False),(390,True)]:
@@ -805,6 +805,43 @@ with sync_playwright() as pw:
             expect(slider).to_have_value(original)
             assert desk.get_setting('simultaneous_downloads')==int(original)
             slider.dispatch_event('pointerdown',{'pointerType':'mouse'})
+            # Active torrent dot must not displace icon/title/actions on mobile.
+            desk.torrents=[{'hashString':'layout-active','name':'Visible active torrent with a long title.mp4','status':4,'totalSize':1000,'percentDone':.5,'rateDownload':100,'rateUpload':0,'uploadRatio':0}]
+            page.locator('[data-page=torrents]').click()
+            page.evaluate('() => refresh()')
+            for width in (390,1360):
+                page.set_viewport_size({'width':width,'height':940})
+                row=page.locator('.torrent-job').first
+                expect(row.locator('.job-title')).to_be_visible()
+                icon=row.locator('.source-icon').bounding_box();title=row.locator('.torrent-info').bounding_box();controls=row.locator('.job-controls').bounding_box()
+                assert icon['x']+icon['width']<=title['x'] and title['x']+title['width']<=controls['x']+1
+                assert abs(icon['y']-title['y'])<20
+                no_overflow(page);screenshot(page,'active-torrent-'+str(width))
+            desk.torrents=[]
+            # Cleaner is paged, thumbnail-led, and scanned off the request thread.
+            import cleaner
+            for name in ('cleaner-one.jpg','cleaner-two.jpg'):
+                (desk.root/name).write_bytes(b'cleaner duplicate fixture')
+            page.locator('[data-page=settings]').click();page.locator('[data-settings-tab=cleaner]').click()
+            page.locator('#cleanerScan').click()
+            expect(page.locator('#cleanerStatus')).to_contain_text('queued')
+            key,work=next((key,work) for key,work in desk.tasks.pending if desk.tasks.jobs[key]['kind']=='cleaner-duplicates')
+            job=desk.tasks.jobs[key];job.update(status='done',result=work(job))
+            page.evaluate('() => loadCleaner()')
+            expect(page.locator('#cleanerResults .cleaner-item').first).to_be_visible()
+            for width in (390,1360):
+                page.set_viewport_size({'width':width,'height':940})
+                for view in ('list','grid'):
+                    page.locator('[data-cleaner-view='+view+']').click()
+                    no_overflow(page);screenshot(page,'cleaner-'+view+'-'+str(width))
+            page.locator('[data-cleaner-select]').first.check()
+            expect(page.locator('#cleanerDelete')).to_be_enabled()
+            page.locator('#cleanerDelete').click();expect(page.locator('#messageDialog')).to_be_visible();page.locator('#messageCancel').click()
+            assert (desk.root/'cleaner-one.jpg').exists() and (desk.root/'cleaner-two.jpg').exists()
+            page.locator('[data-cleaner-mode=large]').click()
+            expect(page.locator('#cleanerThreshold')).to_be_visible()
+            assert page.locator('#cleanerThreshold option').all_text_contents()==['100 MB','200 MB','300 MB','400 MB','500 MB','1 GB']
+            assert not errors,errors
             print('PASS: original blue/neutral light and dark palettes, centered settings, border-free slider tracks and compact engine rows verified; real UI verified default MP4, live link count, stable single favicon, range autosave 1–20 step 1, masked token, release-aware engine cards, usage chart, exact highlight share, backdrop dismissal and mobile/dark layouts without overflow.')
         finally:
             browser.close();site.shutdown();site.server_close();thread.join();desk.close()

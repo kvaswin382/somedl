@@ -1,6 +1,6 @@
 # Zedair Download Desk
 
-**v2.4.1** · A private download desk for Ubuntu/Debian, built for small hardware.
+**v2.4.2** · A private download desk for Ubuntu/Debian, built for small hardware.
 
 Download webpages, images, videos, HLS streams and torrents. Browse your files, use rclone remotes, and manage everything from your phone or laptop. Site restrictions and login challenges can still prevent downloads.
 
@@ -55,6 +55,7 @@ Use `http://LAPTOP-IP:8787/` if `http://zed.local` does not resolve. Never expos
 
 ## Changelog
 
+- **2.4.2:** fixed mobile torrent layout and exact folder navigation; background recursive folder-size sorting; Cleaner with duplicate/large-file tabs, previews and protected deletion; fair batch slot sharing and serial Threads pacing with shared cooldowns.
 - **2.4.1:** optional batches with date-based names and full details; restored mobile overview and Add button; smaller queue actions/checkboxes; clearer RAM figures, reordered system settings, thin scrollbars and Telegram chat-access diagnostics.
 
 - **2.4.0:** reorderable batches, optional parallel batches, separate Retrying/Paused tabs, fresh-only Waiting actions, two-step download form, destination suggestions, Instagram pacing and shared cooldown, mobile slider protection, background-tab reconnect handling, torrent activity indicator/folder shortcut, Threads collection discovery improvements, unified Ubuntu/Debian setup.

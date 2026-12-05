@@ -69,6 +69,13 @@ class Tasks:
             try:
                 self.check(j);j.update(status='running',detail='Starting')
                 result=work(j);self.check(j);j.update(status='done',detail=j['detail'] if j['kind']=='duplicate-delete' else 'Completed',result=result)
+                if j['kind'] in ('cleaner-duplicates','cleaner-large'):
+                    from notifications import send
+                    settings=dict(self.desk.settings());settings['telegram_pin_critical']=False
+                    try:delivery=send(settings,'<b>Cleaner scan completed</b>\n'+str(result['files'])+' files checked · '+str(len(result['entries']))+' matches. Open Settings → Cleaner to review.',critical=True)
+                    except Exception:delivery={'ok':False,'errors':['Telegram delivery failed; scan results are available in Cleaner']}
+                    j['notification']=delivery
+                    if not delivery.get('ok'):record(self.desk,'Cleaner notification failed',str(delivery.get('errors',[])))
             except InterruptedError as exc:j.update(status='cancelled',detail=str(exc))
             except Exception as exc:j.update(status='error',detail=sanitized(str(exc))[:2000])
             finally:

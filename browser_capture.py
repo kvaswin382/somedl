@@ -155,11 +155,13 @@ def capture(url,jar,state,quality='best',settings=None,dest=None):
                             errors.append('request: '+type(exc).__name__);r.abort()
                     context.route('**/*',route)
                     context.route_web_socket('**/*',lambda ws:ws.close())
-                    thread_documents=[];thread_bytes=[0]
+                    thread_documents=[];thread_bytes=[0];rate_limited=[False]
                     thread_collection=None;thread_changed=0
                     def response(res):
                         try:
                             mime=res.headers.get('content-type','');k=kind(res.url,mime)
+                            host=(urlsplit(res.url).hostname or '').lower()
+                            if res.status==429 and (host in ('threads.com','threads.net') or host.endswith(('.threads.com','.threads.net'))):rate_limited[0]=True
                             if res.status>=400:
                                 if k or res.request.resource_type=='document':errors.append(f'HTTP {res.status} {urlsplit(res.url).hostname}{urlsplit(res.url).path}')
                                 return
@@ -196,6 +198,7 @@ def capture(url,jar,state,quality='best',settings=None,dest=None):
                         print('ZEDPROFILE Browser inspecting rendered players, frames and network variants…',flush=True)
                         iteration=0
                         while time.monotonic()<deadline:
+                            if rate_limited[0]:raise ValueError('HTTP 429 Too Many Requests: Threads cooldown required')
                             if available_memory()<120*1024**2:raise ValueError('Browser stopped: service memory headroom below 120 MiB')
                             for frame in page.frames[:settings['browser_max_frames']]:
                                 if time.monotonic()>=deadline:break
@@ -207,6 +210,7 @@ def capture(url,jar,state,quality='best',settings=None,dest=None):
                                         for n in range(min(3,controls.count())):
                                             if controls.nth(n).is_visible():controls.nth(n).click(timeout=800);break
                                 except Exception as exc:errors.append('player: '+type(exc).__name__)
+                            if rate_limited[0]:raise ValueError('HTTP 429 Too Many Requests: Threads cooldown required')
                             if (urlsplit(page.url).hostname or '') in ('threads.com','www.threads.com','threads.net','www.threads.net'):
                                 post=re.search(r'/(?:post|t)/([\w-]+)',urlsplit(page.url).path)
                                 if post:
@@ -218,7 +222,7 @@ def capture(url,jar,state,quality='best',settings=None,dest=None):
                                         if thread_collection is None or len(entries)>len(thread_collection):
                                             thread_collection=entries;thread_changed=time.monotonic()
                                         if time.monotonic()-started>=12 and time.monotonic()-thread_changed>=settings['browser_settle']:
-                                            return {'kind':'collection','items':[{'url':u,'headers':{'referer':page.url}} for u,e in thread_collection]},title,jar
+                                            return {'kind':'collection','items':[{'url':u,'headers':{'referer':page.url,'user-agent':page.evaluate('navigator.userAgent')}} for u,e in thread_collection]},title,jar
                                     except ValueError:pass
                             if iteration==2:page.mouse.wheel(0,400)
                             if thread_collection:page.wait_for_timeout(500);iteration+=1;continue
@@ -229,7 +233,7 @@ def capture(url,jar,state,quality='best',settings=None,dest=None):
                             page.wait_for_timeout(500);iteration+=1
                         for c in context.cookies():
                             jar.set_cookie(http.cookiejar.Cookie(0,c['name'],c['value'],None,False,c['domain'],c['domain'].startswith('.'),c['domain'].startswith('.'),c['path'],True,c['secure'],int(c['expires']) if c.get('expires',-1)>0 else None,c.get('expires',-1)<=0,None,None,{'HTTPOnly':''} if c.get('httpOnly') else {},False))
-                        if thread_collection:return {'kind':'collection','items':[{'url':u,'headers':{'referer':page.url}} for u,e in thread_collection]},title,jar
+                        if thread_collection:return {'kind':'collection','items':[{'url':u,'headers':{'referer':page.url,'user-agent':page.evaluate('navigator.userAgent')}} for u,e in thread_collection]},title,jar
                         probe_manifests(list(candidates.values()),jar,time.monotonic()+10)
                         result=select(list(candidates.values()),active,quality)
                         # Preserve the exact browser identity used for the request.

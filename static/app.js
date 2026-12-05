@@ -202,7 +202,7 @@ function renderTorrents(){
   $('#torrentAlert').hidden=!state.torrent_error;$('#torrentAlert').textContent=state.torrent_error;
   if(!state.torrents.length){$('#torrents').innerHTML=empty('⇄','No torrents yet.','Add a magnet link or upload a .torrent file. Files download directly into your chosen SSD folder.');return;}
   const status=['Paused','Verify queued','Verifying','Queued','Downloading','Seed queued','Seeding'];
-  $('#torrents').innerHTML=state.torrents.map(t=>`<article class="job torrent-job">${[4,6].includes(t.status)?'<span class="torrent-active-dot" title="Active: downloading or seeding" aria-label="Active torrent"></span>':''}<div class="source-icon torrent">⇄</div><div><div class="job-title">${E(t.name)}</div><div class="job-meta">${bytes(t.totalSize)} <b>·</b> Peers ${t.peersConnected||0} · ↓ ${t.peersSendingToUs||0} · ↑ ${t.peersGettingFromUs||0} <b>·</b> Ratio ${Number(t.uploadRatio||0).toFixed(2)}</div>${t.errorString?`<p class="form-error">${E(t.errorString)}</p>`:''}</div><div class="job-progress"><div class="job-state"><span class="pill ${t.status===4?'running':''}">${E(status[t.status]||'Waiting')}</span><span>${(100*t.percentDone).toFixed(1)}%</span></div><div class="progress"><i style="width:${100*t.percentDone}%"></i></div><div class="job-speed">↓ ${bytes(t.rateDownload)}/s · ↑ ${bytes(t.rateUpload)}/s</div></div><div class="job-controls">${button(t.status===0?'▶':'Ⅱ',t.status===0?'Resume':'Pause',`data-torrent="${E(t.hashString)}" data-action="${t.status===0?'resume':'pause'}"`)}${button('▤','Select files',`data-torrent-files="${E(t.hashString)}"`)}${button('×','Remove torrent, keep files',`data-torrent="${E(t.hashString)}" data-action="remove"`)}</div></article>`).join('');
+  $('#torrents').innerHTML=state.torrents.map(t=>`<article class="job torrent-job">${[4,6].includes(t.status)?'<span class="torrent-active-dot" title="Active: downloading or seeding" aria-label="Active torrent"></span>':''}<div class="source-icon torrent">⇄</div><div class="torrent-info"><div class="job-title">${E(t.name)}</div><div class="job-meta">${bytes(t.totalSize)} <b>·</b> Peers ${t.peersConnected||0} · ↓ ${t.peersSendingToUs||0} · ↑ ${t.peersGettingFromUs||0} <b>·</b> Ratio ${Number(t.uploadRatio||0).toFixed(2)}</div>${t.errorString?`<p class="form-error">${E(t.errorString)}</p>`:''}</div><div class="job-progress"><div class="job-state"><span class="pill ${t.status===4?'running':''}">${E(status[t.status]||'Waiting')}</span><span>${(100*t.percentDone).toFixed(1)}%</span></div><div class="progress"><i style="width:${100*t.percentDone}%"></i></div><div class="job-speed">↓ ${bytes(t.rateDownload)}/s · ↑ ${bytes(t.rateUpload)}/s</div></div><div class="job-controls">${button(t.status===0?'▶':'Ⅱ',t.status===0?'Resume':'Pause',`data-torrent="${E(t.hashString)}" data-action="${t.status===0?'resume':'pause'}"`)}${button('▤','Select files',`data-torrent-files="${E(t.hashString)}"`)}${button('×','Remove torrent, keep files',`data-torrent="${E(t.hashString)}" data-action="remove"`)}</div></article>`).join('');
 }
 async function setPage(next){
   page=next; for(const name of ['queue','torrents','files','tools','speed','settings'])$('#'+name+'Page').hidden=name!==next;
@@ -211,13 +211,13 @@ async function setPage(next){
   if(!state)return;
   if(next==='queue')renderJobs();if(next==='torrents')renderTorrents();if(next==='files')await loadFiles();if(next==='settings')renderSettings();if(next==='speed')renderSpeed();if(next==='tools'){renderTools();renderProfileJobs();}
 }
-let fileLoadController,previewPoll,previewAttempts=0,fileHistory=[''],fileHistoryIndex=0,fileSearchTimer;
+let sizeSortPoll,fileLoadController,previewPoll,previewAttempts=0,fileHistory=[''],fileHistoryIndex=0,fileSearchTimer;
 function fileNavigate(path,history=true){if(history&&fileHistory[fileHistoryIndex]!==path){fileHistory.splice(fileHistoryIndex+1);fileHistory.push(path);fileHistoryIndex=fileHistory.length-1;}filePath=path;$('#fileSearch').value='';return loadFiles();}
 $('#filesBack').onclick=()=>action(()=>{if(fileHistoryIndex>0)return fileNavigate(fileHistory[--fileHistoryIndex],false);});
 $('#filesForward').onclick=()=>action(()=>{if(fileHistoryIndex+1<fileHistory.length)return fileNavigate(fileHistory[++fileHistoryIndex],false);});
 $('#fileSearch').oninput=()=>{clearTimeout(fileSearchTimer);fileSearchTimer=setTimeout(()=>{fileOffset=0;action(loadFiles);},250);};
 async function loadFiles(){
-  clearTimeout(previewPoll);previewAttempts=0;
+  clearTimeout(previewPoll);clearTimeout(sizeSortPoll);previewAttempts=0;
   if(fileLoadController)fileLoadController.abort();fileLoadController=new AbortController();
   if(loadedFilePath!==filePath){fileOffset=0;loadedFilePath=filePath;selectedFiles.clear();}
   const request=++fileRequest;
@@ -227,6 +227,8 @@ async function loadFiles(){
     if(!fileEntries.length&&fileOffset){fileOffset=Math.max(0,fileOffset-filePageSize);return loadFiles();}
     for(const entry of fileEntries){const key=join(filePath,entry.name);if(selectedFiles.has(key)&&selectedFiles.get(key)!==entry.stamp)selectedFiles.delete(key);}
     renderFiles();schedulePreviewPoll();
+    if(result.sizes_pending){$('#fileList').insertAdjacentHTML('afterbegin','<p class="hint">Scanning subfolder sizes… sorting will update automatically.</p>');sizeSortPoll=setTimeout(()=>{if(page==='files'&&request===fileRequest)action(loadFiles);},2000);}
+    if(result.sizes_error)$('#fileList').insertAdjacentHTML('afterbegin',`<p class="form-error">${E(result.sizes_error)}</p>`);
   }catch(error){if(request===fileRequest)$('#fileList').innerHTML=empty('!','Storage unavailable',error.message);}
 }
 function schedulePreviewPoll(){
@@ -266,9 +268,9 @@ function renderFiles(){
     if(fileView==='grid'){
       const media=entry.thumbnail?`<span class="file-thumb"><img src="/api/thumbnail?path=${encodeURIComponent(path)}&v=${encodeURIComponent(entry.thumbnail_version||entry.stamp)}" loading="lazy" decoding="async" alt="${E(entry.name)}"></span>`:entry.preview==='image'?`<span class="file-thumb"><span class="thumb-fallback">▧</span><img src="/api/preview?path=${encodeURIComponent(path)}" loading="lazy" decoding="async" alt="${E(entry.name)}"></span>`:`<span class="file-thumb placeholder"><span>${icon}</span><small>${entry.directory?'FOLDER':entry.preview==='video'?(entry.thumbnail_state==='unavailable'?'PREVIEW UNAVAILABLE':'CREATING PREVIEW…'):entry.preview==='audio'?'AUDIO':'FILE'}</small></span>`;
       const tag=entry.directory||entry.preview?'button':'div';
-      return `<article class="file-card ${selectedFiles.has(path)?'is-selected':''}">${selection}<${tag} class="file-tile" ${tag==='button'?attrs:''}>${media}<strong>${E(entry.name)}</strong><small>${entry.directory?'Open folder':bytes(entry.size)}</small></${tag}>${actions}</article>`;
+      return `<article class="file-card ${selectedFiles.has(path)?'is-selected':''}">${selection}<${tag} class="file-tile" ${tag==='button'?attrs:''}>${media}<strong>${E(entry.name)}</strong><small>${entry.directory?(entry.size_scanned?bytes(entry.size)+' in folder':'Open folder'):bytes(entry.size)}</small></${tag}>${actions}</article>`;
     }
-    if(entry.directory)return `<div class="file-entry folder-entry"><button class="file-row" ${attrs}><span>${icon}</span><strong>${E(entry.name)}</strong><small>Open folder →</small></button>${actions}</div>`;
+    if(entry.directory)return `<div class="file-entry folder-entry"><button class="file-row" ${attrs}><span>${icon}</span><strong>${E(entry.name)}</strong><small>${entry.size_scanned?bytes(entry.size)+' · ':''}Open folder →</small></button>${actions}</div>`;
     const tag=entry.preview?'button':'div';return `<div class="file-entry ${selectedFiles.has(path)?'is-selected':''}">${selection}<${tag} class="file-row" ${tag==='button'?attrs:''}><span>${icon}</span><strong>${E(entry.name)}${entry.preview?'<span class="file-preview-label"> · Preview</span>':''}</strong><small>${bytes(entry.size)}</small></${tag}>${actions}</div>`;
   }).join(''):empty('▤','This folder is empty.','');
   renderSelection();
@@ -288,7 +290,7 @@ async function loadFolders(){
 }
 const platformNames={youtube:'YouTube',facebook:'Facebook',reddit:'Reddit',instagram:'Instagram',x:'X / Twitter',threads:'Threads',other:'Other websites'};
 function selectSettingsTab(tab){
-  settingsTab=tab; if(tab==='system'){renderSystem();action(loadSchedules);}if(tab==='backup')action(loadCloud);if(tab==='activity')action(()=>loadActivity());if(tab==='engines')action(()=>loadPackages());if(tab==='usage')action(loadUsage); $$('[data-settings-tab]').forEach(b=>b.classList.toggle('selected',b.dataset.settingsTab===tab));
+  settingsTab=tab; if(tab==='cleaner')action(loadCleaner); if(tab==='system'){renderSystem();action(loadSchedules);}if(tab==='backup')action(loadCloud);if(tab==='activity')action(()=>loadActivity());if(tab==='engines')action(()=>loadPackages());if(tab==='usage')action(loadUsage); $$('[data-settings-tab]').forEach(b=>b.classList.toggle('selected',b.dataset.settingsTab===tab));
   $$('[data-settings-panel]').forEach(p=>p.hidden=p.dataset.settingsPanel!==tab);
 }
 function renderSettings(){

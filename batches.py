@@ -53,7 +53,17 @@ def runnable(desk,rows):
         bid=row.get('batch_id','');b=batches.get(bid)
         if b and (b['paused'] or (not b['parallel'] and bid!=leader and row.get('profile_mode')!='stories')):continue
         result.append(row)
-    return sorted(result,key=lambda r:(r.get('profile_mode')!='stories',batches.get(r.get('batch_id'),{}).get('position',r['position']),r['position'],r['id']))
+    # Share global slots fairly between eligible batches and individual work.
+    # Parallel only changes eligibility; it never creates additional worker slots.
+    result.sort(key=lambda r:(batches.get(r.get('batch_id'),{}).get('position',r['position']),r['position'],r['id']))
+    counts={}
+    for jid in desk.workers:
+        bid=desk.job(jid).get('batch_id','');counts[bid]=counts.get(bid,0)+1
+    ranked=[]
+    for index,row in enumerate(result):
+        bid=row.get('batch_id','');turn=counts.get(bid,0);counts[bid]=turn+1
+        ranked.append((row.get('profile_mode')!='stories',turn,index,row))
+    return [r[-1] for r in sorted(ranked,key=lambda r:r[:3])]
 
 
 def action(desk,data):

@@ -682,7 +682,7 @@ class Desk:
             if job['cookie_profile']=='none':settings['auto_cookies']=False
             settings['platforms'] = self.platform_settings()
             cookie = self.cookie_for(job)
-            if key in ('instagram','facebook') and cookie:
+            if key in ('instagram','threads','facebook') and cookie:
                 instagram_session = platforms.CookieSession(cookie,key)
                 cookie = instagram_session.path
             command_job={**job,'kind':'video'} if job['kind']=='threads' else job
@@ -785,17 +785,21 @@ class Desk:
                 category, detail = platforms.failure_kind(error)
                 self.queue_notice(job,error)
                 cycle_attempts=max(1,attempts-job.get('retry_base',0))
-                instagram_stop=instagram_policy.failure(self,category,error) if job['kind']=='instagram' else None
+                social=platforms.platform_for(job['url'])
+                instagram_stop=instagram_policy.failure(self,category,error,social) if social in ('instagram','threads') else None
                 profile_retry=not instagram_stop and job.get('profile_mode') in ('posts','reels','everything','avatar') and job['kind']=='instagram' and category in ('transient',) and cycle_attempts<=96
                 again = profile_retry or (category=='transient' and cycle_attempts <= self.get_setting('retry_count', 3))
                 delay=random.randint(1800,3600)*min(8,2**min(cycle_attempts-1,3)) if profile_retry else min(1800,60*2**min(cycle_attempts-1,5))
                 if profile_retry:detail='Collection incomplete. Saved progress kept; cooling down before automatic retry.'
-                if instagram_stop:again=False;detail=instagram_stop
+                if instagram_stop:
+                    again=social=='threads' and category=='rate_limit' and cycle_attempts<=self.get_setting('retry_count',3)
+                    if again:delay=max(delay,self.get_setting(social+'_cooldown_until',now())-now())
+                    detail=instagram_stop
                 self.update_job(jid, status='retry' if again else 'error', attempts=attempts,
                     next_try=now() + delay,
                     last_error=error, error_kind=category, detail=detail if category!='transient' or again else 'Needs attention')
         finally:
-            if job['kind']=='instagram':instagram_policy.finish(self)
+            if platforms.platform_for(job['url']) in ('instagram','threads'):instagram_policy.finish(self,platforms.platform_for(job['url']))
             if instagram_session:
                 instagram_session.close()
             with self.lock:
@@ -843,8 +847,11 @@ class Desk:
                 if not row.get('remote') and not self.storage()['ready']:continue
                 key=platforms.platform_for(row['url'])
                 running=[self.job(jid) for jid in self.workers]
-                if key=='instagram' and not instagram_policy.eligible(self,row):continue
-                if key in ('instagram','facebook') and any(platforms.platform_for(r['url'])==key for r in running):continue
+                if key in ('instagram','threads') and not instagram_policy.eligible(self,row,key):
+                    notice=key.title()+' waiting for platform cooldown or account review; other platforms may continue'
+                    if row.get('detail')!=notice:self.update_job(row['id'],detail=notice)
+                    continue
+                if key in ('instagram','threads','facebook') and any(platforms.platform_for(r['url'])==key for r in running):continue
                 thread=threading.Thread(target=self.run_job,args=(row,),daemon=True)
                 self.workers[row['id']]=thread
                 thread.start();available-=1
@@ -967,11 +974,11 @@ class Desk:
         for job in jobs:
             job.update(self.live_progress(job['id']))
             job.pop('last_error', None)
-        return {'batches':batches.snapshot(self),'instagram_policy':{'review':self.get_setting('instagram_review_required',False),'cooldown_until':self.get_setting('instagram_cooldown_until',0),'next_start':self.get_setting('instagram_next_start',0)},'queue_resource_notice':self.queue_resource_notice,'storage': self.storage(), 'jobs': jobs, 'torrents': self.torrents,
+        return {'threads_policy':{'review':self.get_setting('threads_review_required',False),'cooldown_until':self.get_setting('threads_cooldown_until',0)},'batches':batches.snapshot(self),'instagram_policy':{'review':self.get_setting('instagram_review_required',False),'cooldown_until':self.get_setting('instagram_cooldown_until',0),'next_start':self.get_setting('instagram_next_start',0)},'queue_resource_notice':self.queue_resource_notice,'storage': self.storage(), 'jobs': jobs, 'torrents': self.torrents,
                 'torrent_error': self.torrent_error, 'telegram_result':self.get_setting('telegram_last_result',{}), 'settings_schema':engine_settings.schema(), 'settings': {**self.settings(),'telegram_bot_token':'','telegram_token_set':bool(self.get_setting('telegram_bot_token',''))}, 'speedtest': self.speedtest.snapshot(),
                 'cookies': {s: (self.state / ('cookies-' + s + '.txt')).exists() for s in COOKIE_SLOTS},
                 'platforms': self.platform_settings(), 'cookie_status': {s: platforms.cookie_status(self.state,s) for s in COOKIE_SLOTS},
-                'engine_versions':self.engine_versions,'uptime': int(now()-self.started), 'version': '2.4.1', 'tools': {'facebook_browser': profiles.browser_ready(), 'local_url': 'http://zed.local', 'local_enabled': Path('/etc/zedair/local-address-enabled').exists()}, 'session_days': DAYS}
+                'engine_versions':self.engine_versions,'uptime': int(now()-self.started), 'version': '2.4.2', 'tools': {'facebook_browser': profiles.browser_ready(), 'local_url': 'http://zed.local', 'local_enabled': Path('/etc/zedair/local-address-enabled').exists()}, 'session_days': DAYS}
 
     def add_stories(self,data):
         from instagram_story import target
@@ -1226,7 +1233,7 @@ class Handler(BaseHTTPRequestHandler):
         p = urllib.parse.urlsplit(self.path)
         query = urllib.parse.parse_qs(p.query)
         d = self.desk
-        if p.path in ('/', '/app.js', '/extras.js', '/queue_ux.js', '/style.css', '/favicon.svg'):
+        if p.path in ('/', '/app.js', '/extras.js', '/queue_ux.js', '/cleaner.js', '/style.css', '/favicon.svg'):
             file = HERE / 'static' / ('index.html' if p.path == '/' else p.path[1:])
             raw = file.read_bytes()
             self.send_response(200)
@@ -1349,7 +1356,11 @@ class Handler(BaseHTTPRequestHandler):
             sort=query.get('sort',['date'])[0];order=query.get('order',['desc'])[0]
             if sort not in ('name','size','date') or order not in ('asc','desc'):
                 raise APIError('Invalid file sort')
-            entries=[]
+            entries=[];sizes_pending=False;sizes_error=''
+            folder_sizes={}
+            if sort=='size':
+                from cleaner import directory_sizes
+                folder_sizes,sizes_pending,sizes_error=directory_sizes(d,path)
             dates={r['name']:r for r in d.rows('SELECT name,size,mtime_ns,downloaded FROM file_dates WHERE folder=?',(relative,))}
             reserved = {d.root/r['folder']/r['subdir']/r['target'] for r in d.rows('SELECT p.target,j.folder,j.subdir FROM published p JOIN jobs j ON p.job=j.id WHERE p.complete=0')}
             # Sort the complete directory before slicing a page; never sort just 24 items.
@@ -1364,8 +1375,8 @@ class Handler(BaseHTTPRequestHandler):
                         saved=dates.get(item.name)
                         recorded=not directory and saved and saved['size']==stat.st_size and saved['mtime_ns']==stat.st_mtime_ns
                         date=saved['downloaded'] if recorded else stat.st_mtime
-                        entries.append({'name':item.name,'directory':directory,'size':stat.st_size if not directory else 0,
-                            'date':date,'date_source':'downloaded' if recorded else 'modified','thumbnail':False,
+                        entries.append({'name':item.name,'directory':directory,'size':stat.st_size if not directory else folder_sizes.get(item.name,0),
+                            'size_scanned':directory and sort=='size' and not sizes_pending and not sizes_error,'date':date,'date_source':'downloaded' if recorded else 'modified','thumbnail':False,
                             'preview':'' if directory else preview_type(item.suffix),'stamp':str(stat.st_size)+':'+str(stat.st_mtime_ns)})
                     except FileNotFoundError:continue
             # Deterministic tie ordering prevents repeated/missing files on adjacent pages.
@@ -1396,7 +1407,7 @@ class Handler(BaseHTTPRequestHandler):
                         if state=='pending':pending.append(target)
                 except FileNotFoundError:pass
             if pending:queue_thumbnails(d,pending)
-            self.reply({'path':relative,'entries':entries,'limit':limit,'offset':offset,'total':total,'more':offset+len(entries)<total,'sort':sort,'order':order})
+            self.reply({'path':relative,'entries':entries,'limit':limit,'offset':offset,'total':total,'more':offset+len(entries)<total,'sort':sort,'order':order,'sizes_pending':sizes_pending,'sizes_error':sizes_error})
         elif p.path == '/api/speedtest/history.csv':
             raw=history_csv(d.speedtest.history(),d.get_setting('timezone','Asia/Kolkata'))
             self.send_response(200);self.headers_common()
@@ -1437,6 +1448,9 @@ class Handler(BaseHTTPRequestHandler):
                     block=stream.read(min(256*1024,remaining))
                     if not block:break
                     self.wfile.write(block);remaining-=len(block)
+        elif p.path == '/api/cleaner':
+            import cleaner
+            self.reply(cleaner.result(d,query.get('id',[''])[0],int(query.get('threshold',['100'])[0]),int(query.get('offset',['0'])[0])))
         elif p.path == '/api/batch':
             self.reply(batches.details(d,query.get('id',[''])[0]))
         elif p.path == '/api/job':
@@ -1448,7 +1462,9 @@ class Handler(BaseHTTPRequestHandler):
             torrents = d.rpc.call('torrent-get', {'ids': [tid], 'fields': ['hashString', 'name', 'files', 'fileStats', 'downloadDir', 'trackerStats', 'peersConnected', 'peersSendingToUs', 'peersGettingFromUs']}).get('torrents', [])
             if not torrents or not d.owned_torrent(torrents[0]):
                 raise APIError('Torrent not found', 404)
-            torrent=torrents[0];torrent['folder']=Path(torrent['downloadDir']).resolve().relative_to(d.root.resolve()).as_posix();torrent['folder']='' if torrent['folder']=='.' else torrent['folder'];self.reply(torrent)
+            torrent=torrents[0]
+            from cleaner import torrent_folder
+            torrent['folder']=torrent_folder(d,torrent);self.reply(torrent)
         else:
             raise APIError('Not found', 404)
 
@@ -1557,6 +1573,12 @@ class Handler(BaseHTTPRequestHandler):
         if path == '/api/activity/clear':
             if data.get('confirm') is not True:raise APIError('Confirm clearing the activity journal')
             d.write('DELETE FROM activity');self.reply({'ok':True});return
+        if path == '/api/cleaner/scan':
+            import cleaner
+            self.reply(cleaner.start(d,data.get('mode')));return
+        if path == '/api/cleaner/delete':
+            import cleaner
+            self.reply(d.tasks.submit('cleaner-delete',lambda job:cleaner.remove(d,data,job)));return
         if path == '/api/duplicates/scan':
             from storage_tools import duplicates
             self.reply(d.tasks.submit('duplicates',lambda job:duplicates(d,job)));return
@@ -1642,9 +1664,14 @@ class Handler(BaseHTTPRequestHandler):
             self.reply({'count':len(rows)});return
         elif path=='/api/batches/action':
             self.reply(batches.action(d,data));return
+        elif path=='/api/threads/resume':
+            if data.get('confirm') is not True:raise APIError('Confirm that account verification is complete')
+            d.set_setting('threads_review_required',False)
+            self.reply({'ok':True});return
         elif path=='/api/instagram/resume':
             if data.get('confirm') is not True:raise APIError('Confirm that account verification is complete')
             d.set_setting('instagram_review_required',False)
+
             self.reply({'ok':True});return
         elif path=='/api/jobs/selected':
             self.reply(d.selected_queue_action(data));return

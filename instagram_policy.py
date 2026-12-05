@@ -3,22 +3,25 @@ import random
 import time
 
 
-def eligible(desk,job):
-    if desk.get_setting('instagram_review_required',False):return False
-    if time.time()<desk.get_setting('instagram_cooldown_until',0):return False
-    return job.get('profile_mode')=='stories' or time.time()>=desk.get_setting('instagram_next_start',0)
+def eligible(desk,job,platform="instagram"):
+    prefix=platform+"_"
+    if desk.get_setting(prefix+'review_required',False):return False
+    if time.time()<desk.get_setting(prefix+'cooldown_until',0):return False
+    return job.get('profile_mode')=='stories' or time.time()>=desk.get_setting(prefix+'next_start',0)
 
 
-def finish(desk):
-    delay=random.randint(*sorted((desk.get_setting('instagram_gap_min',120),desk.get_setting('instagram_gap_max',300))))
-    desk.set_setting('instagram_next_start',time.time()+delay)
+def finish(desk,platform="instagram"):
+    prefix=platform+"_"
+    delay=random.randint(*sorted((desk.get_setting(prefix+'gap_min',120),desk.get_setting(prefix+'gap_max',300))))
+    desk.set_setting(prefix+'next_start',time.time()+delay)
 
 
-def failure(desk,category,error):
+def failure(desk,category,error,platform="instagram"):
+    prefix=platform+"_";label=platform.title()
     text=error.lower()
     if category=='auth' or any(k in text for k in ('challenge','checkpoint','login_required','suspicious','consent_required')):
-        desk.set_setting('instagram_review_required',True);return 'Instagram needs account verification. All Instagram work is held; check the account before resuming in Settings.'
+        desk.set_setting(prefix+'review_required',True);return label+' needs account verification. Work for this platform is held; check the account before resuming.'
     if category=='rate_limit' or any(k in text for k in ('429','too many requests','please wait a few minutes','feedback_required')):
-        desk.set_setting('instagram_cooldown_until',time.time()+desk.get_setting('instagram_cooldown_hours',6)*3600)
-        return 'Instagram rate limit: all Instagram work is cooling down, including stories.'
+        desk.set_setting(prefix+'cooldown_until',time.time()+desk.get_setting(prefix+'cooldown_hours',6)*3600)
+        return label+' rate limit: all work for this platform is cooling down, including stories.'
     return None
