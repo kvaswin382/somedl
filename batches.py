@@ -1,6 +1,9 @@
 """Small persisted batches. Existing jobs keep their empty batch_id."""
 import secrets
 import time
+import datetime as dt
+import app_time
+import platforms
 
 ACTIVE=('queued','running','retry','blocked')
 
@@ -10,6 +13,9 @@ def initialize(db):
 
 
 def create(desk,data):
+    requested=data.get('create_batch',False)
+    if type(requested) is not bool:raise ValueError('Create batch must be true or false')
+    if not requested:return ''
     name=data.get('batch_name','')
     if not isinstance(name,str):raise ValueError('Batch name must be text')
     name=name.strip()
@@ -18,9 +24,15 @@ def create(desk,data):
     if type(parallel) is not bool:raise ValueError('Parallel batch must be true or false')
     bid=secrets.token_hex(6)
     if not name:
-        while True:
-            name=secrets.choice(('Amber','Cedar','Coral','Maple','Ocean','Silver'))+' '+secrets.token_hex(3).upper()
-            if not desk.rows('SELECT id FROM batches WHERE name=?',(name,)):break
+        urls=data.get('urls',[])
+        if not isinstance(urls,list):urls=[urls] if isinstance(urls,str) else []
+        keys={platforms.platform_for(u) for u in urls if isinstance(u,str)}
+        names={'youtube':'YouTube','instagram':'Instagram','facebook':'Facebook','reddit':'Reddit','threads':'Threads','x':'X'}
+        label=names.get(next(iter(keys)),'Downloads') if len(keys)==1 else 'Downloads'
+        stamp=dt.datetime.now(app_time.zone(desk)).strftime('%d %b · %I:%M %p').replace('· 0','· ')
+        base=f'{label} · {stamp}';name=base;number=2
+        while desk.rows('SELECT id FROM batches WHERE name=?',(name,)):
+            name=f'{base} ({number})';number+=1
     desk.db.execute('INSERT INTO batches VALUES(?,?,?,?,0,?)',(bid,name,time.time(),int(parallel),time.time()))
     return bid
 
@@ -75,3 +87,15 @@ def action(desk,data):
         else:raise ValueError('Unknown batch action')
         desk.db.commit()
     return {'ok':True}
+
+
+def details(desk,bid):
+    with desk.lock:
+        rows=desk.rows('SELECT * FROM batches WHERE id=?',(bid,))
+        if not rows:raise ValueError('Batch no longer exists')
+        # Return queue metadata, never cookie values, tokens or engine spec files.
+        jobs=desk.rows("SELECT id,url,name,kind,folder,subdir,filename,status,created,updated,attempts,quality,container,playlist,subtitles,cookie_profile,browser_fallback,profile_mode,profile_username,items,progress,images_only,engine,detail,last_error,next_try,remote,remote_path FROM jobs WHERE batch_id=? AND remove_requested=0 ORDER BY position,id",(bid,))
+        for job in jobs:
+            job.update(desk.live_progress(job['id']))
+            job['destination']=str(desk.root.joinpath(job['folder'],job['subdir'])) if not job['remote'] else job['remote']+':'+job['remote_path']
+        return {**rows[0],'jobs':jobs}

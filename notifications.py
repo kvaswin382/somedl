@@ -115,3 +115,26 @@ def send(settings,message,photo=None,*,critical=False):
                 try:_call(token,'pinChatMessage',{'chat_id':cid,'message_id':mid,'disable_notification':False})
                 except Exception as exc:warnings.append('Alert delivered; could not pin it: '+_safe_error(exc))
     return {'ok':not errors,'errors':errors,'warnings':warnings,'migrations':migrations,'delivered':sorted(delivered)}
+
+
+def test_delivery(settings):
+    """One explicit group test; diagnose access errors without guessing recipients."""
+    result=send(settings,'Zedair test notification')
+    if result.get('ok') or not any('chat not found' in e.lower() for e in result.get('errors',[])):return result
+    token=str(settings.get('telegram_bot_token','')).strip()
+    cid=str(settings.get('telegram_chat_id','')).strip()
+    diagnostics=[]
+    try:
+        bot=_call(token,'getMe',{}).get('result',{})
+        identity='@'+str(bot['username']) if bot.get('username') else 'bot ID '+str(bot.get('id','unknown'))
+        diagnostics.append('Saved token belongs to '+identity+'. Verify this is the bot added to your group.')
+    except Exception as exc:
+        diagnostics.append('Bot identity check: '+_safe_error(exc))
+    try:
+        chat=_call(token,'getChat',{'chat_id':cid}).get('result',{})
+        diagnostics.append('Chat '+cid+' is visible to the bot ('+str(chat.get('type','unknown'))+'). Check its permission to post there.')
+    except Exception as exc:
+        diagnostics.append('Chat access check for '+cid+': '+_safe_error(exc))
+    diagnostics.append('Use the complete group ID exactly as provided. A -100 prefix is valid for supergroups; never prepend it twice. A private user chat uses its user ID, and that user must start this bot.')
+    result['diagnostics']=diagnostics
+    return result

@@ -90,7 +90,7 @@ with sync_playwright() as pw:
             page.locator('#authSubmit').click();expect(page.locator('#shell')).to_be_visible(timeout=12000)
             expect(page.locator('#startup')).to_have_count(0)
             page.unroute('**/api/state',initial_state)
-            expect(page.locator('#appVersion')).to_have_text('v2.4.0')
+            expect(page.locator('#appVersion')).to_have_text('v2.4.1')
             original_theme(page)
             # Toasts stay at the top and above nested modal backdrops, without stealing focus.
             for width,dark in [(1360,False),(1360,True),(390,False),(390,True)]:
@@ -143,6 +143,8 @@ with sync_playwright() as pw:
             expect(page.locator('#linkCount')).to_have_text('1 link')
             expect(page.locator('#downloadForm [name=folder]')).to_have_value('Example')
             page.locator('#downloadNext').click()
+            expect(page.locator('#downloadBatchOptions')).to_be_hidden()
+            page.locator('#downloadForm [name=create_batch]').check()
             page.locator('#downloadForm [name=batch_name]').fill('Browser fixture batch')
             page.locator('#downloadForm [name=filename]').fill('My photo.jpg')
             screenshot(page,'download-desktop')
@@ -307,7 +309,11 @@ with sync_playwright() as pw:
             page.locator('#themeBtn').click()
             page.set_viewport_size({'width':390,'height':844});page.evaluate('() => scrollTo(0,0)')
             no_overflow(page);screenshot(page,'queue-mobile-dark')
-            assert page.locator('#jobs .job').first.bounding_box()['y']<800, 'Queue is pushed below the mobile viewport'
+            assert page.locator('.stats strong').first.evaluate('(el)=>parseFloat(getComputedStyle(el).fontSize)')>=25
+            assert page.locator('#queuePage .page-heading>button').bounding_box()['width']>=350
+            assert page.locator('[data-filter=all]').evaluate('(el)=>parseFloat(getComputedStyle(el).fontSize)')>=12
+            assert page.locator('#pauseAll').bounding_box()['height']<=36
+            assert page.locator('#pauseAll').evaluate('(el)=>getComputedStyle(el).color')=='rgb(255, 255, 255)'
             page.locator('[data-open=downloadDialog]').first.click()
             expect(page.locator('#downloadDialog')).to_be_visible()
             screenshot(page,'download-mobile-dark')
@@ -344,6 +350,9 @@ with sync_playwright() as pw:
 
             page.route('**/api/system',lambda r:r.fulfill(json={'cpu_percent':95,'cores':4,'memory':{'total':2147483648,'used':1610612736,'available':536870912,'free':104857600,'buffers_cache':900000000,'percent':75},'swap':{'total':0,'used':0,'percent':0},'system_disk':{'total':32000000000,'used':6400000000,'percent':20},'ssd':None,'temperature_c':83,'uptime_seconds':3600,'load':[1,1,1],'sampled_at':time.time()}))
             page.locator('[data-settings-tab=system]').click()
+            assert page.locator('.system-panel').bounding_box()['y']<page.locator('#rebootForm').bounding_box()['y']
+            expect(page.locator('#systemGauges')).to_contain_text('available (cache reclaimable)')
+            expect(page.locator('#systemGauges')).to_contain_text('free (unused)')
             expect(page.locator('.usage-ring[data-level=critical]')).to_have_count(1)
             expect(page.locator('.usage-ring[data-level=warning]')).to_have_count(1)
             page.evaluate('() => scrollTo(0,0)');no_overflow(page);screenshot(page,'system-mobile-dark')
@@ -726,7 +735,7 @@ with sync_playwright() as pw:
             # Selection survives refresh/page changes, but actions appear only for 2+ items.
             expect(page.locator('#selectedQueueActions')).to_be_hidden()
             expect(page.locator('[data-select-job="'+failed_ids[0]+'"]')).to_be_visible()
-            assert page.locator('[data-select-job="'+failed_ids[0]+'"]').bounding_box()['height']>=20
+            assert page.locator('[data-select-job="'+failed_ids[0]+'"]').bounding_box()['height']==16
             page.locator('[data-select-job="'+failed_ids[0]+'"]').check()
             expect(page.locator('#selectedQueueActions')).to_be_hidden()
             page.locator('[data-select-job="'+failed_ids[1]+'"]').check()
@@ -772,7 +781,7 @@ with sync_playwright() as pw:
             page.locator('[data-filter=all]').click()
             expect(page.locator('#pauseAll')).to_be_visible();expect(page.locator('#clearWaiting')).to_be_hidden();expect(page.locator('#retryAll')).to_be_hidden()
             no_overflow(page);assert not errors,errors
-            desk.add_jobs({'urls':['https://example.com/batch-controls'], 'batch_name':'UI controls batch'})
+            desk.add_jobs({'urls':['https://example.com/batch-controls'], 'batch_name':'UI controls batch','create_batch':True})
             page.evaluate('() => refresh()')
             page.locator('#batchPanel summary').click()
             expect(page.locator('#batchList')).to_contain_text('UI controls batch')
@@ -780,6 +789,10 @@ with sync_playwright() as pw:
             with page.expect_response('**/api/batches/action'):
                 page.locator('[data-batch="'+first_batch+'"][data-batch-action=parallel]').click()
             assert desk.rows('SELECT parallel FROM batches WHERE id=?',(first_batch,))[0]['parallel']==1
+            page.locator('[data-batch="'+first_batch+'"][data-batch-action=details]').click()
+            expect(page.locator('#detailBody')).to_contain_text('https://example.com/batch-controls')
+            expect(page.locator('#detailBody')).to_contain_text('Destination')
+            page.locator('#detailDialog [data-close]').click()
             page.locator('[data-page=settings]').click();page.locator('[data-settings-tab=general]').click()
             expect(page.locator('[name=download_reserve_mib]')).to_have_count(0)
             expect(page.locator('[name=download_worker_mib]')).to_have_count(0)

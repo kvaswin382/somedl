@@ -8,7 +8,7 @@ from media import threads_media
 
 class BatchPolicyTests(Fixture):
     def add(self,urls,**kw):
-        with patch('server.validate_url'):return self.desk.add_jobs({'urls':urls,**kw})['ids']
+        with patch('server.validate_url'):return self.desk.add_jobs({'urls':urls,'create_batch':True,**kw})['ids']
     def ready(self):return batches.runnable(self.desk,self.desk.rows("SELECT * FROM jobs WHERE status='queued' ORDER BY position"))
     def test_new_batches_sequential_parallel_reorder_and_legacy_unchanged(self):
         first=self.add(['https://example.com/a','https://example.com/b']);second=self.add(['https://example.com/c'])
@@ -91,3 +91,18 @@ class BatchPolicyTests(Fixture):
                 else:self.stack.pop()
         page=Markup();page.feed((Path(__file__).resolve().parents[1]/'static/index.html').read_text())
         self.assertEqual(page.errors,[]);self.assertEqual(page.stack,[])
+
+    def test_individual_default_and_optional_named_batch_details(self):
+        jobs=self.desk.add_jobs({'urls':['https://example.com/individual']})['ids']
+        self.assertEqual(self.desk.job(jobs[0])['batch_id'],'')
+        ids=self.add(['https://www.instagram.com/p/test/'],folder='Instagram/custom',filename='photo',batch_name='')
+        bid=self.desk.job(ids[0])['batch_id'];detail=batches.details(self.desk,bid)
+        self.assertTrue(detail['name'].startswith('Instagram · '))
+        self.assertTrue(detail['jobs'][0]['destination'].endswith('Instagram/custom'))
+        self.assertEqual(detail['jobs'][0]['filename'],'photo')
+        self.assertNotIn('telegram_bot_token',str(detail))
+        self.assertEqual(len(batches.snapshot(self.desk)),1)
+    def test_automatic_names_are_unique_in_same_minute(self):
+        a=self.add(['https://example.com/one']);b=self.add(['https://example.com/two'])
+        names=[r['name'] for r in batches.snapshot(self.desk)]
+        self.assertEqual(len(set(names)),2);self.assertTrue(names[1].endswith('(2)'))

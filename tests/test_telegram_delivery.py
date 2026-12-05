@@ -55,4 +55,18 @@ class DeliveryTests(unittest.TestCase):
             result=notifications.send(self.settings,'test')
         self.assertEqual(request.call_count,1);self.assertIn('Retry after 42 seconds',str(result))
 
+    def test_chat_not_found_diagnoses_saved_bot_without_changing_id(self):
+        with patch('notifications.urllib.request.urlopen',side_effect=[self.error(),self.response({'ok':True,'result':{'id':123,'username':'actual_bot'}}),self.error()]) as request:
+            result=notifications.test_delivery(self.settings)
+        self.assertFalse(result['ok']);self.assertIn('@actual_bot',str(result['diagnostics']))
+        calls=[(c.args[0].full_url.rsplit('/',1)[1],json.loads(c.args[0].data)) for c in request.call_args_list]
+        self.assertEqual([c[0] for c in calls],['sendMessage','getMe','getChat'])
+        self.assertEqual(calls[0][1]['chat_id'],'-1001');self.assertEqual(calls[2][1]['chat_id'],'-1001')
+        self.assertNotIn('private_token',str(result))
+    def test_successful_test_sends_only_to_group(self):
+        with patch('notifications.urllib.request.urlopen',return_value=self.response()) as request:
+            result=notifications.test_delivery(self.settings)
+        self.assertTrue(result['ok']);self.assertEqual(request.call_count,1)
+        self.assertEqual(json.loads(request.call_args.args[0].data)['chat_id'],'-1001')
+
 if __name__=='__main__':unittest.main()

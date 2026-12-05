@@ -467,7 +467,7 @@ class Desk:
             jid=secrets.token_hex(6)
             self.db.execute("""INSERT INTO jobs(id,url,kind,folder,name,subdir,quality,playlist,subtitles,cookie_profile,status,created,updated,position,layout,profile_mode,profile_username,scroll_limit)
                 VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,2,?,?,?)""",(jid,url,engine_for(url),folder,platform.title()+' / '+username,subdir,'best',0,0,platform,'queued',now(),now(),now(),mode,username,limit))
-            bid=data.get('_batch_id') or batches.create(self,data)
+            bid=batches.create(self,data)
             self.db.execute('UPDATE jobs SET images_only=?,batch_id=? WHERE id=?',(int(images_only),bid,jid))
             self.db.commit()
         return {'id':jid,'destination':'/'.join(x for x in ('Zedair',folder,subdir) if x)}
@@ -971,7 +971,7 @@ class Desk:
                 'torrent_error': self.torrent_error, 'telegram_result':self.get_setting('telegram_last_result',{}), 'settings_schema':engine_settings.schema(), 'settings': {**self.settings(),'telegram_bot_token':'','telegram_token_set':bool(self.get_setting('telegram_bot_token',''))}, 'speedtest': self.speedtest.snapshot(),
                 'cookies': {s: (self.state / ('cookies-' + s + '.txt')).exists() for s in COOKIE_SLOTS},
                 'platforms': self.platform_settings(), 'cookie_status': {s: platforms.cookie_status(self.state,s) for s in COOKIE_SLOTS},
-                'engine_versions':self.engine_versions,'uptime': int(now()-self.started), 'version': '2.4.0', 'tools': {'facebook_browser': profiles.browser_ready(), 'local_url': 'http://zed.local', 'local_enabled': Path('/etc/zedair/local-address-enabled').exists()}, 'session_days': DAYS}
+                'engine_versions':self.engine_versions,'uptime': int(now()-self.started), 'version': '2.4.1', 'tools': {'facebook_browser': profiles.browser_ready(), 'local_url': 'http://zed.local', 'local_enabled': Path('/etc/zedair/local-address-enabled').exists()}, 'session_days': DAYS}
 
     def add_stories(self,data):
         from instagram_story import target
@@ -985,7 +985,7 @@ class Desk:
             jid=secrets.token_hex(6);subdir='' if folder else ('Instagram/'+owner if owner else 'Instagram')
             self.db.execute("""INSERT INTO jobs(id,url,kind,folder,name,subdir,quality,playlist,subtitles,cookie_profile,status,created,updated,position,layout,profile_mode,profile_username)
                 VALUES(?,?,?,?,?,?,'best',0,0,'instagram','queued',?,?,?,2,?,?)""",(jid,url,'instagram',folder,'Instagram '+mode,subdir,now(),now(),now(),mode,owner))
-            self.db.execute('UPDATE jobs SET batch_id=? WHERE id=?',(data.get('_batch_id') or batches.create(self,data),jid));self.db.commit()
+            self.db.execute('UPDATE jobs SET batch_id=? WHERE id=?',(batches.create(self,data),jid));self.db.commit()
         return {'id':jid,'destination':'Zedair/'+(folder or ('Instagram/'+(owner or '<resolved owner>')))}
 
     def record_usage(self,jid,count):
@@ -1082,7 +1082,7 @@ class Desk:
             self.stop.wait(5)
 
     def notification_loop(self):
-        from notifications import send
+        from notifications import send,test_delivery
         while not self.stop.is_set():
             critical=True
             try:message,photo=self.critical_notices.get_nowait()
@@ -1091,7 +1091,7 @@ class Desk:
                 try:message,photo=self.notices.get(timeout=1)
                 except queue.Empty:continue
             settings=self.settings()
-            result=send(settings,message,photo,critical=critical)
+            result=test_delivery(settings) if message=='Zedair test notification' and not critical else send(settings,message,photo,critical=critical)
             # Persist only Telegram-confirmed group migrations; never overwrite a newer edit.
             with self.lock:
                 for old,new in result.get('migrations',{}).items():
@@ -1437,6 +1437,8 @@ class Handler(BaseHTTPRequestHandler):
                     block=stream.read(min(256*1024,remaining))
                     if not block:break
                     self.wfile.write(block);remaining-=len(block)
+        elif p.path == '/api/batch':
+            self.reply(batches.details(d,query.get('id',[''])[0]))
         elif p.path == '/api/job':
             job = d.job(query.get('id', [''])[0])
             job.update(d.live_progress(job['id']))

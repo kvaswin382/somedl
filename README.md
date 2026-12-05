@@ -1,6 +1,6 @@
 # Zedair Download Desk
 
-**v2.4.0** · A private download desk for Ubuntu/Debian, built for small hardware.
+**v2.4.1** · A private download desk for Ubuntu/Debian, built for small hardware.
 
 Download webpages, images, videos, HLS streams and torrents. Browse your files, use rclone remotes, and manage everything from your phone or laptop. Site restrictions and login challenges can still prevent downloads.
 
@@ -36,8 +36,8 @@ Refresh the browser and check the version. Account, settings and queue are prese
 
 ## Daily use
 
-- **Add downloads:** paste links, then choose destination and optional batch settings. Blank batch names are generated automatically.
-- **Batches:** reorder with ↑/↓. Normally one new batch runs at a time; enable Parallel for batches you want to share download slots. Existing unbatched jobs stay unchanged.
+- **Add downloads:** paste links, then choose destination and optional batch settings. Create a batch is optional and off by default. Blank batch names use the platform and local date/time.
+- **Batches:** reorder with ↑/↓. Individual downloads use the ordinary queue. Normally one new batch runs at a time; enable Parallel for batches you want to share download slots. Existing unbatched jobs stay unchanged.
 - **Queue:** Waiting contains fresh jobs. Retrying contains scheduled retries and previously attempted jobs. Paused, Active, Attention and Finished have their own tabs. Select two or more items for bulk actions.
 - **Instagram:** add cookies in Settings → Platforms. Only one Instagram job runs at a time. Stories get the next available slot; other media use deliberate delays. Rate limits pause all Instagram work; challenges require account review. No setting can guarantee an account will never be flagged.
 - **Files:** browse, rename, move, upload or delete. Removing a queue entry keeps downloaded files; deleting files requires confirmation.
@@ -54,6 +54,8 @@ sudo systemctl restart zedair
 Use `http://LAPTOP-IP:8787/` if `http://zed.local` does not resolve. Never expose the download desk directly to the public internet.
 
 ## Changelog
+
+- **2.4.1:** optional batches with date-based names and full details; restored mobile overview and Add button; smaller queue actions/checkboxes; clearer RAM figures, reordered system settings, thin scrollbars and Telegram chat-access diagnostics.
 
 - **2.4.0:** reorderable batches, optional parallel batches, separate Retrying/Paused tabs, fresh-only Waiting actions, two-step download form, destination suggestions, Instagram pacing and shared cooldown, mobile slider protection, background-tab reconnect handling, torrent activity indicator/folder shortcut, Threads collection discovery improvements, unified Ubuntu/Debian setup.
 - **2.3.12:** offline file operations with torrent ownership protection; activity-aware idle watchdog.
