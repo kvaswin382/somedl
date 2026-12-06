@@ -128,3 +128,62 @@ class InstagramCounterTests(Fixture):
         jid=self.create_job()
         self.desk.consume(io.BytesIO(b'ZEDITEM gallery-partial\nZEDITEM browser-one\nZEDITEM browser-two\nZEDITEMTOTAL 2\n'),jid)
         self.assertEqual(self.desk.job(jid)['items'],2)
+
+class InstagramReelRecoveryTests(unittest.TestCase):
+    def test_sparse_hydration_cannot_erase_complete_video(self):
+        selection=ig.Selection({'kind':'post','code':'Wanted'})
+        selection.ingest(photo(is_video=True,video_versions=[{'url':'https://cdn.example/full.mp4','height':1080,'width':1920}]))
+        selection.ingest(photo(is_video=True))
+        self.assertEqual(selection.result()[0]['url'],'https://cdn.example/full.mp4')
+        self.assertFalse(selection.failures)
+        # A newly declared larger carousel is still incomplete, not silently accepted.
+        selection.ingest(photo(carousel_media_count=2,carousel_media=[photo(is_video=True)]))
+        with self.assertRaisesRegex(ValueError,'incomplete|full video'):selection.result()
+
+    def test_video_resources_without_type_flag_are_videos(self):
+        item=ig.post(photo(video_resources=[{'src':'https://cdn.example/full.mp4','config_height':1080,'config_width':1920}]))[0]
+        self.assertTrue(item['video']);self.assertTrue(item['url'].endswith('.mp4'))
+
+    def test_extractor_exact_identity_and_quality(self):
+        with tempfile.TemporaryDirectory() as root:
+            spec={'url':'https://www.instagram.com/reel/Wanted/','dest':root,'settings':{'http_timeout':30},'quality':'720'}
+            info={'id':'Wanted','formats':[{'url':'https://cdn.example/a.mp4','height':720,'width':1280},{'url':'https://cdn.example/b.mp4','height':1080,'width':1920}]}
+            with patch('yt_dlp.YoutubeDL') as cls:
+                cls.return_value.__enter__.return_value.extract_info.return_value=info
+                items=fallback.extractor_video(spec,http.cookiejar.MozillaCookieJar())
+                self.assertEqual(items[0]['url'],'https://cdn.example/a.mp4')
+                info['id']='Other'
+                with self.assertRaisesRegex(ValueError,'exact'):fallback.extractor_video(spec,http.cookiejar.MozillaCookieJar())
+            self.assertFalse(list(Path(root).glob('.instagram-video-*.cookies')))
+
+    def test_extractor_never_substitutes_thumbnails_or_partial_playlist(self):
+        with tempfile.TemporaryDirectory() as root,patch('yt_dlp.YoutubeDL') as cls:
+            spec={'url':'https://www.instagram.com/p/Wanted/','dest':root,'settings':{'http_timeout':30}}
+            for info in ({'id':'Wanted','thumbnail':'https://cdn.example/poster.jpg'}, {'id':'Wanted','_type':'playlist','entries':[{'url':'https://cdn.example/video.mp4'}]}):
+                cls.return_value.__enter__.return_value.extract_info.return_value=info
+                with self.assertRaises(ValueError):fallback.extractor_video(spec,http.cookiejar.MozillaCookieJar())
+
+    def test_blocked_browser_does_not_make_alternative_requests(self):
+        with tempfile.TemporaryDirectory() as root:
+            spec={'args':[],'state':root,'dest':root,'url':'https://www.instagram.com/p/Wanted/'}
+            with patch.object(fallback,'execute',return_value=(0,'')),patch('instagram_browser.discover',side_effect=ValueError('HTTP 429 Too Many Requests')),patch.object(fallback,'extractor_video') as alternate:
+                with self.assertRaisesRegex(ValueError,'429'):fallback.run(spec)
+                alternate.assert_not_called()
+
+    def test_real_ytdlp_authenticated_media_info_extractor(self):
+        from yt_dlp.extractor.instagram import InstagramIE, _id_to_pk
+        code='DghlEyLz_BP';pk=str(_id_to_pk(code));seen=[]
+        def response(extractor,url,*args,**kwargs):
+            seen.append(url)
+            self.assertTrue(url.endswith('/media/'+pk+'/info/'))
+            self.assertTrue(extractor._is_logged_in)
+            return {'items':[{'pk':pk,'media_type':2,'user':{'username':'alice'},'video_versions':[
+                {'url':'https://cdn.example/low.mp4','width':640,'height':360},
+                {'url':'https://cdn.example/full.mp4','width':1920,'height':1080}]}]}
+        with tempfile.TemporaryDirectory() as root:
+            jar=http.cookiejar.MozillaCookieJar()
+            jar.set_cookie(http.cookiejar.Cookie(0,'sessionid','fixture',None,False,'.instagram.com',True,True,'/',True,True,None,True,None,None,{},False))
+            with patch.object(InstagramIE,'_download_json',response):
+                items=fallback.extractor_video({'url':'https://www.instagram.com/reel/'+code+'/','dest':root,'settings':{'http_timeout':5}},jar)
+            self.assertEqual(len(seen),1)
+            self.assertEqual(items[0]['url'],'https://cdn.example/full.mp4')

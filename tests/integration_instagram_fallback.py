@@ -57,6 +57,13 @@ with tempfile.TemporaryDirectory() as root:
         total=sum(int(line.split()[1]) for line in output.getvalue().splitlines() if line.startswith('ZEDBYTES '))
         assert total==sum(p.stat().st_size for p in assets.iterdir()),total
         assert all(requests.count('/'+name)==2 for name in ('video.mp4','audio.m4a','photo.png')),requests
+        alt=root/'alternate';alt.mkdir();stale=alt/'.instagram-browser';stale.mkdir();(stale/'stale.mp4').write_bytes(b'old unrelated partial')
+        with patch('instagram_browser.discover',side_effect=ValueError('Instagram omitted full video for Exact_01')),patch.object(fallback,'extractor_video',side_effect=lambda spec,jar:discover(spec,jar)[:1]),patch('download_http.validate_url',side_effect=validate):
+            assert fallback.run({**spec,'dest':str(alt)})==0
+        assert not (alt/'stale.mp4').exists()
+        streams=json.loads(subprocess.check_output(['ffprobe','-v','error','-show_streams','-of','json',str(alt/'Exact_01.mp4')]))['streams']
+        assert any(s['codec_type']=='video' and s['height']==1080 for s in streams)
+        assert any(s['codec_type']=='audio' for s in streams)
         with (root/'browser-download.lock').open('a') as lock:fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
     finally:server.shutdown();server.server_close();thread.join()
 print('PASS: empty primary triggered fallback; actual HTTP transfers held one shared lease; ffmpeg preserved 1080p H.264 and AAC, image bytes/extension and received-byte totals matched.')

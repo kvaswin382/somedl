@@ -26,7 +26,7 @@ def fixture_route(context,pattern,handler,**kwargs):
         url=route.request.url
         headers={'content-type':'text/html'}
         if '/p/JsonPost/' in url:
-            body='''<script>fetch('/api/v1/media/info/').then(r=>r.json());fetch('/cookie-check?value='+encodeURIComponent(document.cookie));</script>'''
+            body='''<script type="application/json">{"shortcode":"JsonPost","is_video":true}</script><script>fetch('/api/v1/media/info/').then(r=>r.json());fetch('/cookie-check?value='+encodeURIComponent(document.cookie));</script>'''
         elif '/api/v1/media/info/' in url:
             cookie_checks.append(route.request.all_headers().get('cookie',''))
             headers['content-type']='application/json'
@@ -35,6 +35,11 @@ def fixture_route(context,pattern,handler,**kwargs):
                 {'shortcode':'JsonPost','owner':{'username':'alice'},'carousel_media_count':2,'carousel_media':[
                     {'image_versions2':{'candidates':[{'url':'https://cdn.example/low.jpg','width':320,'height':320},{'url':'https://cdn.example/high.jpg','width':1440,'height':1440}]}},
                     {'is_video':True,'video_versions':[{'url':'https://cdn.example/low.mp4','width':640,'height':360},{'url':'https://cdn.example/high.mp4','width':1920,'height':1080}]}]}]})
+        elif '/p/LateVideo/' in url:
+            body='''<script type="application/json">{"shortcode":"LateVideo","is_video":true}</script><article><a href="/p/LateVideo/">Post</a><video style="width:500px;height:500px"></video></article><script>document.querySelector('video').src=URL.createObjectURL(new Blob(['fixture'],{type:'video/mp4'}));setTimeout(()=>fetch('/api/v1/media/late/'),14000);</script>'''
+        elif '/api/v1/media/late/' in url:
+            headers['content-type']='application/json'
+            body=json.dumps({'shortcode':'LateVideo','is_video':True,'video_versions':[{'url':'https://cdn.example/late.mp4','height':1080,'width':1920}]})
         elif '/p/DomPost/' in url:
             body='''<article><header><img src="https://cdn.example/avatar.jpg"></header><a href="/p/DomPost/">Post</a>
 <img id="photo" style="width:500px;height:500px" src="https://cdn.example/one.jpg" srcset="https://cdn.example/one-high.jpg 1440w">
@@ -58,6 +63,8 @@ with tempfile.TemporaryDirectory() as root,patch.object(BrowserContext,'route',f
     assert cookie_checks and 'private_session=fixture' in cookie_checks[0],cookie_checks
     items=ig.discover({**spec,'url':'https://www.instagram.com/p/DomPost/'},jar)
     assert [i['url'] for i in items]==['https://cdn.example/one-high.jpg','https://cdn.example/two-high.jpg'],items
+    items=ig.discover({**spec,'url':'https://www.instagram.com/p/LateVideo/'},jar)
+    assert [i['url'] for i in items]==['https://cdn.example/late.mp4'],items
     try:ig.discover({**spec,'url':'https://www.instagram.com/p/Login/'},jar)
     except ValueError as exc:assert 'verification' in str(exc),str(exc)
     else:raise AssertionError('Login wall was accepted')

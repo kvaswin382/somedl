@@ -5,6 +5,7 @@ import os
 import random
 import time
 import subprocess
+import tempfile
 from pathlib import Path
 import download_http as http
 from download_engine import execute, diagnostic, finish_media
@@ -15,6 +16,42 @@ from web_session import Session, browser_download_lease
 
 def outputs(dest):
     return [p for p in Path(dest).iterdir() if p.is_file() and not p.is_symlink() and not p.name.startswith('.') and p.suffix.lower() in MEDIA and p.stat().st_size]
+
+
+def blocked(error):
+    text=str(error).lower()
+    return any(word in text for word in ('429','too many requests','checkpoint','challenge','consent_required','login_required','feedback_required','suspicious','verification','requires login','cooldown'))
+
+
+def extractor_video(spec,jar):
+    """One alternative authenticated extraction for an exact single video post.
+    No profile traversal, account rotation, thumbnails or external proxy services.
+    """
+    from instagram_browser import target, best
+    from yt_dlp import YoutubeDL
+    scope=target(spec)
+    if scope['kind']!='post' or spec.get('images_only'):raise ValueError('Video extractor fallback only accepts exact video posts')
+    fd,name=tempfile.mkstemp(prefix='.instagram-video-',suffix='.cookies',dir=spec['dest']);os.close(fd);cookie=Path(name)
+    try:
+        jar.save(str(cookie),ignore_discard=True,ignore_expires=False)
+        options={'cookiefile':str(cookie),'cachedir':False,'noplaylist':True,'skip_download':True,
+                 'retries':0,'extractor_retries':0,'socket_timeout':spec['settings']['http_timeout'],
+                 'quiet':True,'no_warnings':False}
+        with YoutubeDL(options) as ydl:
+            info=ydl.extract_info(scope['url'],download=False,process=False)
+        if not isinstance(info,dict) or str(info.get('id'))!=scope['code'] or info.get('_type') in ('playlist','multi_video','url','url_transparent'):
+            raise ValueError('Video extractor did not return this exact single post; refusing partial or unrelated media')
+        formats=[f for f in info.get('formats',[]) if isinstance(f,dict) and str(f.get('url','')).startswith('https://') and not f.get('fragments') and f.get('protocol','https') in ('http','https')]
+        videos=[f for f in formats if f.get('vcodec')!='none' and (f.get('height') or f.get('width'))]
+        selected=best([{**f,'bandwidth':(f.get('tbr') or f.get('vbr') or 0)*1000} for f in videos],spec.get('quality','best'))
+        if not selected:raise ValueError('Video extractor did not expose a complete progressive video')
+        item={'key':scope['code']+'_01','url':selected['url'],'video':True,'owner':info.get('channel') or '',
+              'headers':{**info.get('http_headers',{}),**selected.get('http_headers',{})}}
+        if selected.get('acodec')=='none':
+            audio=max((f for f in formats if f.get('vcodec')=='none' and f.get('acodec')!='none'),key=lambda f:f.get('abr') or f.get('tbr') or 0,default=None)
+            if audio:item['audio_url']=audio['url']
+        return [item]
+    finally:cookie.unlink(missing_ok=True)
 
 
 def run(spec):
@@ -37,7 +74,14 @@ def run(spec):
         print('ZEDENGINE browser',flush=True)
         try:
             from instagram_browser import discover
-            items=discover(spec,session.jar)
+            try:items=discover(spec,session.jar)
+            except Exception as browser_error:
+                from instagram_browser import target
+                if blocked(browser_error) or target(spec)['kind']!='post' or spec.get('images_only'):raise
+                print('ZEDPROFILE Instagram browser could not resolve full media. Trying authenticated video extractor for this exact post.',flush=True)
+                try:items=extractor_video(spec,session.jar)
+                except Exception as extractor_error:
+                    raise ValueError('Browser: '+diagnostic(browser_error)+'; video extractor: '+diagnostic(extractor_error)) from extractor_error
             client=http.opener(session.jar);dest=Path(spec['dest'])
             # Gallery may have succeeded on only part of a carousel. Keep its
             # outputs; publish from a separate verified batch only after ALL
@@ -45,6 +89,7 @@ def run(spec):
             stage=dest/'.instagram-browser'
             if stage.is_symlink():raise ValueError('Unsafe Instagram staging directory')
             stage.mkdir(mode=0o700,exist_ok=True)
+            completed=[]
             for index,item in enumerate(items):
                 if index:
                     delay=random.uniform(*sorted((settings.get('instagram_media_min',90),settings.get('instagram_media_max',180))))
@@ -65,9 +110,9 @@ def run(spec):
                     if result.returncode:raise ValueError('Instagram video/audio merge failed: '+result.stderr[-1000:])
                     merged.replace(path);sound.unlink()
                 if item['video']:finish_media(path,spec)
+                completed.append(path)
                 if item.get('owner'):print('ZEDOWNER '+item['owner'],flush=True)
                 print('ZEDITEM '+item['key'],flush=True)
-            completed=outputs(stage)
             if not completed:raise ValueError('Instagram browser produced no verified media')
             # Only job-private staging is replaced. Existing published SSD files
             # are never removed. Avoid mixing partial gallery results with the

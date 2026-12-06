@@ -91,7 +91,7 @@ def dash_sources(value,quality='best'):
 
 
 def media(node,key,quality):
-    video=node.get('is_video') is True or str(node.get('media_type'))=='2' or node.get('__typename') in ('GraphVideo','XDTGraphVideo') or bool(node.get('video_versions') or node.get('video_url'))
+    video=node.get('is_video') is True or str(node.get('media_type'))=='2' or node.get('__typename') in ('GraphVideo','XDTGraphVideo') or bool(node.get('video_versions') or node.get('video_resources') or node.get('video_url') or node.get('video_dash_manifest'))
     if video:
         choices=list(node.get('video_versions') or node.get('video_resources') or [])
         if node.get('video_url'):choices.append({'url':node['video_url'],**(node.get('dimensions') or {})})
@@ -140,7 +140,11 @@ class Selection:
                 if self.complete_counts.get(code,0)>=self.required[code]:return
                 raise ValueError('Instagram returned an incomplete carousel for '+code)
             self.add(items);self.failures.pop(code,None);self.complete_counts[code]=len(items)
-        except (ValueError,TypeError,AttributeError) as exc:self.failures[code]=str(exc)
+        except (ValueError,TypeError,AttributeError) as exc:
+            # Sparse hydration nodes often arrive after the complete API response.
+            # Keep a complete verified rendition, but never hide a larger carousel.
+            if self.complete_counts.get(code,0)<max(1,self.required.get(code,0)):
+                self.failures[code]=str(exc)
 
     def connection(self,feed):
         s=self.scope
@@ -175,7 +179,7 @@ class Selection:
                     expected=number(node.get('carousel_media_count') or (node.get('edge_sidecar_to_children') or {}).get('count'))
                     self.required[code]=max(self.required.get(code,0),expected)
                 if s['kind']=='post' and code==s['code']:
-                    self.add_post(node);self.matched=True;self.complete=bool(self.items)
+                    self.add_post(node);self.matched=True;self.complete=bool(self.items) and not self.failures
                 elif s['kind'] in ('posts','reels','everything') and owner(node)==s['user'] and code:
                     if s['kind']=='reels' and node.get('product_type')!='clips':continue
                     self.add_post(node);self.matched=True
@@ -303,10 +307,13 @@ def _discover(spec,jar):
                         r.continue_()
                     except Exception:r.abort()
                 context.route('**/*',route);context.route_web_socket('**/*',lambda ws:ws.close())
-                budget=[0];pending=[]
+                budget=[0];pending=[];restricted=[]
                 def response(res):
                     try:
-                        if res.status!=200 or not (urlsplit(res.url).hostname or '').endswith('.instagram.com'):return
+                        host=urlsplit(res.url).hostname or ''
+                        if host!='instagram.com' and not host.endswith('.instagram.com'):return
+                        if res.status==429:restricted.append('HTTP 429 Too Many Requests');return
+                        if res.status!=200:return
                         if 'json' not in res.headers.get('content-type',''):return
                         length=number(res.headers.get('content-length'))
                         if length>4*1024**2 or budget[0]>=16*1024**2:return
@@ -329,6 +336,7 @@ def _discover(spec,jar):
                     page.goto(scope['url'],wait_until='domcontentloaded',timeout=min(35000,settings['browser_timeout']*1000))
                     last=-1;settled=time.monotonic();started=settled;dom_tried=False
                     while time.monotonic()<deadline:
+                        if restricted:raise ValueError(restricted[0])
                         if available_memory()<120*1024**2:raise ValueError('Instagram browser stopped because memory headroom fell below 120 MiB')
                         if re.search(r'/(accounts/login|challenge|checkpoint|accounts/suspended)',urlsplit(page.url).path):
                             raise ValueError('Instagram requires login or account verification. Complete it in your own browser, then upload fresh cookies.')
@@ -340,11 +348,13 @@ def _discover(spec,jar):
                             for data,request in pending:selection.ingest(data,requested=bound_request(request,selection))
                             pending.clear()
                         if len(selection.items)!=last:last=len(selection.items);settled=time.monotonic()
-                        if selection.complete and time.monotonic()-settled>=settings['browser_settle']:break
+                        if selection.complete and not selection.failures and time.monotonic()-settled>=settings['browser_settle']:break
                         if scope['kind']=='post' and not selection.complete and not dom_tried and time.monotonic()-started>=min(12,settings['browser_timeout']/2):
                             dom_tried=True
-                            items=rendered_post(page,scope,deadline)
-                            if items:
+                            try:items=rendered_post(page,scope,deadline)
+                            except ValueError as exc:
+                                selection.errors.append(str(exc));items=[]
+                            if items and not (any('full video' in e for e in selection.failures.values()) and not any(i['video'] for i in items)):
                                 selection.add(items);selection.failures.pop(scope['code'],None);selection.complete=True;break
                         if scope['kind'] in ('posts','reels','everything','highlights'):page.mouse.wheel(0,850)
                         else:
