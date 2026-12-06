@@ -56,9 +56,9 @@ class CleanerTests(Fixture):
         self.desk.set_setting('simultaneous_downloads',2)
         try:
             with patch('server.threading.Thread.start'):self.desk.media_tick()
-            self.assertEqual(len(self.desk.workers),2)
+            self.assertEqual(len(self.desk.workers),3)
             self.assertEqual(len(set(a)&set(self.desk.workers)),1)
-            self.assertEqual(len(set(b)&set(self.desk.workers)),1)
+            self.assertEqual(len(set(b)&set(self.desk.workers)),2)
         finally:self.desk.workers.clear()
         instagram_policy.failure(self.desk,'rate_limit','429',platform='threads')
         self.assertFalse(instagram_policy.eligible(self.desk,self.desk.job(a[0]),'threads'))

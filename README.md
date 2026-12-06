@@ -1,6 +1,6 @@
 # Zedair Download Desk
 
-**v2.4.3** · A private download desk for Ubuntu/Debian, built for small hardware.
+**v2.4.4** · A private download desk for Ubuntu/Debian, built for small hardware.
 
 Download webpages, images, videos, HLS streams and torrents. Browse your files, use rclone remotes, and manage everything from your phone or laptop. Site restrictions and login challenges can still prevent downloads.
 
@@ -54,6 +54,8 @@ sudo systemctl restart zedair
 Use `http://LAPTOP-IP:8787/` if `http://zed.local` does not resolve. Never expose the download desk directly to the public internet.
 
 ## Changelog
+
+- **2.4.4:** separate General, Instagram and Threads queues for new jobs; independent single-job social pacing; 500-link submissions; trusted Python yt-dlp plugin controls with domain rules; configurable Threads cooldown and browser identity matching installed Chromium. Existing queue entries stay in General.
 
 - **2.4.3:** recover Instagram reel videos from late browser metadata; preserve complete media across sparse page updates; authenticated exact-post video extractor fallback, with shared concurrency and no thumbnail substitution.
 - **2.4.2:** fixed mobile torrent layout and exact folder navigation; background recursive folder-size sorting; Cleaner with duplicate/large-file tabs, previews and protected deletion; fair batch slot sharing and serial Threads pacing with shared cooldowns.

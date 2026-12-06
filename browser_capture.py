@@ -13,6 +13,7 @@ import time
 from pathlib import Path
 from urllib.parse import urlsplit,urljoin
 import profiles
+import platforms
 from media import validate_url
 from download_http import UA
 from engine_settings import DEFAULTS
@@ -123,7 +124,10 @@ def capture(url,jar,state,quality='best',settings=None,dest=None):
             with sync_playwright() as pw:
                 browser=pw.chromium.launch(headless=True,chromium_sandbox=True,timeout=30000,args=['--disable-dev-shm-usage','--disable-background-networking','--disable-extensions','--renderer-process-limit=2','--js-flags=--max-old-space-size=192','--autoplay-policy=no-user-gesture-required'])
                 try:
-                    context=browser.new_context(accept_downloads=False,service_workers='block',viewport={'width':1100,'height':720})
+                    identity={}
+                    if platforms.platform_for(url)=='threads':
+                        identity={'locale':'en-US','user_agent':f'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/{browser.version} Safari/537.36'}
+                    context=browser.new_context(accept_downloads=False,service_workers='block',viewport={'width':1100,'height':720},**identity)
                     context.set_default_timeout(1200)
                     context.add_cookies([{'name':c.name,'value':c.value,'domain':c.domain,'path':c.path or '/','secure':c.secure,'httpOnly':c.has_nonstandard_attr('HTTPOnly') or c.has_nonstandard_attr('HttpOnly'),**({'expires':c.expires} if c.expires else {})} for c in jar if not c.is_expired()])
                     candidates={};active=set();errors=[];last=[time.monotonic()];validated=set()

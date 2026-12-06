@@ -22,7 +22,7 @@ The interface includes a charcoal sidebar, light/dark themes, platform settings,
 ## Add downloads and choose folders
 
 1. Open **Downloads → Add downloads**.
-2. Paste one webpage or direct file URL per line, up to 100. For X, use `https://x.com/USERNAME/status/POST_ID`; old `twitter.com` links also work. Instagram uses a `/p/`, `/reel/` or `/tv/` link.
+2. Paste one webpage or direct file URL per line, up to 500. For X, use `https://x.com/USERNAME/status/POST_ID`; old `twitter.com` links also work. Instagram uses a `/p/`, `/reel/` or `/tv/` link.
 3. Leave the destination empty for an automatic platform folder, or click **Browse** to choose/create an exact destination. To use the root itself, select it in Browse or check **Use Zedair root directly**.
 4. Choose **Best available** for the highest available quality without a resolution cap, or an explicit ceiling such as 1080p. Use **MP4** for lossless container conversion where supported, or **Keep source container** to retain the original video container. Neither choice imposes a resolution limit. A source may not offer your preferred format/resolution.
 5. Optionally enter a **Filename**. Leave it empty to use the source title. The separate display label only labels the queue job.
@@ -245,3 +245,11 @@ The queue uses a small progress-only request approximately once per second while
 ### File-operation details
 
 Files stay within `Zedair`; paths outside it and symbolic links are refused. Active torrent-managed files must first be removed from the torrent queue without deleting their data. Copies use bounded 1 MiB buffers and check the space reserve; they may take a long time on USB 2.0. Keep the dialog open until completion. A batch validates all selected files before starting. If a runtime failure occurs partway through, the dialog reports what finished and leaves the remaining files selected; completed moves/copies are not rolled back. Copy/move/rename operations are serialized, and final download publication waits for a file operation to finish. Reads and normal progress polling continue. They are not resumable background copy jobs: a process/power failure may leave a hidden `.zedair-copy-*` temporary file, which can be inspected/removed manually after stopping the service. The source is retained on copy failure. Renames and moves preserve recorded download dates.
+
+### Social queues and extractor plugins
+
+New jobs are routed to General, Instagram or Threads. General follows the concurrency setting; each social queue runs one job at a time with its own random minimum/maximum gap. Social queues run alongside General and ignore batch Parallel mode. Old jobs remain in General, but cannot overlap a new job from the same social platform. Browser extraction still has one shared browser slot.
+
+Settings → Download engines → Custom yt-dlp extractor plugins accepts trusted standalone `.py` extractors (up to 512 KiB each). Uploads are disabled until enabled. Domain rules match the submitted hostname and its subdomains; blank means all domains. Plugins apply to the yt-dlp video engine, not gallery-dl or browser extraction. They run with the service user's permissions: domain rules are not a security sandbox. A running job keeps its snapshot; changes apply on the next attempt.
+
+Threads uses authenticated browser discovery first. A 429 without a positive Retry-After uses the configured cooldown (15 minutes by default); longer server delays are retained. The queue shows the next eligible time. A browser-compatible user agent cannot guarantee that a site will accept automated requests.

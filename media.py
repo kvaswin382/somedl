@@ -170,6 +170,8 @@ def build_command(job, dest, cookie, settings, state):
         args += ['--limit-rate', str(settings['media_kib']) + 'K']
     if cookie:
         args += ['--cookies', str(cookie)]
+    from ytdlp_plugins import arguments
+    args += arguments(state, job['url'], dest)
     args += ['--',url]
     return args
 

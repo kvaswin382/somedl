@@ -1,3 +1,4 @@
+let queueLane="base";
 'use strict';
 const $ = (q, root = document) => root.querySelector(q);
 const $$ = (q, root = document) => [...root.querySelectorAll(q)];
@@ -81,12 +82,12 @@ async function api(path, data, options={}){
 async function action(fn){ try{await fn();}catch(error){toast(error.message,'error');} }
 function openDialog(id){const dialog=$('#'+id);if(id==='downloadDialog'&&typeof setDownloadStep==='function')setDownloadStep(0);for(const form of $$('form',dialog))form.noValidate=true; if(!dialog.open)dialog.showModal();toastDialogs=toastDialogs.filter(d=>d!==dialog);toastDialogs.push(dialog);raiseToast();}
 function closeDialog(dialog){if(dialog.id==='previewDialog')clearPreview();dialog.close();raiseToast();}
-function uiMessage(text,{title='Confirm',accept='Confirm',input=false,danger=false}={}){
+function uiMessage(text,{title='Confirm',accept='Confirm',input=false,danger=false,value='',allowEmpty=false}={}){
   if($('#messageDialog').open)return Promise.resolve(input?null:false);
   $('#messageTitle').textContent=title;$('#messageText').textContent=text;$('#messageAccept').textContent=accept;
-  $('#messageAccept').classList.toggle('danger',danger);$('#messageInputLabel').hidden=!input;$('#messageInput').value='';
+  $('#messageAccept').classList.toggle('danger',danger);$('#messageInputLabel').hidden=!input;$('#messageInput').value=value;
   return new Promise(resolve=>{const dialog=$('#messageDialog');let result=input?null:false;
-    $('#messageForm').onsubmit=event=>{event.preventDefault();if(input&&!$('#messageInput').value.trim()){toast('Enter a folder name.','warning');$('#messageInput').focus();return;}result=input?$('#messageInput').value.trim():true;dialog.close();};
+    $('#messageForm').onsubmit=event=>{event.preventDefault();if(input&&!allowEmpty&&!$('#messageInput').value.trim()){toast('Enter a folder name.','warning');$('#messageInput').focus();return;}result=input?$('#messageInput').value.trim():true;dialog.close();};
     $('#messageCancel').onclick=()=>dialog.close();dialog.addEventListener('close',()=>resolve(result),{once:true});
     openDialog('messageDialog');(input?$('#messageInput'):$('#messageCancel')).focus();
   });
@@ -182,9 +183,9 @@ function renderJobs(fast=false){
   if(fast){for(const j of state.jobs.filter(j=>j.status==='running')){const node=$('[data-progress-job="'+j.id+'"]');if(!node)continue;const percent=Math.max(0,Math.min(100,Number(j.progress)||0));$('.job-title',node).textContent=j.name;$('.engine-badge',node).textContent=engineName(j);$('.job-state span:last-child',node).textContent=j.profile_mode?'Working…':percent.toFixed(1)+'%';$('.progress i',node).style.width=percent+'%';$('.job-speed',node).textContent=j.profile_mode?`${j.items||0} files this job · ${j.profile_mode} · total unknown`:transferInfo(j);}return;}
 
   const query=$('#searchJobs').value.trim().toLowerCase();
-  for(const b of $$('[data-filter]')){const count=state.jobs.filter(j=>jobMatches(j,b.dataset.filter)).length;const label={all:'All',active:'Active',waiting:'Waiting',retrying:'Retrying',paused:'Paused',error:'Attention',done:'Finished'}[b.dataset.filter];b.innerHTML=label+(count?`<span class="tab-count">${count}</span>`:'');}
+  for(const b of $$('[data-filter]')){const count=state.jobs.filter(j=>(j.queue_lane||"base")===queueLane&&jobMatches(j,b.dataset.filter)).length;const label={all:'All',active:'Active',waiting:'Waiting',retrying:'Retrying',paused:'Paused',error:'Attention',done:'Finished'}[b.dataset.filter];b.innerHTML=label+(count?`<span class="tab-count">${count}</span>`:'');}
   const batch=$('#batchFilter').value;
-  const jobs=state.jobs.filter(j=>(!query||`${j.name} ${j.url} ${j.folder}`.toLowerCase().includes(query))&&jobMatches(j,filter)&&(!batch||(batch==='legacy'?!j.batch_id:j.batch_id===batch)));
+  const jobs=state.jobs.filter(j=>(j.queue_lane||"base")===queueLane&&(!query||`${j.name} ${j.url} ${j.folder}`.toLowerCase().includes(query))&&jobMatches(j,filter)&&(!batch||(batch==='legacy'?!j.batch_id:j.batch_id===batch)));
   const eligibleIds=new Set(jobs.map(j=>j.id));for(const id of selectedJobs)if(!eligibleIds.has(id))selectedJobs.delete(id);
   if(!jobs.length){visibleQueueIds=[];updateQueueSelection();$('#queuePageLabel').textContent='0 of 0';$('#queuePrev').disabled=true;$('#queueNext').disabled=true;$('#jobs').innerHTML=empty('↙',state.jobs.length?'No matches here.':'No downloads yet.',state.jobs.length?'Try another filter or search.':'Add a link to start downloading.',state.jobs.length?'':'<button class="secondary" data-open="downloadDialog">＋ Add download</button>');return;}
   if(queueOffset>=jobs.length)queueOffset=Math.max(0,Math.floor((jobs.length-1)/queuePageSize)*queuePageSize);
@@ -290,7 +291,7 @@ async function loadFolders(){
 }
 const platformNames={youtube:'YouTube',facebook:'Facebook',reddit:'Reddit',instagram:'Instagram',x:'X / Twitter',threads:'Threads',other:'Other websites'};
 function selectSettingsTab(tab){
-  settingsTab=tab; if(tab==='cleaner')action(loadCleaner); if(tab==='system'){renderSystem();action(loadSchedules);}if(tab==='backup')action(loadCloud);if(tab==='activity')action(()=>loadActivity());if(tab==='engines')action(()=>loadPackages());if(tab==='usage')action(loadUsage); $$('[data-settings-tab]').forEach(b=>b.classList.toggle('selected',b.dataset.settingsTab===tab));
+  settingsTab=tab; if(tab==='cleaner')action(loadCleaner); if(tab==='system'){renderSystem();action(loadSchedules);}if(tab==='backup')action(loadCloud);if(tab==='activity')action(()=>loadActivity());if(tab==='engines'){action(()=>loadPackages());action(loadPlugins);}if(tab==='usage')action(loadUsage); $$('[data-settings-tab]').forEach(b=>b.classList.toggle('selected',b.dataset.settingsTab===tab));
   $$('[data-settings-panel]').forEach(p=>p.hidden=p.dataset.settingsPanel!==tab);
 }
 function renderSettings(){
@@ -421,7 +422,7 @@ $('#logoutBtn').onclick=()=>action(async()=>{await api('logout',{});await showAu
 $('#themeBtn').onclick=()=>{document.body.classList.toggle('dark');localStorage.setItem('zedair-theme',document.body.classList.contains('dark')?'dark':'light');};
 if(localStorage.getItem('zedair-theme')==='dark')document.body.classList.add('dark');
 $('#searchJobs').addEventListener('input',()=>{selectedJobs.clear();queueOffset=0;renderJobs();});
-$('#clearHistory').onclick=()=>action(async()=>{if(!await uiMessage('Clear completed and cancelled jobs from history? Downloaded files will stay on the SSD.'))return;await api('history/clear',{});await refresh();});
+$('#clearHistory').onclick=()=>action(async()=>{if(!await uiMessage('Clear completed and cancelled jobs from history? Downloaded files will stay on the SSD.'))return;await api('history/clear',{lane:queueLane});await refresh();});
 $('#cookieFile').addEventListener('change',event=>action(async()=>{const file=event.target.files[0];if(!file)return;if(file.size>1024*1024)throw Error('Cookie file must be smaller than 1 MiB.');await api('cookies',{slot:cookieSlot,content:await file.text()});event.target.value='';await refresh();renderSettings();toast('Cookie file imported. It will be used by new download attempts.');}));
 document.addEventListener('click',event=>{
   const el=event.target.closest('button');if(!el)return;
@@ -626,22 +627,22 @@ document.addEventListener('submit',event=>{const form=event.target;form.noValida
 // Maintenance uses the same authenticated, CSRF-protected API as other settings.
 $('#pauseAll').onclick=()=>action(async()=>{
   const button=$('#pauseAll');if(button.disabled)return;button.disabled=true;button.textContent='Pausing…';
-  try{const r=await api('jobs/pause-all',{});toast(r.count?`${r.count} active download(s) pausing.`:'No active downloads to pause.');await refresh();}
+  try{const r=await api('jobs/pause-all',{lane:queueLane});toast(r.count?`${r.count} active download(s) pausing.`:'No active downloads to pause.');await refresh();}
   finally{button.disabled=false;button.textContent='Pause All';}
 });
 $('#startAll').onclick=()=>action(async()=>{
   const button=$('#startAll');if(button.disabled)return;button.disabled=true;button.textContent='Starting…';
-  try{const r=await api('jobs/start-all',{});toast((r.count?`${r.count} paused download(s) queued to resume.`:'No paused downloads ready to resume.')+(r.skipped?` ${r.skipped} still stopping; try again shortly.`:'')+(r.held?' Queue is held; release Hold queue to start transfers.':''),r.skipped||r.held?'warning':'success');await refresh();}
+  try{const r=await api('jobs/start-all',{lane:queueLane});toast((r.count?`${r.count} paused download(s) queued to resume.`:'No paused downloads ready to resume.')+(r.skipped?` ${r.skipped} still stopping; try again shortly.`:'')+(r.held?' Queue is held; release Hold queue to start transfers.':''),r.skipped||r.held?'warning':'success');await refresh();}
   finally{button.disabled=false;button.textContent='Start All';}
 });
 $('#clearWaiting').onclick=()=>action(async()=>{
   const button=$('#clearWaiting');if(button.disabled)return;
-  if(!await uiMessage('Remove ALL waiting queue entries, that have never started, across every page and search? Downloaded and partial files will stay. Retries, paused, active, failed and finished downloads are not removed.',{title:'Clear waiting queue',accept:'Clear All',danger:true}))return;
+  if(!await uiMessage('Remove ALL waiting queue entries, that have never started, in this queue across every page and search? Downloaded and partial files will stay. Retries, paused, active, failed and finished downloads are not removed.',{title:'Clear waiting queue',accept:'Clear All',danger:true}))return;
   button.disabled=true;button.textContent='Clearing…';
-  try{const r=await api('jobs/clear-waiting',{confirm:true});toast(r.count?`${r.count} waiting queue entries removed. Files kept.`:'No waiting downloads to clear.');await refresh();}
+  try{const r=await api('jobs/clear-waiting',{confirm:true,lane:queueLane});toast(r.count?`${r.count} waiting queue entries removed. Files kept.`:'No waiting downloads to clear.');await refresh();}
   finally{button.disabled=false;button.textContent='Clear All';}
 });
-$('#retryAll').onclick=()=>action(async()=>{const button=$('#retryAll');if(button.disabled)return;button.disabled=true;button.textContent='Queuing retries…';try{const r=await api('jobs/retry-all',{});toast((r.retried?`${r.retried} failed download${r.retried===1?'':'s'} queued for retry.`:'No failed downloads to retry.')+(r.skipped?` ${r.skipped} still stopping; retry again shortly.`:''),r.skipped?'warning':r.retried?'success':'info');await refresh();}finally{button.disabled=false;button.textContent='Retry all failed';}});
+$('#retryAll').onclick=()=>action(async()=>{const button=$('#retryAll');if(button.disabled)return;button.disabled=true;button.textContent='Queuing retries…';try{const r=await api('jobs/retry-all',{lane:queueLane});toast((r.retried?`${r.retried} failed download${r.retried===1?'':'s'} queued for retry.`:'No failed downloads to retry.')+(r.skipped?` ${r.skipped} still stopping; retry again shortly.`:''),r.skipped?'warning':r.retried?'success':'info');await refresh();}finally{button.disabled=false;button.textContent='Retry all failed';}});
 $('#queuePrev').onclick=()=>{queueOffset=Math.max(0,queueOffset-queuePageSize);renderJobs();};
 $('#queueNext').onclick=()=>{queueOffset+=queuePageSize;renderJobs();};
 $('#queuePageSize').onchange=e=>{queuePageSize=Number(e.target.value);queueOffset=0;localStorage.setItem('zedair-queue-page-size',queuePageSize);renderJobs();};
@@ -696,7 +697,7 @@ function reconcileJobs(html){
   for(const node of [...list.children])if(!wanted.has(node.dataset.progressJob))node.remove();
 }
 function cleanLinks(text){const seen=new Set();return (text.match(/https?:\/\/[^\s<>"']+/gi)||[]).map(x=>x.replace(/[.,;!?)\]}]+$/g,'')).filter(x=>{try{const u=new URL(x);u.hash='';if(!u.hostname||u.username||u.password)return false;const key=u.href;if(seen.has(key))return false;seen.add(key);return true;}catch{return false;}});}
-function updateLinkCount(){const n=cleanLinks($('#downloadForm [name=urls]').value).length;const output=$('#linkCount');output.textContent=n+' '+(n===1?'link':'links');output.classList.toggle('over-limit',n>100);}
+function updateLinkCount(){const n=cleanLinks($('#downloadForm [name=urls]').value).length;const output=$('#linkCount');output.textContent=n+' '+(n===1?'link':'links');output.classList.toggle('over-limit',n>500);}
 $('#downloadForm [name=urls]').addEventListener('input',updateLinkCount);
 for(const dialog of $$('dialog')){
   let outside=false;
@@ -720,6 +721,7 @@ const settingGroups={
     ['seed_ratio','Stop seeding at ratio','×','0 stops seeding after the download.'],
     ['retry_count','Automatic retries','retries','Waits 1, 2, 4… minutes between attempts.'],
     ['playlist_limit','Playlist item limit','items','Maximum items per playlist.']],
+  threadsControls:[['threads_gap_min','Gap between jobs · minimum','s'],['threads_gap_max','Gap between jobs · maximum','s'],['threads_cooldown_minutes','Default rate-limit cooldown','min','A longer server Retry-After is respected.']],
   instagramControls:[['instagram_gap_min','Gap between jobs · minimum','s'],['instagram_gap_max','Gap between jobs · maximum','s'],['instagram_media_min','Gap between media · minimum','s'],['instagram_media_max','Gap between media · maximum','s'],['instagram_cooldown_hours','Rate-limit cooldown','h']],
   browserControls:[
     ['browser_timeout','Discovery budget','s'],['browser_settle','Wait for quality variants','s'],
@@ -768,3 +770,5 @@ function renderTelegramStatus(result){
   status.textContent=result.pending?'Test queued…':(result.ok?'Last delivery succeeded. ':'')+(result.diagnostics||[]).concat(result.errors||[],result.warnings||[]).join('; ')+(result.sent_at?' · '+new Date(result.sent_at*1000).toLocaleTimeString():'');
   status.classList.toggle('form-error',result.ok===false);
 }
+
+$$("[data-queue-lane]").forEach(button=>button.onclick=()=>{queueLane=button.dataset.queueLane;selectedJobs.clear();queueOffset=0;$("#batchFilter").value="";$$("[data-queue-lane]").forEach(b=>{b.classList.toggle("selected",b===button);b.setAttribute("aria-pressed",String(b===button));});renderJobs();});

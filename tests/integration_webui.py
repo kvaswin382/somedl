@@ -90,7 +90,7 @@ with sync_playwright() as pw:
             page.locator('#authSubmit').click();expect(page.locator('#shell')).to_be_visible(timeout=12000)
             expect(page.locator('#startup')).to_have_count(0)
             page.unroute('**/api/state',initial_state)
-            expect(page.locator('#appVersion')).to_have_text('v2.4.3')
+            expect(page.locator('#appVersion')).to_have_text('v2.4.4')
             original_theme(page)
             # Toasts stay at the top and above nested modal backdrops, without stealing focus.
             for width,dark in [(1360,False),(1360,True),(390,False),(390,True)]:
@@ -839,6 +839,36 @@ with sync_playwright() as pw:
             page.locator('[data-cleaner-mode=large]').click()
             expect(page.locator('#cleanerThreshold')).to_be_visible()
             assert page.locator('#cleanerThreshold option').all_text_contents()==['100 MB','200 MB','300 MB','400 MB','500 MB','1 GB']
+            # New social lanes remain separate; lane actions never touch another platform.
+            social=desk.add_jobs({'urls':['https://instagram.com/p/queue_fixture/','https://threads.com/@fixture/post/queue_fixture']})['ids']
+            page.locator('[data-page=queue]').click()
+            page.evaluate('() => refresh()')
+            page.locator('[data-filter=waiting]').click()
+            page.locator('[data-queue-lane=threads]').click()
+            expect(page.locator('#jobs [data-select-job="'+social[1]+'"]')).to_be_visible()
+            expect(page.locator('#jobs [data-select-job="'+social[0]+'"]')).to_have_count(0)
+            page.locator('#pauseWaiting').click()
+            expect(page.locator('[data-filter=paused]')).to_contain_text('1')
+            assert desk.job(social[1])['status']=='paused' and desk.job(social[0])['status']=='queued'
+            for width in (390,1360):
+                page.set_viewport_size({'width':width,'height':940})
+                page.locator('[data-queue-lane=instagram]').click()
+                no_overflow(page);screenshot(page,'social-queues-'+str(width))
+            page.locator('[data-page=settings]').click();page.locator('[data-settings-tab=engines]').click()
+            page.locator('summary',has_text='Custom yt-dlp extractor plugins').click()
+            page.locator('#pluginFile').set_input_files({'name':'fixture.py','mimeType':'text/x-python','buffer':b'raise RuntimeError("never run in web server")'})
+            page.locator('#pluginDomains').fill('example.org')
+            page.locator('#uploadPlugin').click()
+            expect(page.locator('#pluginList')).to_contain_text('fixture.py')
+            expect(page.locator('#pluginList')).to_contain_text('Disabled')
+            page.locator('[data-plugin-enabled=true]').click()
+            expect(page.locator('#messageDialog')).to_be_visible();page.locator('#messageAccept').click()
+            expect(page.locator('#pluginList')).to_contain_text('Enabled')
+            page.locator('[data-plugin-domains]').click()
+            page.locator('#messageInput').fill('');page.locator('#messageAccept').click()
+            expect(page.locator('#pluginList')).to_contain_text('All domains')
+            for width in (390,1360):
+                page.set_viewport_size({'width':width,'height':940});no_overflow(page);screenshot(page,'plugins-'+str(width))
             assert not errors,errors
             print('PASS: original blue/neutral light and dark palettes, centered settings, border-free slider tracks and compact engine rows verified; real UI verified default MP4, live link count, stable single favicon, range autosave 1–20 step 1, masked token, release-aware engine cards, usage chart, exact highlight share, backdrop dismissal and mobile/dark layouts without overflow.')
         finally:

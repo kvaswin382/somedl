@@ -57,7 +57,7 @@ class BatchPolicyTests(Fixture):
         self.assertEqual(self.ready()[0]['id'],b)
         self.desk.set_setting('instagram_next_start',time.time()+300)
         self.assertFalse(instagram_policy.eligible(self.desk,self.desk.job(a)))
-        self.assertTrue(instagram_policy.eligible(self.desk,self.desk.job(b)))
+        self.assertFalse(instagram_policy.eligible(self.desk,self.desk.job(b)))
         instagram_policy.failure(self.desk,'rate_limit','429 Too Many Requests')
         self.assertFalse(instagram_policy.eligible(self.desk,self.desk.job(b)))
         self.desk.set_setting('instagram_cooldown_until',0)

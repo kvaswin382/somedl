@@ -43,15 +43,15 @@ def snapshot(desk):
 
 def runnable(desk,rows):
     batches={b['id']:b for b in desk.rows('SELECT * FROM batches ORDER BY position,created,id')}
-    pending={r['batch_id'] for r in desk.rows("SELECT batch_id FROM jobs WHERE remove_requested=0 AND status IN ('queued','running','retry','blocked')")}
+    pending={r['batch_id'] for r in desk.rows("SELECT batch_id FROM jobs WHERE remove_requested=0 AND queue_lane='base' AND status IN ('queued','running','retry','blocked')")}
     # An already-running sequential batch keeps its turn even if the list is reordered.
-    running={desk.job(jid).get('batch_id','') for jid in desk.workers}
+    running={desk.job(jid).get('batch_id','') for jid in desk.workers if desk.job(jid).get('queue_lane','base')=='base'}
     sequential=[bid for bid,b in batches.items() if not b['paused'] and not b['parallel'] and bid in pending]
     leader=next((bid for bid in sequential if bid in running),sequential[0] if sequential else None)
     result=[]
     for row in rows:
         bid=row.get('batch_id','');b=batches.get(bid)
-        if b and (b['paused'] or (not b['parallel'] and bid!=leader and row.get('profile_mode')!='stories')):continue
+        if row.get('queue_lane','base')=='base' and b and (b['paused'] or (not b['parallel'] and bid!=leader and row.get('profile_mode')!='stories')):continue
         result.append(row)
     # Share global slots fairly between eligible batches and individual work.
     # Parallel only changes eligibility; it never creates additional worker slots.

@@ -24,7 +24,7 @@ class FeatureTests(Fixture):
         root=self.desk.add_jobs({'urls':['https://youtube.com/watch?v=root'],'folder_selected':True})
         self.assertEqual(self.desk.job(root['ids'][0])['subdir'],'')
         auto=self.desk.job(self.create_job());self.assertEqual(auto['subdir'],'YouTube')
-        with self.assertRaises((ValueError,APIError)):self.desk.add_jobs({'urls':['https://example.com']*101})
+        with self.assertRaises((ValueError,APIError)):self.desk.add_jobs({'urls':['https://example.com']*501})
         with self.assertRaises((ValueError,APIError)):self.desk.add_jobs({'urls':['https://example.com'],'filename':'../bad'})
     def test_custom_name_keeps_real_extension_and_numbers_outputs(self):
         jid=self.create_job();self.desk.update_job(jid,filename='My film.mp4');j=self.desk.job(jid)
