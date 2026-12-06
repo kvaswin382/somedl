@@ -45,7 +45,9 @@ def fixture_route(context,pattern,handler,**kwargs):
 <img id="photo" style="width:500px;height:500px" src="https://cdn.example/one.jpg" srcset="https://cdn.example/one-high.jpg 1440w">
 <button aria-label="Next" onclick="document.querySelector('#photo').srcset='https://cdn.example/two-high.jpg 1440w';this.remove()">Next</button></article>'''
         elif '/p/Login/' in url:
-            return route.fulfill(status=302,headers={'location':'https://www.instagram.com/accounts/login/'},body='')
+            body="<script>location.replace('/accounts/login/')</script>"
+        elif '/p/RateLimit/' in url:
+            return route.fulfill(status=429,content_type='text/html',body='<p>Too many requests</p>')
         elif '/cookie-check' in url:
             assert 'private_session' not in url,'HttpOnly cookie leaked into JavaScript';body='ok'
         elif 'cdn.example' in url:
@@ -68,4 +70,7 @@ with tempfile.TemporaryDirectory() as root,patch.object(BrowserContext,'route',f
     try:ig.discover({**spec,'url':'https://www.instagram.com/p/Login/'},jar)
     except ValueError as exc:assert 'verification' in str(exc),str(exc)
     else:raise AssertionError('Login wall was accepted')
+    try:ig.discover({**spec,'url':'https://www.instagram.com/p/RateLimit/'},jar)
+    except ValueError as exc:assert '429' in str(exc),str(exc)
+    else:raise AssertionError('Rate-limited page was accepted')
 print('PASS: sandboxed Instagram fixture selected exact high-resolution carousel, retained HttpOnly authentication, enumerated rendered carousel and rejected login wall.')
