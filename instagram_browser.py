@@ -90,8 +90,12 @@ def dash_sources(value,quality='best'):
     return (chosen,sound) if chosen and sound else None
 
 
+def is_video(node):
+    return node.get('is_video') is True or str(node.get('media_type'))=='2' or node.get('__typename') in ('GraphVideo','XDTGraphVideo') or bool(node.get('video_versions') or node.get('video_resources') or node.get('video_url') or node.get('video_dash_manifest'))
+
+
 def media(node,key,quality):
-    video=node.get('is_video') is True or str(node.get('media_type'))=='2' or node.get('__typename') in ('GraphVideo','XDTGraphVideo') or bool(node.get('video_versions') or node.get('video_resources') or node.get('video_url') or node.get('video_dash_manifest'))
+    video=is_video(node)
     if video:
         choices=list(node.get('video_versions') or node.get('video_resources') or [])
         if node.get('video_url'):choices.append({'url':node['video_url'],**(node.get('dimensions') or {})})
@@ -127,15 +131,21 @@ def post(node,quality='best'):
 class Selection:
     def __init__(self,scope,quality='best',images_only=False):
         self.scope=scope;self.quality=quality;self.images_only=images_only
-        self.items={};self.errors=[];self.links=set();self.complete=False;self.matched=False;self.user_id='';self.required={};self.failures={};self.complete_counts={}
+        self.items={};self.errors=[];self.links=set();self.complete=False;self.matched=False;self.user_id='';self.required={};self.failures={};self.complete_counts={};self.video_required=set()
 
     def add_post(self,node):
         code=node.get('shortcode') or node.get('code')
         if not isinstance(code,str):return
         expected=number(node.get('carousel_media_count') or (node.get('edge_sidecar_to_children') or {}).get('count'))
         self.required[code]=max(self.required.get(code,0),expected)
+        children=node.get('carousel_media') or [e.get('node',{}) for e in (node.get('edge_sidecar_to_children') or {}).get('edges',[])]
+        if not children and expected<=1 and node.get('__typename')!='GraphSidecar' and node.get('media_type')!=8:children=[node]
+        for index,child in enumerate(children,1):
+            if is_video(child):self.video_required.add(code+'_'+str(index).zfill(2))
         try:
             items=post(node,self.quality)
+            if any(i['key'] in self.video_required and not i['video'] for i in items):
+                raise ValueError('Instagram omitted full video for '+code+'; refusing to substitute a thumbnail')
             if len(items)<self.required[code]:
                 if self.complete_counts.get(code,0)>=self.required[code]:return
                 raise ValueError('Instagram returned an incomplete carousel for '+code)
@@ -143,7 +153,7 @@ class Selection:
         except (ValueError,TypeError,AttributeError) as exc:
             # Sparse hydration nodes often arrive after the complete API response.
             # Keep a complete verified rendition, but never hide a larger carousel.
-            if self.complete_counts.get(code,0)<max(1,self.required.get(code,0)):
+            if self.complete_counts.get(code,0)<max(1,self.required.get(code,0)) or any(k.startswith(code+'_') and not self.items.get(k,{}).get('video') for k in self.video_required):
                 self.failures[code]=str(exc)
 
     def connection(self,feed):
@@ -179,7 +189,7 @@ class Selection:
                     expected=number(node.get('carousel_media_count') or (node.get('edge_sidecar_to_children') or {}).get('count'))
                     self.required[code]=max(self.required.get(code,0),expected)
                 if s['kind']=='post' and code==s['code']:
-                    self.add_post(node);self.matched=True;self.complete=bool(self.items) and not self.failures
+                    self.add_post(node);self.matched=True;self.complete=bool(self.items) and not self.failures and all(self.items.get(k,{}).get('video') for k in self.video_required)
                 elif s['kind'] in ('posts','reels','everything') and owner(node)==s['user'] and code:
                     if s['kind']=='reels' and node.get('product_type')!='clips':continue
                     self.add_post(node);self.matched=True
@@ -213,10 +223,12 @@ class Selection:
         for item in items:
             if not self.images_only or not item['video']:
                 old=self.items.get(item['key'])
-                if not old or item.get('rank',(0,0))>=old.get('rank',(0,0)):self.items[item['key']]=item
+                if old and old['video'] and not item['video']:continue
+                if not old or (item['video'] and not old['video']) or item.get('rank',(0,0))>=old.get('rank',(0,0)):self.items[item['key']]=item
 
     def result(self):
         if self.failures:raise ValueError(next(iter(self.failures.values())))
+        if not self.images_only and any(not self.items.get(k,{}).get('video') for k in self.video_required):raise ValueError('Instagram omitted full video; refusing to substitute a thumbnail')
         if not self.images_only:
             for code,expected in self.required.items():
                 if sum(k.startswith(code+'_') for k in self.items)<expected:raise ValueError('Instagram returned an incomplete carousel for '+code)

@@ -26,7 +26,7 @@ def fixture_route(context,pattern,handler,**kwargs):
         url=route.request.url
         headers={'content-type':'text/html'}
         if '/p/JsonPost/' in url:
-            body='''<script type="application/json">{"shortcode":"JsonPost","is_video":true}</script><script>fetch('/api/v1/media/info/').then(r=>r.json());fetch('/cookie-check?value='+encodeURIComponent(document.cookie));</script>'''
+            body='''<script type="application/json">{"shortcode":"JsonPost","__typename":"GraphSidecar","carousel_media_count":2}</script><script>fetch('/api/v1/media/info/').then(r=>r.json());fetch('/cookie-check?value='+encodeURIComponent(document.cookie));</script>'''
         elif '/api/v1/media/info/' in url:
             cookie_checks.append(route.request.all_headers().get('cookie',''))
             headers['content-type']='application/json'

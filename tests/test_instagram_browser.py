@@ -187,3 +187,14 @@ class InstagramReelRecoveryTests(unittest.TestCase):
                 items=fallback.extractor_video({'url':'https://www.instagram.com/reel/'+code+'/','dest':root,'settings':{'http_timeout':5}},jar)
             self.assertEqual(len(seen),1)
             self.assertEqual(items[0]['url'],'https://cdn.example/full.mp4')
+
+    def test_sparse_poster_never_replaces_known_video(self):
+        full=photo(is_video=True,video_versions=[{'url':'https://cdn.example/full.mp4','height':720,'width':1280}])
+        for nodes in ([full,photo()],[photo(),full]):
+            selection=ig.Selection({'kind':'post','code':'Wanted'})
+            for node in nodes:selection.ingest(node)
+            self.assertTrue(selection.result()[0]['video'])
+        for nodes in ([photo(is_video=True),photo()],[photo(),photo(is_video=True)]):
+            selection=ig.Selection({'kind':'post','code':'Wanted'})
+            for node in nodes:selection.ingest(node)
+            with self.assertRaisesRegex(ValueError,'full video'):selection.result()
