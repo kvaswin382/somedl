@@ -1,4 +1,4 @@
-let queueLane="base";
+let queueLane="all";
 'use strict';
 const $ = (q, root = document) => root.querySelector(q);
 const $$ = (q, root = document) => [...root.querySelectorAll(q)];
@@ -183,9 +183,9 @@ function renderJobs(fast=false){
   if(fast){for(const j of state.jobs.filter(j=>j.status==='running')){const node=$('[data-progress-job="'+j.id+'"]');if(!node)continue;const percent=Math.max(0,Math.min(100,Number(j.progress)||0));$('.job-title',node).textContent=j.name;$('.engine-badge',node).textContent=engineName(j);$('.job-state span:last-child',node).textContent=j.profile_mode?'Working…':percent.toFixed(1)+'%';$('.progress i',node).style.width=percent+'%';$('.job-speed',node).textContent=j.profile_mode?`${j.items||0} files this job · ${j.profile_mode} · total unknown`:transferInfo(j);}return;}
 
   const query=$('#searchJobs').value.trim().toLowerCase();
-  for(const b of $$('[data-filter]')){const count=state.jobs.filter(j=>(j.queue_lane||"base")===queueLane&&jobMatches(j,b.dataset.filter)).length;const label={all:'All',active:'Active',waiting:'Waiting',retrying:'Retrying',paused:'Paused',error:'Attention',done:'Finished'}[b.dataset.filter];b.innerHTML=label+(count?`<span class="tab-count">${count}</span>`:'');}
+  for(const b of $$('[data-filter]')){const count=state.jobs.filter(j=>(queueLane==="all"||(j.queue_lane||"base")===queueLane)&&jobMatches(j,b.dataset.filter)).length;const label={all:'All',active:'Active',waiting:'Waiting',retrying:'Retrying',paused:'Paused',error:'Attention',done:'Finished'}[b.dataset.filter];b.innerHTML=label+(count?`<span class="tab-count">${count}</span>`:'');}
   const batch=$('#batchFilter').value;
-  const jobs=state.jobs.filter(j=>(j.queue_lane||"base")===queueLane&&(!query||`${j.name} ${j.url} ${j.folder}`.toLowerCase().includes(query))&&jobMatches(j,filter)&&(!batch||(batch==='legacy'?!j.batch_id:j.batch_id===batch)));
+  const jobs=state.jobs.filter(j=>(queueLane==="all"||(j.queue_lane||"base")===queueLane)&&(!query||`${j.name} ${j.url} ${j.folder}`.toLowerCase().includes(query))&&jobMatches(j,filter)&&(!batch||(batch==='legacy'?!j.batch_id:j.batch_id===batch)));
   const eligibleIds=new Set(jobs.map(j=>j.id));for(const id of selectedJobs)if(!eligibleIds.has(id))selectedJobs.delete(id);
   if(!jobs.length){visibleQueueIds=[];updateQueueSelection();$('#queuePageLabel').textContent='0 of 0';$('#queuePrev').disabled=true;$('#queueNext').disabled=true;$('#jobs').innerHTML=empty('↙',state.jobs.length?'No matches here.':'No downloads yet.',state.jobs.length?'Try another filter or search.':'Add a link to start downloading.',state.jobs.length?'':'<button class="secondary" data-open="downloadDialog">＋ Add download</button>');return;}
   if(queueOffset>=jobs.length)queueOffset=Math.max(0,Math.floor((jobs.length-1)/queuePageSize)*queuePageSize);

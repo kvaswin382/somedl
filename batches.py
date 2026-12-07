@@ -38,7 +38,14 @@ def create(desk,data):
 
 
 def snapshot(desk):
-    return desk.rows('SELECT b.*,COUNT(j.id) AS total,SUM(j.status="running") AS active,SUM(j.status="done") AS done FROM batches b JOIN jobs j ON j.batch_id=b.id AND j.remove_requested=0 GROUP BY b.id ORDER BY b.position,b.created,b.id')
+    rows=desk.rows('SELECT b.*,COUNT(j.id) AS total,SUM(j.status="running") AS active,SUM(j.status="done") AS done FROM batches b JOIN jobs j ON j.batch_id=b.id AND j.remove_requested=0 GROUP BY b.id ORDER BY b.position,b.created,b.id')
+    busy=set(desk.workers)|set(desk.processes)
+    finishing={r['batch_id'] for r in desk.rows('SELECT DISTINCT j.batch_id FROM jobs j JOIN published p ON p.job=j.id WHERE p.complete=0')}
+    for jid in busy:
+        job=desk.job(jid)
+        if job:finishing.add(job.get('batch_id',''))
+    for row in rows:row['finished']=bool(row['total'] and row['done']==row['total'] and row['id'] not in finishing)
+    return rows
 
 
 def runnable(desk,rows):
@@ -71,6 +78,8 @@ def action(desk,data):
         bid=data.get('id');rows=desk.rows('SELECT * FROM batches WHERE id=?',(bid,))
         if not rows:raise ValueError('Batch no longer exists')
         op=data.get('action');b=rows[0]
+        if op in ('pause','start','parallel','up','down') and any(r['id']==bid and r['finished'] for r in snapshot(desk)):
+            raise ValueError('This batch is finished; its downloads remain in Finished history')
         if op=='rename':
             name=data.get('name','').strip()
             if not name or len(name)>80 or any(ord(c)<32 for c in name):raise ValueError('Use a batch name of 1–80 characters')
@@ -80,7 +89,7 @@ def action(desk,data):
             if type(value) is not bool:raise ValueError('Choose whether this batch may run in parallel')
             desk.db.execute('UPDATE batches SET parallel=? WHERE id=?',(int(value),bid))
         elif op in ('up','down'):
-            ordered=snapshot(desk);ids=[r['id'] for r in ordered];
+            ordered=snapshot(desk);ids=[r['id'] for r in ordered if not r['finished']];
             if bid not in ids:raise ValueError('Batch has no queue entries')
             i=ids.index(bid);other=i+(-1 if op=='up' else 1)
             if 0<=other<len(ids):ids[i],ids[other]=ids[other],ids[i]

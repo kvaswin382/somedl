@@ -64,6 +64,11 @@ with tempfile.TemporaryDirectory() as root:
         streams=json.loads(subprocess.check_output(['ffprobe','-v','error','-show_streams','-of','json',str(alt/'Exact_01.mp4')]))['streams']
         assert any(s['codec_type']=='video' and s['height']==1080 for s in streams)
         assert any(s['codec_type']=='audio' for s in streams)
+        photos=root/'photos';photos.mkdir()
+        with patch.object(fallback,'execute',return_value=(1,'gallery-dl image extraction failed')),patch('instagram_browser.discover',side_effect=lambda spec,jar:discover(spec,jar)[1:]),patch('download_http.validate_url',side_effect=validate):
+            assert fallback.run({**spec,'dest':str(photos),'images_only':True})==0
+        assert (photos/'Exact_02.png').read_bytes()==(assets/'photo.png').read_bytes()
+        assert not list(photos.glob('*.mp4'))
         with (root/'browser-download.lock').open('a') as lock:fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
     finally:server.shutdown();server.server_close();thread.join()
 print('PASS: empty primary triggered fallback; actual HTTP transfers held one shared lease; ffmpeg preserved 1080p H.264 and AAC, image bytes/extension and received-byte totals matched.')

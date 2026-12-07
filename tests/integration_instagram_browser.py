@@ -44,6 +44,8 @@ def fixture_route(context,pattern,handler,**kwargs):
             body='''<article><header><img src="https://cdn.example/avatar.jpg"></header><a href="/p/DomPost/">Post</a>
 <img id="photo" style="width:500px;height:500px" src="https://cdn.example/one.jpg" srcset="https://cdn.example/one-high.jpg 1440w">
 <button aria-label="Next" onclick="document.querySelector('#photo').srcset='https://cdn.example/two-high.jpg 1440w';this.remove()">Next</button></article>'''
+        elif '/p/MixedDom/' in url:
+            body='''<article><a href="/p/MixedDom/">Post</a><div style="display:flex"><img style="width:250px;height:250px" src="https://cdn.example/mixed.jpg"><video style="width:250px;height:250px" src="https://cdn.example/mixed.mp4"></video></div><div style="display:none"><video src="blob:hidden"></video></div></article>'''
         elif '/p/Login/' in url:
             body="<script>location.replace('/accounts/login/')</script>"
         elif '/p/RateLimit/' in url:
@@ -67,6 +69,8 @@ with tempfile.TemporaryDirectory() as root,patch.object(BrowserContext,'route',f
     assert [i['url'] for i in items]==['https://cdn.example/one-high.jpg','https://cdn.example/two-high.jpg'],items
     items=ig.discover({**spec,'url':'https://www.instagram.com/p/LateVideo/'},jar)
     assert [i['url'] for i in items]==['https://cdn.example/late.mp4'],items
+    items=ig.discover({**spec,'url':'https://www.instagram.com/p/MixedDom/'},jar)
+    assert [i['url'] for i in items]==['https://cdn.example/mixed.jpg','https://cdn.example/mixed.mp4'],items
     try:ig.discover({**spec,'url':'https://www.instagram.com/p/Login/'},jar)
     except ValueError as exc:assert 'verification' in str(exc),str(exc)
     else:raise AssertionError('Login wall was accepted')

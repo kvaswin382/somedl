@@ -283,3 +283,5 @@ body.dark #toast[data-type=warning]{--toast-bg:#40331b;--toast-ink:#ffe1a0;--toa
 .queue-lanes{margin-bottom:12px;display:flex;gap:8px;flex-wrap:wrap}.queue-lanes button{padding:10px 16px}#downloadForm textarea[name=urls],#remoteDownloadForm textarea[name=urls]{min-height:220px;padding-top:16px;padding-bottom:16px}
 
 .queue-lanes button.selected{background:var(--blue);border-color:var(--blue);color:#fff}
+
+@media(max-width:600px){.queue-lanes{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));width:100%}.queue-lanes button{width:100%}}

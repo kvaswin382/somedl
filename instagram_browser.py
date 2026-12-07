@@ -112,7 +112,7 @@ def media(node,key,quality):
     return {'key':key,'url':url,'video':video,'owner':owner(node),'rank':(number(selected.get('height') or selected.get('config_height'))*number(selected.get('width') or selected.get('config_width')),number(selected.get('bandwidth')))}
 
 
-def post(node,quality='best'):
+def post(node,quality='best',images_only=False):
     code=node.get('shortcode') or node.get('code')
     if not isinstance(code,str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,40}',code):return []
     side=node.get('edge_sidecar_to_children') or {}
@@ -124,6 +124,7 @@ def post(node,quality='best'):
     else:children=[node]
     result=[]
     for i,child in enumerate(children,1):
+        if images_only and is_video(child):continue
         item=media(child,code+'_'+str(i).zfill(2),quality);item['owner']=owner(node);result.append(item)
     return result
 
@@ -143,17 +144,17 @@ class Selection:
         for index,child in enumerate(children,1):
             if is_video(child):self.video_required.add(code+'_'+str(index).zfill(2))
         try:
-            items=post(node,self.quality)
+            items=post(node,self.quality,self.images_only)
             if any(i['key'] in self.video_required and not i['video'] for i in items):
                 raise ValueError('Instagram omitted full video for '+code+'; refusing to substitute a thumbnail')
-            if len(items)<self.required[code]:
+            if not self.images_only and len(items)<self.required[code]:
                 if self.complete_counts.get(code,0)>=self.required[code]:return
                 raise ValueError('Instagram returned an incomplete carousel for '+code)
-            self.add(items);self.failures.pop(code,None);self.complete_counts[code]=len(items)
+            self.add(items);self.failures.pop(code,None);self.complete_counts[code]=len(children) if self.images_only else len(items)
         except (ValueError,TypeError,AttributeError) as exc:
             # Sparse hydration nodes often arrive after the complete API response.
             # Keep a complete verified rendition, but never hide a larger carousel.
-            if self.complete_counts.get(code,0)<max(1,self.required.get(code,0)) or any(k.startswith(code+'_') and not self.items.get(k,{}).get('video') for k in self.video_required):
+            if self.complete_counts.get(code,0)<max(1,self.required.get(code,0)) or (not self.images_only and any(k.startswith(code+'_') and not self.items.get(k,{}).get('video') for k in self.video_required)):
                 self.failures[code]=str(exc)
 
     def connection(self,feed):
@@ -189,7 +190,7 @@ class Selection:
                     expected=number(node.get('carousel_media_count') or (node.get('edge_sidecar_to_children') or {}).get('count'))
                     self.required[code]=max(self.required.get(code,0),expected)
                 if s['kind']=='post' and code==s['code']:
-                    self.add_post(node);self.matched=True;self.complete=bool(self.items) and not self.failures and all(self.items.get(k,{}).get('video') for k in self.video_required)
+                    self.add_post(node);self.matched=True;self.complete=bool(self.items) and not self.failures and (self.images_only or all(self.items.get(k,{}).get('video') for k in self.video_required))
                 elif s['kind'] in ('posts','reels','everything') and owner(node)==s['user'] and code:
                     if s['kind']=='reels' and node.get('product_type')!='clips':continue
                     self.add_post(node);self.matched=True
@@ -251,6 +252,7 @@ def rendered_post(page,scope,deadline):
     articles=page.locator('article')
     if articles.count()!=1:return []
     article=articles.first
+    article.scroll_into_view_if_needed(timeout=1200)
     links=article.locator('a[href]').evaluate_all('(els)=>els.map(e=>e.href)')
     post_codes={m[1] for u in links if (m:=re.search(r'/(?:p|reel|reels|tv)/([A-Za-z0-9_-]+)',urlsplit(u).path))}
     if post_codes and post_codes!={code}:return []
@@ -259,16 +261,22 @@ def rendered_post(page,scope,deadline):
         if time.monotonic()>deadline:raise ValueError('Instagram carousel did not finish within the browser time limit')
         values=article.evaluate(r"""el => {
           const out=[];
+          const visible=e=>{
+            const r=e.getBoundingClientRect();let left=Math.max(0,r.left),right=Math.min(innerWidth,r.right),top=Math.max(0,r.top),bottom=Math.min(innerHeight,r.bottom);
+            for(let p=e;p;p=p.parentElement){const s=getComputedStyle(p);if(s.display==='none'||s.visibility==='hidden'||Number(s.opacity)===0)return false;
+              if(p!==e&&/(hidden|clip|scroll|auto)/.test(s.overflow+s.overflowX+s.overflowY)){const b=p.getBoundingClientRect();left=Math.max(left,b.left);right=Math.min(right,b.right);top=Math.max(top,b.top);bottom=Math.min(bottom,b.bottom);}}
+            return right-left>=180&&bottom-top>=120;
+          };
+          const videos=[...el.querySelectorAll('video')].filter(visible);
           for (const e of el.querySelectorAll('video,img')) {
             if(e.closest('header,footer,nav,aside') || /profile picture/i.test(e.alt||'')) continue;
-            const r=e.getBoundingClientRect(); if(r.width<180 || r.height<120)continue;
+            const r=e.getBoundingClientRect(); if(!visible(e))continue;
             if(e.tagName==='VIDEO') {out.push({video:true,url:e.currentSrc||e.src||'',height:e.videoHeight,width:e.videoWidth});continue;}
-            if(e.closest('div')?.querySelector('video'))continue;
+            if(videos.some(v=>{const b=v.getBoundingClientRect();return Math.max(0,Math.min(r.right,b.right)-Math.max(r.left,b.left))*Math.max(0,Math.min(r.bottom,b.bottom)-Math.max(r.top,b.top))>r.width*r.height*.8;}))continue;
             const variants=(e.srcset||'').split(',').map(s=>{const [url,w]=s.trim().split(/\s+/);return {url,w:parseInt(w)||0}}).filter(v=>v.url).sort((a,b)=>b.w-a.w);
             out.push({video:false,url:variants[0]?.url||e.currentSrc||e.src,height:e.naturalHeight,width:e.naturalWidth});
           } return out;
         }""")
-        if any(v['video'] for v in values):values=[v for v in values if v['video']]
         for value in values:
             if not value['url'].startswith('https://'):
                 if value['video']:raise ValueError('Instagram exposes only a blob player; full video metadata is unavailable')

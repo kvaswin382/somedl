@@ -90,7 +90,8 @@ with sync_playwright() as pw:
             page.locator('#authSubmit').click();expect(page.locator('#shell')).to_be_visible(timeout=12000)
             expect(page.locator('#startup')).to_have_count(0)
             page.unroute('**/api/state',initial_state)
-            expect(page.locator('#appVersion')).to_have_text('v2.4.4')
+            expect(page.locator('#appVersion')).to_have_text('v2.4.5')
+            page.locator('[data-queue-lane=base]').click()
             original_theme(page)
             # Toasts stay at the top and above nested modal backdrops, without stealing focus.
             for width,dark in [(1360,False),(1360,True),(390,False),(390,True)]:
@@ -840,6 +841,22 @@ with sync_playwright() as pw:
             page.locator('[data-cleaner-mode=large]').click()
             expect(page.locator('#cleanerThreshold')).to_be_visible()
             assert page.locator('#cleanerThreshold option').all_text_contents()==['100 MB','200 MB','300 MB','400 MB','500 MB','1 GB']
+            # Finished batches leave the manager but retain all individual history.
+            finished=desk.add_jobs({'urls':['https://instagram.com/p/finish_fixture/','https://example.org/finish-fixture'],'create_batch':True,'batch_name':'Finished fixture'})['ids']
+            finished_bid=desk.job(finished[0])['batch_id']
+            for jid in finished:desk.update_job(jid,status='done',progress=100)
+            page.locator('[data-page=queue]').click();page.evaluate('() => refresh()')
+            page.locator('[data-queue-lane=all]').click();page.locator('[data-filter=done]').click()
+            page.locator('#batchFilter').select_option(finished_bid)
+            for jid in finished:expect(page.locator('[data-select-job="'+jid+'"]')).to_be_visible()
+            expect(page.locator('#batchList [data-batch="'+finished_bid+'"]')).to_have_count(0)
+            expect(page.locator('#finishedBatchPanel')).to_be_visible()
+            page.locator('#finishedBatchPanel summary').click()
+            expect(page.locator('#finishedBatchList')).to_contain_text('Finished fixture')
+            expect(page.locator('#finishedBatchList [data-batch-action=pause]')).to_have_count(0)
+            for width in (390,1360):
+                page.set_viewport_size({'width':width,'height':940});no_overflow(page);screenshot(page,'finished-history-'+str(width))
+            page.locator('#batchFilter').select_option('')
             # New social lanes remain separate; lane actions never touch another platform.
             social=desk.add_jobs({'urls':['https://instagram.com/p/queue_fixture/','https://threads.com/@fixture/post/queue_fixture']})['ids']
             page.locator('[data-page=queue]').click()
