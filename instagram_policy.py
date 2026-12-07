@@ -20,7 +20,7 @@ def finish(desk,platform="instagram"):
 def failure(desk,category,error,platform="instagram"):
     prefix=platform+"_";label=platform.title()
     text=error.lower()
-    if category=='auth' or any(k in text for k in ('challenge','checkpoint','login_required','suspicious','consent_required')):
+    if category=='auth' or any(k in text for k in ('challenge_required','checkpoint_required','/challenge/','login_required','suspicious activity','consent_required')):
         desk.set_setting(prefix+'review_required',True);return label+' needs account verification. Work for this platform is held; check the account before resuming.'
     if category=='rate_limit' or any(k in text for k in ('429','too many requests','please wait a few minutes','feedback_required')):
         delay=desk.get_setting('threads_cooldown_minutes',15)*60 if platform=='threads' else desk.get_setting(prefix+'cooldown_hours',6)*3600

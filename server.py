@@ -799,16 +799,21 @@ class Desk:
                 delay=random.randint(1800,3600)*min(8,2**min(cycle_attempts-1,3)) if profile_retry else min(1800,60*2**min(cycle_attempts-1,5))
                 if profile_retry:detail='Collection incomplete. Saved progress kept; cooling down before automatic retry.'
                 if instagram_stop:
-                    again=social=='threads' and category=='rate_limit' and cycle_attempts<=self.get_setting('retry_count',3)
+                    again=category=='rate_limit' and cycle_attempts<=self.get_setting('retry_count',3)
                     if again:delay=max(delay,self.get_setting(social+'_cooldown_until',now())-now())
                     detail=instagram_stop
                 self.update_job(jid, status='retry' if again else 'error', attempts=attempts,
                     next_try=now() + delay,
                     last_error=error, error_kind=category, detail=detail if category!='transient' or again else 'Needs attention')
         finally:
-            if platforms.platform_for(job['url']) in ('instagram','threads'):instagram_policy.finish(self,platforms.platform_for(job['url']))
-            if instagram_session:
-                instagram_session.close()
+            try:
+                if platforms.platform_for(job['url']) in ('instagram','threads'):instagram_policy.finish(self,platforms.platform_for(job['url']))
+            except Exception as exc:
+                print('Queue pacing cleanup:',type(exc).__name__,str(exc),flush=True)
+            try:
+                if instagram_session:instagram_session.close()
+            except Exception as exc:
+                print('Session cleanup:',type(exc).__name__,str(exc),flush=True)
             with self.lock:
                 removed=self.rows('SELECT remove_requested FROM jobs WHERE id=?',(jid,))
                 if removed and removed[0]['remove_requested']:
@@ -870,7 +875,7 @@ class Desk:
     def media_loop(self):
         while not self.stop.wait(1):
             try:self.media_tick()
-            except Exception as exc:print('Queue monitor:',type(exc).__name__,flush=True)
+            except Exception as exc:print('Queue monitor:',type(exc).__name__,str(exc),flush=True)
 
     def apply_torrent_settings(self):
         s = self.settings()
@@ -989,7 +994,7 @@ class Desk:
                 'torrent_error': self.torrent_error, 'telegram_result':self.get_setting('telegram_last_result',{}), 'settings_schema':engine_settings.schema(), 'settings': {**self.settings(),'telegram_bot_token':'','telegram_token_set':bool(self.get_setting('telegram_bot_token',''))}, 'speedtest': self.speedtest.snapshot(),
                 'cookies': {s: (self.state / ('cookies-' + s + '.txt')).exists() for s in COOKIE_SLOTS},
                 'platforms': self.platform_settings(), 'cookie_status': {s: platforms.cookie_status(self.state,s) for s in COOKIE_SLOTS},
-                'engine_versions':self.engine_versions,'uptime': int(now()-self.started), 'version': '2.4.5', 'tools': {'facebook_browser': profiles.browser_ready(), 'local_url': 'http://zed.local', 'local_enabled': Path('/etc/zedair/local-address-enabled').exists()}, 'session_days': DAYS}
+                'engine_versions':self.engine_versions,'uptime': int(now()-self.started), 'version': '2.4.6', 'tools': {'facebook_browser': profiles.browser_ready(), 'local_url': 'http://zed.local', 'local_enabled': Path('/etc/zedair/local-address-enabled').exists()}, 'session_days': DAYS}
 
     def add_stories(self,data):
         from instagram_story import target

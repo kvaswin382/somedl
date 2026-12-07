@@ -66,8 +66,6 @@ def select(candidates,active,quality='best'):
     # Prefer an adaptive master: the initially playing MP4/variant may be low quality.
     masters=[c for c in items if c.get('master')]
     if len(masters)==1:return masters[0]
-    manifests=[c for c in items if c['kind']=='manifest']
-    if len(manifests)==1:return manifests[0]
     dom=[c for c in items if c.get('dom')]
     def groups(c):return set(c.get('groups') or ([c['group']] if c.get('group') else []))
     # Link a playing URL to its JSON variant group. A low rendition in the DOM
@@ -83,6 +81,8 @@ def select(candidates,active,quality='best'):
     pool=linked if dom and all(c in linked for c in dom) else (dom or items)
     if len(pool)==1:return pool[0]
     if (pool==linked or len({c.get('group') for c in pool})==1) and all(c.get('height') for c in pool):return max(pool,key=lambda c:c['height'])
+    manifests=[c for c in pool if c['kind']=='manifest']
+    if len(manifests)==1 and not manifests[0].get('height'):return manifests[0]
     exact=[c for c in pool if c['url'] in active]
     if len(exact)==1:return exact[0]
     raise ValueError(f'Found {len(items)} unrelated or unranked media sources; refusing to select an advert or silently choose low quality')
@@ -137,7 +137,7 @@ def capture(url,jar,state,quality='best',settings=None,dest=None):
                         if not u.startswith(('https://','http://')):return
                         k=value.get('kind') or kind(u)
                         if not k:return
-                        height=re.search(r'(\d{3,4})',str(value.get('height',0)))
+                        height=(re.search(r'(\d{3,4})',str(value.get('height',0))) or re.search(r'(\d{3,4})p(?:[./_?]|$)',u,re.I))
                         item={'url':u,'kind':k,'headers':headers or {'referer':url},'height':int(height[1]) if height else 0,**value}
                         item['height']=int(height[1]) if height else 0
                         item['headers']={**candidates.get(u,{}).get('headers',{}),**item['headers']}

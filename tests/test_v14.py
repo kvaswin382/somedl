@@ -65,7 +65,7 @@ class FeatureTests(Fixture):
             self.assertEqual(job['subdir'],'Instagram/fixture')
         jid=self.desk.add_profile({'platform':'instagram','profile':'other'})['id']
         with patch('server.validate_url'),patch('server.build_command',return_value=[sys.executable,'-c',"print('429 Too Many Requests');raise SystemExit(1)"]):self.desk.run_job(self.desk.job(jid))
-        job=self.desk.job(jid);self.assertEqual(job['status'],'error');self.assertGreater(self.desk.get_setting('instagram_cooldown_until'),__import__('time').time()+5*3600)
+        job=self.desk.job(jid);self.assertEqual(job['status'],'retry');self.assertGreater(self.desk.get_setting('instagram_cooldown_until'),__import__('time').time()+5*3600)
     def test_browser_detection_selection_and_safe_failure(self):
         self.assertEqual(media_kind('https://cdn/a.m3u8?q=x'),'manifest')
         self.assertEqual(media_kind('https://cdn/a.m4s','video/mp4'),'')

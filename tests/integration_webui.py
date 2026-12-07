@@ -90,7 +90,7 @@ with sync_playwright() as pw:
             page.locator('#authSubmit').click();expect(page.locator('#shell')).to_be_visible(timeout=12000)
             expect(page.locator('#startup')).to_have_count(0)
             page.unroute('**/api/state',initial_state)
-            expect(page.locator('#appVersion')).to_have_text('v2.4.5')
+            expect(page.locator('#appVersion')).to_have_text('v2.4.6')
             page.locator('[data-queue-lane=base]').click()
             original_theme(page)
             # Toasts stay at the top and above nested modal backdrops, without stealing focus.
@@ -852,10 +852,7 @@ with sync_playwright() as pw:
             page.locator('#batchFilter').select_option(finished_bid)
             for jid in finished:expect(page.locator('[data-select-job="'+jid+'"]')).to_be_visible()
             expect(page.locator('#batchList [data-batch="'+finished_bid+'"]')).to_have_count(0)
-            expect(page.locator('#finishedBatchPanel')).to_be_visible()
-            page.locator('#finishedBatchPanel summary').click()
-            expect(page.locator('#finishedBatchList')).to_contain_text('Finished fixture')
-            expect(page.locator('#finishedBatchList [data-batch-action=pause]')).to_have_count(0)
+            expect(page.locator('#finishedBatchPanel')).to_have_count(0)
             for width in (390,1360):
                 page.set_viewport_size({'width':width,'height':940});no_overflow(page);screenshot(page,'finished-history-'+str(width))
             page.locator('#batchFilter').select_option('')

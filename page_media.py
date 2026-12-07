@@ -22,7 +22,7 @@ class PlayerHTML(HTMLParser):
         if urllib.parse.urlsplit(url).scheme not in ('http','https') or ADS.search(urllib.parse.urlsplit(url).hostname or ''):return
         if MEDIA.search(url):
             match=re.search(r'(\d{3,4})[pP]',str(height)+' '+url)
-            try:resolution=int(height)
+            try:resolution=int(height) or (int(match[1]) if match else 0)
             except (ValueError,TypeError):resolution=int(match[1]) if match else 0
             self.media.append({'url':url,'group':group,'height':resolution,'kind':'manifest' if re.search(r'\.(?:m3u8|mpd)(?:$|[?#])',url,re.I) else 'video','headers':{'referer':self.base,'user-agent':USER_AGENT}})
     def embed(self,url):
@@ -73,6 +73,8 @@ def choose(candidates,quality='best',mp4=False):
     if len(groups)>1:
         # Metadata often repeats the exact main player URL; duplicates were collapsed above.
         raise ValueError('Page exposes more than one player; browser selection required')
+    ranked=[c for c in items if c.get('height')]
+    if len(ranked)==len(items):return max(ranked,key=lambda c:c['height'])
     manifests=[c for c in items if c['kind']=='manifest']
     if len(manifests)==1:return manifests[0]
     if len(items)==1:return items[0]

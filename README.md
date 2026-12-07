@@ -1,6 +1,6 @@
 # Zedair Download Desk
 
-**v2.4.5** · A private download desk for Ubuntu/Debian, built for small hardware.
+**v2.4.6** · A private download desk for Ubuntu/Debian, built for small hardware.
 
 Download webpages, images, videos, HLS streams and torrents. Browse your files, use rclone remotes, and manage everything from your phone or laptop. Site restrictions and login challenges can still prevent downloads.
 
@@ -54,6 +54,8 @@ sudo systemctl restart zedair
 Use `http://LAPTOP-IP:8787/` if `http://zed.local` does not resolve. Never expose the download desk directly to the public internet.
 
 ## Changelog
+
+- **2.4.6:** fix low-rendition fallback selection and enforce resolution-first video ranking; reveal newly added downloads across queue filters; schedule Instagram rate-limit retries and protect worker cleanup; remove the finished-batch panel.
 
 - **2.4.5:** combined queue/history view; verified finished batches move out of the active manager without deleting history or files; removed completed-batch Pause controls; improved Instagram image and mixed-carousel browser fallback.
 
