@@ -749,13 +749,13 @@ class Desk:
                 return
             live = self.live.get(jid, {})
             if process.returncode == 79 and job.get('images_only') and key=='instagram':
-                self.update_job(jid,status='done',progress=100,detail='Available feed examined; no matching images were exposed by Instagram.')
+                self.update_job(jid,status='done',progress=100,detail='No matching images in the available feed.')
                 return
             if process.returncode == 75 and job.get('profile_mode') and key=='instagram':
                 if instagram_session:instagram_session.commit()
                 if any(p.is_file() and p.suffix.lower() in MEDIA for p in dest.iterdir()):publish(self,job,dest,output)
                 self.update_job(jid,status='retry',next_try=now()+random.randint(120,300),position=now(),
-                    detail='Page checkpoint saved. Short rest before continuing; other downloads can run.',last_error=live.get('log',''))
+                    detail='Checkpoint saved · waiting to continue.',last_error=live.get('log',''))
                 return
             if job.get('profile_mode') in ('stories','highlights') and not job['folder']:
                 owner=live.get('owner') or job.get('profile_username')
@@ -797,7 +797,7 @@ class Desk:
                 profile_retry=not instagram_stop and job.get('profile_mode') in ('posts','reels','everything','avatar') and job['kind']=='instagram' and category in ('transient',) and cycle_attempts<=96
                 again = profile_retry or (category=='transient' and cycle_attempts <= self.get_setting('retry_count', 3))
                 delay=random.randint(1800,3600)*min(8,2**min(cycle_attempts-1,3)) if profile_retry else min(1800,60*2**min(cycle_attempts-1,5))
-                if profile_retry:detail='Collection incomplete. Saved progress kept; cooling down before automatic retry.'
+                if profile_retry:detail='Incomplete · retry scheduled.'
                 if instagram_stop:
                     again=category=='rate_limit' and cycle_attempts<=self.get_setting('retry_count',3)
                     if again:delay=max(delay,self.get_setting(social+'_cooldown_until',now())-now())
@@ -864,7 +864,7 @@ class Desk:
                 key=platforms.platform_for(row['url'])
                 running=[self.job(jid) for jid in self.workers]
                 if key in ('instagram','threads') and not instagram_policy.eligible(self,row,key):
-                    notice=key.title()+' waiting for platform cooldown or account review; other platforms may continue'
+                    notice=key.title()+' · waiting'
                     if row.get('detail')!=notice:self.update_job(row['id'],detail=notice)
                     continue
                 if key in ('instagram','threads','facebook') and any(platforms.platform_for(r['url'])==key for r in running):continue
@@ -994,7 +994,7 @@ class Desk:
                 'torrent_error': self.torrent_error, 'telegram_result':self.get_setting('telegram_last_result',{}), 'settings_schema':engine_settings.schema(), 'settings': {**self.settings(),'telegram_bot_token':'','telegram_token_set':bool(self.get_setting('telegram_bot_token',''))}, 'speedtest': self.speedtest.snapshot(),
                 'cookies': {s: (self.state / ('cookies-' + s + '.txt')).exists() for s in COOKIE_SLOTS},
                 'platforms': self.platform_settings(), 'cookie_status': {s: platforms.cookie_status(self.state,s) for s in COOKIE_SLOTS},
-                'engine_versions':self.engine_versions,'uptime': int(now()-self.started), 'version': '2.4.6', 'tools': {'facebook_browser': profiles.browser_ready(), 'local_url': 'http://zed.local', 'local_enabled': Path('/etc/zedair/local-address-enabled').exists()}, 'session_days': DAYS}
+                'engine_versions':self.engine_versions,'uptime': int(now()-self.started), 'version': '2.4.7', 'tools': {'facebook_browser': profiles.browser_ready(), 'local_url': 'http://zed.local', 'local_enabled': Path('/etc/zedair/local-address-enabled').exists()}, 'session_days': DAYS}
 
     def add_stories(self,data):
         from instagram_story import target

@@ -1,6 +1,6 @@
 # Zedair Download Desk
 
-**v2.4.6** · A private download desk for Ubuntu/Debian, built for small hardware.
+**v2.4.7** · A private download desk for Ubuntu/Debian, built for small hardware.
 
 Download webpages, images, videos, HLS streams and torrents. Browse your files, use rclone remotes, and manage everything from your phone or laptop. Site restrictions and login challenges can still prevent downloads.
 
@@ -34,14 +34,13 @@ sudo bash upgrade.sh
 
 Refresh the browser and check the version. Account, settings and queue are preserved. Engine updates remain manual: Settings → Download engines shows the commands.
 
-## Daily use
+## Usage
 
-- **Add downloads:** paste links, then choose destination and optional batch settings. Create a batch is optional and off by default. Blank batch names use the platform and local date/time.
-- **Batches:** reorder with ↑/↓. Individual downloads use the ordinary queue. Normally one new batch runs at a time; enable Parallel for batches you want to share download slots. Existing unbatched jobs stay unchanged.
-- **Queue:** Waiting contains fresh jobs. Retrying contains scheduled retries and previously attempted jobs. Paused, Active, Attention and Finished have their own tabs. Select two or more items for bulk actions.
-- **Instagram:** add cookies in Settings → Platforms. Only one Instagram job runs at a time. Stories get the next available slot; other media use deliberate delays. Rate limits pause all Instagram work; challenges require account review. No setting can guarantee an account will never be flagged.
-- **Files:** browse, rename, move, upload or delete. Removing a queue entry keeps downloaded files; deleting files requires confirmation.
-- **Settings:** sliders save automatically. On touch screens, tap Adjust before changing a slider, then Done. Timezone is at the bottom of General.
+- **Downloads:** paste links; optionally group them in a batch.
+- **Queues:** General uses your concurrency setting. Instagram and Threads each run one job at a time.
+- **Bulk actions:** select multiple entries. Removing entries keeps downloaded files.
+- **Settings:** save automatically. On mobile, tap **Adjust** to unlock a slider.
+- [Cookies, profiles and file management](docs/usage.md)
 
 ## Useful commands
 
@@ -54,6 +53,8 @@ sudo systemctl restart zedair
 Use `http://LAPTOP-IP:8787/` if `http://zed.local` does not resolve. Never expose the download desk directly to the public internet.
 
 ## Changelog
+
+- **2.4.7:** removed routine pacing banners and repetitive interface prose; shortened settings, dialogs, queue messages and help text.
 
 - **2.4.6:** fix low-rendition fallback selection and enforce resolution-first video ranking; reveal newly added downloads across queue filters; schedule Instagram rate-limit retries and protect worker cleanup; remove the finished-batch panel.
 

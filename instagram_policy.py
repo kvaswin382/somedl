@@ -21,14 +21,14 @@ def failure(desk,category,error,platform="instagram"):
     prefix=platform+"_";label=platform.title()
     text=error.lower()
     if category=='auth' or any(k in text for k in ('challenge_required','checkpoint_required','/challenge/','login_required','suspicious activity','consent_required')):
-        desk.set_setting(prefix+'review_required',True);return label+' needs account verification. Work for this platform is held; check the account before resuming.'
+        desk.set_setting(prefix+'review_required',True);return label+' · account verification required.'
     if category=='rate_limit' or any(k in text for k in ('429','too many requests','please wait a few minutes','feedback_required')):
         delay=desk.get_setting('threads_cooldown_minutes',15)*60 if platform=='threads' else desk.get_setting(prefix+'cooldown_hours',6)*3600
         waits=re.findall(r'retry-after:\s*(\d+)',text)
         if waits:delay=max(delay,max(int(n) for n in waits))
         desk.set_setting(prefix+'cooldown_until',time.time()+delay)
         if platform=='threads':desk.set_setting('threads_cooldown_policy',2)
-        return label+' rate limit: all work for this platform is cooling down, including stories.'
+        return label+' · rate limited.'
     return None
 
 

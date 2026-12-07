@@ -90,7 +90,7 @@ with sync_playwright() as pw:
             page.locator('#authSubmit').click();expect(page.locator('#shell')).to_be_visible(timeout=12000)
             expect(page.locator('#startup')).to_have_count(0)
             page.unroute('**/api/state',initial_state)
-            expect(page.locator('#appVersion')).to_have_text('v2.4.6')
+            expect(page.locator('#appVersion')).to_have_text('v2.4.7')
             page.locator('[data-queue-lane=base]').click()
             original_theme(page)
             # Toasts stay at the top and above nested modal backdrops, without stealing focus.
@@ -843,6 +843,14 @@ with sync_playwright() as pw:
             page.locator('[data-cleaner-mode=large]').click()
             expect(page.locator('#cleanerThreshold')).to_be_visible()
             assert page.locator('#cleanerThreshold option').all_text_contents()==['100 MB','200 MB','300 MB','400 MB','500 MB','1 GB']
+            # Ordinary pacing is silent; actionable platform errors remain visible.
+            page.locator('[data-page=queue]').click()
+            page.evaluate("() => {queueLane='all';state.instagram_policy={next_start:Date.now()/1000+600};state.threads_policy={next_start:Date.now()/1000+600};renderBatches();}")
+            expect(page.locator('#instagramQueueNotice')).to_be_hidden()
+            expect(page.locator('#threadsQueueNotice')).to_be_hidden()
+            page.evaluate("() => {state.instagram_policy.review=true;renderBatches();}")
+            expect(page.locator('#instagramQueueNotice')).to_contain_text('account verification required')
+            page.evaluate('() => refresh()')
             # Finished batches leave the manager but retain all individual history.
             finished=desk.add_jobs({'urls':['https://instagram.com/p/finish_fixture/','https://example.org/finish-fixture'],'create_batch':True,'batch_name':'Finished fixture'})['ids']
             finished_bid=desk.job(finished[0])['batch_id']
