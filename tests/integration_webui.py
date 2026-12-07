@@ -776,7 +776,8 @@ with sync_playwright() as pw:
             assert desk.job(failed_ids[0])['status']=='paused'
             page.locator('#clearWaiting').click();page.locator('#messageAccept').click()
             expect(page.locator('#toast')).to_contain_text('Files kept')
-            assert not desk.rows("SELECT id FROM jobs WHERE status IN ('queued','blocked') AND attempts=0 AND remove_requested=0")
+            assert not desk.rows("SELECT id FROM jobs WHERE status IN ('queued','blocked') AND attempts=0 AND remove_requested=0 AND queue_lane='base'")
+            assert desk.rows("SELECT id FROM jobs WHERE queue_lane='instagram' AND status='queued'")
             assert desk.job(failed_ids[0])['status']=='paused'
             page.locator('[data-filter=all]').click()
             expect(page.locator('#pauseAll')).to_be_visible();expect(page.locator('#clearWaiting')).to_be_hidden();expect(page.locator('#retryAll')).to_be_hidden()
