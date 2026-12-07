@@ -38,14 +38,15 @@ def create(desk,data):
 
 
 def snapshot(desk):
-    rows=desk.rows('SELECT b.*,COUNT(j.id) AS total,SUM(j.status="running") AS active,SUM(j.status="done") AS done FROM batches b JOIN jobs j ON j.batch_id=b.id AND j.remove_requested=0 GROUP BY b.id ORDER BY b.position,b.created,b.id')
-    busy=set(desk.workers)|set(desk.processes)
-    finishing={r['batch_id'] for r in desk.rows('SELECT DISTINCT j.batch_id FROM jobs j JOIN published p ON p.job=j.id WHERE p.complete=0')}
-    for jid in busy:
-        job=desk.job(jid)
-        if job:finishing.add(job.get('batch_id',''))
-    for row in rows:row['finished']=bool(row['total'] and row['done']==row['total'] and row['id'] not in finishing)
-    return rows
+    with desk.lock:
+        rows=desk.rows('SELECT b.*,COUNT(j.id) AS total,SUM(j.status="running") AS active,SUM(j.status="done") AS done FROM batches b JOIN jobs j ON j.batch_id=b.id AND j.remove_requested=0 GROUP BY b.id ORDER BY b.position,b.created,b.id')
+        busy=set(desk.workers)|set(desk.processes)
+        finishing={r['batch_id'] for r in desk.rows('SELECT DISTINCT j.batch_id FROM jobs j JOIN published p ON p.job=j.id WHERE p.complete=0')}
+        for jid in busy:
+            job=desk.job(jid)
+            if job:finishing.add(job.get('batch_id',''))
+        for row in rows:row['finished']=bool(row['total'] and row['done']==row['total'] and row['id'] not in finishing)
+        return rows
 
 
 def runnable(desk,rows):
@@ -117,4 +118,4 @@ def details(desk,bid):
         for job in jobs:
             job.update(desk.live_progress(job['id']))
             job['destination']=str(desk.root.joinpath(job['folder'],job['subdir'])) if not job['remote'] else job['remote']+':'+job['remote_path']
-        return {**rows[0],'jobs':jobs}
+        return {**rows[0],'finished':any(b['id']==bid and b['finished'] for b in snapshot(desk)),'jobs':jobs}

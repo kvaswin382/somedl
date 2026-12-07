@@ -252,7 +252,6 @@ def rendered_post(page,scope,deadline):
     articles=page.locator('article')
     if articles.count()!=1:return []
     article=articles.first
-    article.scroll_into_view_if_needed(timeout=1200)
     links=article.locator('a[href]').evaluate_all('(els)=>els.map(e=>e.href)')
     post_codes={m[1] for u in links if (m:=re.search(r'/(?:p|reel|reels|tv)/([A-Za-z0-9_-]+)',urlsplit(u).path))}
     if post_codes and post_codes!={code}:return []
@@ -262,7 +261,7 @@ def rendered_post(page,scope,deadline):
         values=article.evaluate(r"""el => {
           const out=[];
           const visible=e=>{
-            const r=e.getBoundingClientRect();let left=Math.max(0,r.left),right=Math.min(innerWidth,r.right),top=Math.max(0,r.top),bottom=Math.min(innerHeight,r.bottom);
+            const r=e.getBoundingClientRect();let left=r.left,right=r.right,top=r.top,bottom=r.bottom;
             for(let p=e;p;p=p.parentElement){const s=getComputedStyle(p);if(s.display==='none'||s.visibility==='hidden'||Number(s.opacity)===0)return false;
               if(p!==e&&/(hidden|clip|scroll|auto)/.test(s.overflow+s.overflowX+s.overflowY)){const b=p.getBoundingClientRect();left=Math.max(left,b.left);right=Math.min(right,b.right);top=Math.max(top,b.top);bottom=Math.min(bottom,b.bottom);}}
             return right-left>=180&&bottom-top>=120;
