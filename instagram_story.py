@@ -6,6 +6,7 @@ import re
 import sys
 from pathlib import Path
 from urllib.parse import urlsplit
+from media import instagram_ytdlp
 
 
 def target(value,mode):
@@ -53,7 +54,7 @@ def run(spec):
         'retries':2,'timeout':settings.get('http_timeout',30),
         'instagram':{'videos':'dash','previews':False,'sleep-request':'10-20','sleep-download':delay}},
         'downloader':{'http':{'rate':str(settings.get('media_kib',0))+'k' if settings.get('media_kib') else None},
-                      'ytdl':{'options':{'format':'bv*+ba/b','concurrent_fragment_downloads':1}}}})
+                      'ytdl':instagram_ytdlp(spec.get('quality','best'),settings)}})
     # Normalize again for jobs queued before the share-link fix.
     url=spec['url']
     if urlsplit(url).path.startswith('/s/'):

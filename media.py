@@ -81,6 +81,16 @@ def video_format(quality='best',mp4=False):
     return f'bv*{ceiling}+ba/b{ceiling}'
 
 
+def instagram_ytdlp(quality='best',settings=None):
+    """DASH selection shared by posts, profiles, stories and highlights."""
+    settings=settings or {}
+    return {'module':'yt_dlp','forward-cookies':True,'options':{
+        'format':video_format(quality), 'format_sort':['res','fps','br','size'],
+        'format_sort_force':True,'noplaylist':True,'concurrent_fragment_downloads':1,
+        'ratelimit':int(settings.get('media_kib',0))*1024 or None,
+        'postprocessor_args':{'ffmpeg':['-threads','1']}}}
+
+
 def build_command(job, dest, cookie, settings, state):
     """Use argument arrays only. Every job owns one resumable destination directory."""
     url, kind = job['url'], job['kind']
@@ -96,13 +106,12 @@ def build_command(job, dest, cookie, settings, state):
                 'base-directory': str(dest), 'directory': [],
                 'path-restrict': 'windows', 'path-replace': '_',
                 'retries': 3, 'timeout': 30, 'cookies-update': True,
-                'instagram': {'videos': prefs['videos'], 'previews': False, 'max-posts': 1,
+                'instagram': {'videos': 'dash', 'previews': False, 'max-posts': 1,
                               'filename': '{post_shortcode}_{num:>02}.{extension}',
                               'warn-images': prefs['warn_images'], 'wd': False, 'sleep-request': prefs['sleep_request']},
             },
             'downloader': {'http': {'rate': str(settings['media_kib']) + 'k' if settings['media_kib'] else None},
-                           'ytdl': {'options': {'format': 'bv*+ba/b', 'noplaylist': True,
-                                               'concurrent_fragment_downloads': 1}}},
+                           'ytdl': instagram_ytdlp(job.get('quality','best'),settings)},
             'cache': {'file': str(dest / '.gallery-cache.sqlite3')},
             'output': {'progress': False},
         }
@@ -119,7 +128,7 @@ def build_command(job, dest, cookie, settings, state):
             minimum=max(10,prefs['sleep_request'])
             ig.update({'sleep-request':f'{minimum}-{minimum+15}','sleep-download':f'{lo}-{hi}',
                        'sleep-retries':'60-120','sleep-429':60,'retries':1,'timeout':45,
-                       'videos':False if job.get('images_only') or job['profile_mode']=='avatar' else prefs['videos']})
+                       'videos':False if job.get('images_only') or job['profile_mode']=='avatar' else 'dash'})
             config['extractor']['postprocessors']=[{'name':'metadata','mode':'json'}]
             if cookie:ig['cookies']=str(cookie)
             path=state/('profile-'+job['id']+'.json')

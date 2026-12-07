@@ -696,7 +696,7 @@ class Desk:
             args = build_command(command_job, dest, cookie, settings, self.state) if job.get('profile_mode') not in ('stories','highlights') else []
             if job.get('profile_mode') in ('stories','highlights'):
                 spec=self.state/('profile-'+jid+'.json')
-                spec.write_text(json.dumps({'url':job['url'],'mode':job['profile_mode'],'dest':str(dest),'cookie':str(cookie or ''),'settings':settings}));spec.chmod(0o600)
+                spec.write_text(json.dumps({'url':job['url'],'mode':job['profile_mode'],'dest':str(dest),'cookie':str(cookie or ''),'quality':job.get('quality','best'),'settings':settings}));spec.chmod(0o600)
                 args=[sys.executable,str(HERE/'instagram_story.py'),str(spec)]
             if job['kind'] in ('video','threads') and not job.get('profile_mode') and 'yt_dlp' in args:
                 spec=self.state/('video-'+jid+'.json')

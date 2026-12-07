@@ -49,7 +49,8 @@ def extractor_video(spec,jar):
               'headers':{**info.get('http_headers',{}),**selected.get('http_headers',{})}}
         if selected.get('acodec')=='none':
             audio=max((f for f in formats if f.get('vcodec')=='none' and f.get('acodec')!='none'),key=lambda f:f.get('abr') or f.get('tbr') or 0,default=None)
-            if audio:item['audio_url']=audio['url']
+            if not audio:raise ValueError('Video extractor exposed video-only media without an audio track')
+            item['audio_url']=audio['url']
         return [item]
     finally:cookie.unlink(missing_ok=True)
 

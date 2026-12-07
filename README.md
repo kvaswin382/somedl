@@ -54,7 +54,7 @@ Use `http://LAPTOP-IP:8787/` if `http://zed.local` does not resolve. Never expos
 
 ## Changelog
 
-- **2.4.7:** removed routine pacing banners and repetitive interface prose; shortened settings, dialogs, queue messages and help text.
+- **2.4.7:** removed routine pacing banners and repetitive interface prose; shortened settings, dialogs, queue messages and help text; unified Instagram DASH video selection through yt-dlp with resolution-first ranking and per-job quality limits.
 
 - **2.4.6:** fix low-rendition fallback selection and enforce resolution-first video ranking; reveal newly added downloads across queue filters; schedule Instagram rate-limit retries and protect worker cleanup; remove the finished-batch panel.
 

@@ -662,7 +662,7 @@ with sync_playwright() as pw:
                 torrent_rows['b'*40]=dict(complete,hashString='b'*40,status=6)
                 page.evaluate('() => hideToast()')
                 page.locator('#removeCompletedTorrents').click()
-                expect(page.locator('#messageText')).to_contain_text('Downloaded files stay')
+                expect(page.locator('#messageText')).to_contain_text('downloaded files stay')
                 page.locator('#messageCancel').click()
                 assert len(torrent_rows)==2
                 page.locator('#removeCompletedTorrents').click()
@@ -774,7 +774,7 @@ with sync_playwright() as pw:
             page.evaluate('() => refresh()')
             expect(page.locator('#pauseWaiting')).to_be_visible()
             page.locator('#clearWaiting').click()
-            expect(page.locator('#messageText')).to_contain_text('partial files will stay')
+            expect(page.locator('#messageText')).to_contain_text('Files stay')
             page.locator('#messageCancel').click()
             assert desk.job(failed_ids[0])['status']=='paused'
             page.locator('#clearWaiting').click();page.locator('#messageAccept').click()
