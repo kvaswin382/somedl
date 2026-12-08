@@ -55,7 +55,7 @@ class FeatureTests(Fixture):
         with self.assertRaises((ValueError,APIError)):delete_folder(self.desk,{'path':'Nonempty','confirm':True})
         self.desk.rpc.call=lambda *a,**k:{'torrents':[{'downloadDir':str(self.desk.root),'files':[{'name':'one.mp4'}]}]}
         with self.assertRaises((ValueError,APIError)):manage(self.desk,{'path':'one.mp4','action':'rename','name':'new','stamp':self.stamp(p)})
-    def test_profile_images_avatar_and_long_cooldown(self):
+    def test_profile_images_avatar_and_configured_cooldown(self):
         platforms.save_cookies(self.desk.state,'instagram',{'fields':{'sessionid':'fixture'}})
         for mode in ('everything','avatar'):
             jid=self.desk.add_profile({'platform':'instagram','profile':'fixture','mode':mode,'images_only':True})['id'];job=self.desk.job(jid)
@@ -65,7 +65,7 @@ class FeatureTests(Fixture):
             self.assertEqual(job['subdir'],'Instagram/fixture')
         jid=self.desk.add_profile({'platform':'instagram','profile':'other'})['id']
         with patch('server.validate_url'),patch('server.build_command',return_value=[sys.executable,'-c',"print('429 Too Many Requests');raise SystemExit(1)"]):self.desk.run_job(self.desk.job(jid))
-        job=self.desk.job(jid);self.assertEqual(job['status'],'retry');self.assertGreater(self.desk.get_setting('instagram_cooldown_until'),__import__('time').time()+5*3600)
+        job=self.desk.job(jid);self.assertEqual(job['status'],'retry');self.assertGreater(self.desk.get_setting('instagram_cooldown_until'),__import__('time').time()+14*60)
     def test_browser_detection_selection_and_safe_failure(self):
         self.assertEqual(media_kind('https://cdn/a.m3u8?q=x'),'manifest')
         self.assertEqual(media_kind('https://cdn/a.m4s','video/mp4'),'')

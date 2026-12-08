@@ -801,11 +801,12 @@ class Desk:
                 instagram_stop=instagram_policy.failure(self,category,error,social) if social in ('instagram','threads') else None
                 profile_retry=not instagram_stop and job.get('profile_mode') in ('posts','reels','everything','avatar') and job['kind']=='instagram' and category in ('transient',) and cycle_attempts<=96
                 again = profile_retry or (category=='transient' and cycle_attempts <= self.get_setting('retry_count', 3))
-                delay=random.randint(1800,3600)*min(8,2**min(cycle_attempts-1,3)) if profile_retry else min(1800,60*2**min(cycle_attempts-1,5))
+                delay=min(1800,60*2**min(cycle_attempts-1,5))
+                if profile_retry:delay=min(delay,self.get_setting('instagram_cooldown_minutes',15)*60)
                 if profile_retry:detail='Incomplete · retry scheduled.'
                 if instagram_stop:
                     again=category=='rate_limit' and cycle_attempts<=self.get_setting('retry_count',3)
-                    if again:delay=max(delay,self.get_setting(social+'_cooldown_until',now())-now())
+                    if again:delay=max(0,self.get_setting(social+'_cooldown_until',now())-now())
                     detail=instagram_stop
                 self.update_job(jid, status='retry' if again else 'error', attempts=attempts,
                     next_try=now() + delay,
@@ -851,6 +852,7 @@ class Desk:
 
     def media_tick(self):
         with self.lock:
+            instagram_policy.reconcile_instagram_cooldown(self,migration=True)
             instagram_policy.migrate_threads_cooldown(self)
             limit=self.enforce_media_limit()
             if self.get_setting('hold',False):return
@@ -1675,6 +1677,7 @@ class Handler(BaseHTTPRequestHandler):
             if values.get('telegram_bot_token')=='':values.pop('telegram_bot_token')
             if data.get('clear_telegram_token') is True:values['telegram_bot_token']=''
             for key,value in values.items():d.set_setting(key,value)
+            if 'instagram_cooldown_minutes' in values:instagram_policy.reconcile_instagram_cooldown(d)
             if 'simultaneous_downloads' in values:d.enforce_media_limit()
             if values.keys() & {'torrent_down_kib','torrent_up_kib','seed_ratio','torrent_concurrency','torrent_memory_mib','torrent_peers_global','torrent_peers_per_torrent'}:
                 d.torrent_settings_dirty=True

@@ -784,6 +784,11 @@ with sync_playwright() as pw:
             expect(page.locator('[data-queue-lane]')).to_have_count(3)
             expect(page.locator('#batchPanel')).to_have_count(0)
             page.locator('[data-page=settings]').click();page.locator('[data-settings-tab=general]').click()
+            expect(page.locator('[name=instagram_cooldown_hours]')).to_have_count(0)
+            cooldown=page.locator('[name=instagram_cooldown_minutes]')
+            expect(cooldown).to_have_attribute('min','1')
+            expect(cooldown).to_have_attribute('max','360')
+            expect(cooldown).to_have_value('15')
             expect(page.locator('[name=download_reserve_mib]')).to_have_count(0)
             expect(page.locator('[name=download_worker_mib]')).to_have_count(0)
             assert page.locator('#globalTimezone').bounding_box()['y']>page.locator('#settingsForm').bounding_box()['y']

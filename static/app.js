@@ -718,7 +718,7 @@ const settingGroups={
     ['retry_count','Automatic retries','retries',''],
     ['playlist_limit','Playlist item limit','items','']],
   threadsControls:[['threads_gap_min','Gap between jobs · minimum','s'],['threads_gap_max','Gap between jobs · maximum','s'],['threads_cooldown_minutes','Default rate-limit cooldown','min','A longer server Retry-After is respected.']],
-  instagramControls:[['instagram_gap_min','Gap between jobs · minimum','s'],['instagram_gap_max','Gap between jobs · maximum','s'],['instagram_media_min','Gap between media · minimum','s'],['instagram_media_max','Gap between media · maximum','s'],['instagram_cooldown_hours','Rate-limit cooldown','h']],
+  instagramControls:[['instagram_gap_min','Gap between jobs · minimum','s'],['instagram_gap_max','Gap between jobs · maximum','s'],['instagram_media_min','Gap between media · minimum','s'],['instagram_media_max','Gap between media · maximum','s'],['instagram_cooldown_minutes','Rate-limit cooldown','min']],
   browserControls:[
     ['browser_timeout','Discovery budget','s'],['browser_settle','Wait for quality variants','s'],
     ['browser_min_memory_mib','Minimum memory headroom','MiB'],['browser_max_frames','Frames inspected','frames'],

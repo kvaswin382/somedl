@@ -51,3 +51,36 @@ class SimpleQueues(Fixture):
         with patch.object(self.desk,'storage',return_value={'ready':False,'reason':'Storage reserve reached'}):self.desk.media_tick()
         self.assertEqual(self.desk.job(jid)['status'],'blocked')
         self.assertEqual(self.desk.job(jid)['detail'],'Storage reserve reached')
+
+    def test_instagram_cooldown_minutes_and_retry_after(self):
+        import engine_settings
+        self.assertEqual(engine_settings.schema()['instagram_cooldown_minutes'],{'min':1,'max':360,'step':1})
+        for value in (1,15,360):
+            self.assertEqual(engine_settings.checked({'instagram_cooldown_minutes':value})['instagram_cooldown_minutes'],value)
+        for value in (0,361):
+            with self.assertRaises(ValueError):engine_settings.checked({'instagram_cooldown_minutes':value})
+        self.desk.set_setting('instagram_cooldown_minutes',1)
+        with patch('instagram_policy.time.time',return_value=1000):
+            instagram_policy.failure(self.desk,'rate_limit','HTTP 429 Retry-After: 0')
+            self.assertEqual(self.desk.get_setting('instagram_cooldown_until'),1060)
+            instagram_policy.failure(self.desk,'rate_limit','HTTP 429 Retry-After: 7200')
+            self.assertEqual(self.desk.get_setting('instagram_cooldown_until'),8200)
+
+    def test_old_long_waits_shorten_and_setting_changes_apply_to_pending_jobs(self):
+        jid=self.create_job('https://instagram.com/p/cooling/')
+        self.desk.set_setting('instagram_cooldown_hours',6)
+        self.desk.set_setting('instagram_cooldown_until',22600)
+        self.desk.update_job(jid,status='retry',next_try=22600,last_error='HTTP 429')
+        with patch('instagram_policy.time.time',return_value=1000):
+            instagram_policy.reconcile_instagram_cooldown(self.desk,migration=True)
+            self.assertEqual(self.desk.get_setting('instagram_cooldown_until'),1900)
+            self.assertEqual(self.desk.job(jid)['next_try'],1900)
+            self.assertIsNone(self.desk.get_setting('instagram_cooldown_hours'))
+            self.desk.set_setting('instagram_cooldown_minutes',1)
+            instagram_policy.reconcile_instagram_cooldown(self.desk)
+            self.assertEqual(self.desk.job(jid)['next_try'],1060)
+            self.desk.update_job(jid,next_try=8200,last_error='HTTP 429 Retry-After: 7200')
+            self.desk.set_setting('instagram_cooldown_until',8200)
+            instagram_policy.reconcile_instagram_cooldown(self.desk)
+            self.assertEqual(self.desk.job(jid)['next_try'],8200)
+            self.assertEqual(self.desk.get_setting('instagram_cooldown_until'),8200)

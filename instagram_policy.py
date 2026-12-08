@@ -23,7 +23,7 @@ def failure(desk,category,error,platform="instagram"):
     if category=='auth' or any(k in text for k in ('challenge_required','checkpoint_required','/challenge/','login_required','suspicious activity','consent_required')):
         desk.set_setting(prefix+'review_required',True);return label+' · account verification required.'
     if category=='rate_limit' or any(k in text for k in ('429','too many requests','please wait a few minutes','feedback_required')):
-        delay=desk.get_setting('threads_cooldown_minutes',15)*60 if platform=='threads' else desk.get_setting(prefix+'cooldown_hours',6)*3600
+        delay=desk.get_setting(prefix+'cooldown_minutes',15)*60
         waits=re.findall(r'retry-after:\s*(\d+)',text)
         if waits:delay=max(delay,max(int(n) for n in waits))
         desk.set_setting(prefix+'cooldown_until',time.time()+delay)
@@ -45,3 +45,24 @@ def migrate_threads_cooldown(desk):
             if row['next_try']>=old:
                 desk.write("UPDATE jobs SET next_try=? WHERE id=? AND status='retry'",(corrected,row['id']))
     desk.set_setting('threads_cooldown_policy',2)
+
+
+def reconcile_instagram_cooldown(desk, migration=False):
+    """Shorten app-generated waits; preserve explicit server Retry-After delays."""
+    if migration and desk.get_setting('instagram_cooldown_policy',0)==3:return
+    with desk.lock:
+        current=time.time()
+        limit=current+desk.get_setting('instagram_cooldown_minutes',15)*60
+        old=desk.get_setting('instagram_cooldown_until',0)
+        rows=desk.rows("SELECT id,last_error,next_try FROM jobs WHERE queue_lane='instagram' AND status IN ('retry','error')")
+        def explicit(row):
+            return any(int(n)>0 for n in re.findall(r'retry-after:\s*(\d+)',(row['last_error'] or '').lower()))
+        server_wait=any(explicit(r) and r['next_try']>=old for r in rows) if old>current else False
+        corrected=old if server_wait else min(old,limit)
+        desk.set_setting('instagram_cooldown_until',corrected)
+        for row in rows:
+            if row['next_try']>limit and not explicit(row):
+                desk.write("UPDATE jobs SET next_try=? WHERE id=? AND status='retry'",(max(limit,corrected),row['id']))
+        if migration:
+            desk.write("DELETE FROM settings WHERE key='instagram_cooldown_hours'")
+            desk.set_setting('instagram_cooldown_policy',3)

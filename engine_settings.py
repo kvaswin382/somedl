@@ -2,7 +2,7 @@
 DEFAULTS = {
     'timezone':'Asia/Kolkata',
     'threads_gap_min':120,'threads_gap_max':300,'threads_cooldown_minutes':15,
-    'instagram_gap_min':120,'instagram_gap_max':300,'instagram_media_min':90,'instagram_media_max':180,'instagram_cooldown_hours':6,
+    'instagram_gap_min':120,'instagram_gap_max':300,'instagram_media_min':90,'instagram_media_max':180,'instagram_cooldown_minutes':15,
     'torrent_peers_global':64, 'torrent_peers_per_torrent':20,
     'torrent_memory_mib':1024, 'torrent_concurrency':1, 'browser_memory_wait':120,
     'simultaneous_downloads': 1, 'browser_timeout': 90, 'browser_settle': 6,
@@ -15,7 +15,7 @@ DEFAULTS = {
     'alert_temperature_c':80, 'alert_sustain_seconds':60, 'alert_cooldown_minutes':15,
     'tracker_domains':'doubleclick.net,google-analytics.com,googlesyndication.com,exoclick.com,popads.net',
 }
-RANGES = {'threads_gap_min':(30,1800),'threads_gap_max':(30,3600),'threads_cooldown_minutes':(5,120),'instagram_gap_min':(30,1800),'instagram_gap_max':(30,3600),'instagram_media_min':(10,600),'instagram_media_max':(10,1200),'instagram_cooldown_hours':(1,24), 'torrent_peers_global':(10,1000), 'torrent_peers_per_torrent':(10,150),
+RANGES = {'threads_gap_min':(30,1800),'threads_gap_max':(30,3600),'threads_cooldown_minutes':(5,120),'instagram_gap_min':(30,1800),'instagram_gap_max':(30,3600),'instagram_media_min':(10,600),'instagram_media_max':(10,1200),'instagram_cooldown_minutes':(1,360), 'torrent_peers_global':(10,1000), 'torrent_peers_per_torrent':(10,150),
           'torrent_memory_mib':(128,1536), 'torrent_concurrency':(1,20), 'browser_memory_wait':(10,600), 'simultaneous_downloads':(1,50), 'browser_timeout':(20,180), 'browser_settle':(2,15),
           'browser_min_memory_mib':(200,1000), 'browser_max_frames':(1,32), 'browser_candidates':(20,300),
           'refresh_attempts':(0,5), 'http_timeout':(10,90),

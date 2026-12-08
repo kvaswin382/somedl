@@ -54,7 +54,7 @@ Use `http://LAPTOP-IP:8787/` if `http://zed.local` does not resolve. Never expos
 
 ## Changelog
 
-- **2.4.9:** remove download batches; migrate existing entries into three independent queues; preserve paused items, history and files; keep separate random Instagram/Threads gaps.
+- **2.4.9:** remove download batches; migrate existing entries into three independent queues; preserve paused items, history and files; keep separate random Instagram/Threads gaps; Instagram cooldown adjustable from 1–360 minutes (default 15), replacing old multi-hour waits.
 - **2.4.8:** starting or retrying a batch item clears its batch hold without starting paused siblings; recover previously stranded queued items; show storage blockers in the queue.
 
 - **2.4.7:** removed routine pacing banners and repetitive interface prose; shortened settings, dialogs, queue messages and help text; unified Instagram DASH video selection through yt-dlp with resolution-first ranking and per-job quality limits.
