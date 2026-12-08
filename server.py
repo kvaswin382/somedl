@@ -576,6 +576,7 @@ class Desk:
                 if job['status'] == 'running':
                     raise APIError('This download is already running')
                 reset={'restart_pending':1,'phase':'download','progress':0,'items':0,'layout':2,'browser_force':0} if fresh_retry else {}
+                if job.get('batch_id'):self.db.execute('UPDATE batches SET paused=0 WHERE id=?',(job['batch_id'],))
                 self.update_job(jid, status='queued', retry_base=job['attempts'], next_try=0, last_error='', error_kind='', detail='Fresh retry queued' if fresh_retry else 'Waiting in queue',**reset)
             elif action == 'first':
                 self.update_job(jid, position=now() - 10**10)
@@ -846,6 +847,11 @@ class Desk:
 
     def media_tick(self):
         with self.lock:
+            # A batch pause pauses every runnable child. A queued child in a
+            # paused batch therefore represents an explicit item start/retry.
+            # Repair this state left by older Start All / individual actions.
+            self.db.execute("UPDATE batches SET paused=0 WHERE paused=1 AND id IN (SELECT batch_id FROM jobs WHERE remove_requested=0 AND status='queued')")
+            self.db.commit()
             instagram_policy.migrate_threads_cooldown(self)
             limit=self.enforce_media_limit()
             if self.get_setting('hold',False):return
@@ -860,7 +866,12 @@ class Desk:
                 lane=row.get('queue_lane','base')
                 if available[lane]<=0:continue
                 if row['id'] in self.workers:continue
-                if not row.get('remote') and not self.storage()['ready']:continue
+                if not row.get('remote'):
+                    storage=self.storage()
+                    if not storage['ready']:
+                        if row['status']!='blocked' or row.get('detail')!=storage['reason']:
+                            self.update_job(row['id'],status='blocked',detail=storage['reason'])
+                        continue
                 key=platforms.platform_for(row['url'])
                 running=[self.job(jid) for jid in self.workers]
                 if key in ('instagram','threads') and not instagram_policy.eligible(self,row,key):
@@ -994,7 +1005,7 @@ class Desk:
                 'torrent_error': self.torrent_error, 'telegram_result':self.get_setting('telegram_last_result',{}), 'settings_schema':engine_settings.schema(), 'settings': {**self.settings(),'telegram_bot_token':'','telegram_token_set':bool(self.get_setting('telegram_bot_token',''))}, 'speedtest': self.speedtest.snapshot(),
                 'cookies': {s: (self.state / ('cookies-' + s + '.txt')).exists() for s in COOKIE_SLOTS},
                 'platforms': self.platform_settings(), 'cookie_status': {s: platforms.cookie_status(self.state,s) for s in COOKIE_SLOTS},
-                'engine_versions':self.engine_versions,'uptime': int(now()-self.started), 'version': '2.4.7', 'tools': {'facebook_browser': profiles.browser_ready(), 'local_url': 'http://zed.local', 'local_enabled': Path('/etc/zedair/local-address-enabled').exists()}, 'session_days': DAYS}
+                'engine_versions':self.engine_versions,'uptime': int(now()-self.started), 'version': '2.4.8', 'tools': {'facebook_browser': profiles.browser_ready(), 'local_url': 'http://zed.local', 'local_enabled': Path('/etc/zedair/local-address-enabled').exists()}, 'session_days': DAYS}
 
     def add_stories(self,data):
         from instagram_story import target
