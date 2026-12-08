@@ -25,7 +25,6 @@ class StabilityTests(Fixture):
     def test_scheduler_caps_preparing_workers_and_requeues_excess_on_reduction(self):
         with patch('server.validate_url'):
             ids=[self.create_job(f'https://example.com/{i}') for i in range(5)]
-        self.desk.write("UPDATE jobs SET batch_id=''")  # Legacy unbatched concurrency remains unchanged.
         self.desk.set_setting('simultaneous_downloads',3)
         try:
             with patch('server.threading.Thread') as thread:
@@ -59,7 +58,6 @@ class StabilityTests(Fixture):
             deadline=time.monotonic()+12
             while not predicate() and time.monotonic()<deadline:time.sleep(.03)
             self.assertTrue(predicate())
-        self.desk.write("UPDATE jobs SET batch_id=''")  # Legacy unbatched concurrency remains unchanged.
         self.desk.set_setting('simultaneous_downloads',3)
         with patch('server.validate_url'),patch('server.subprocess.Popen',side_effect=process):
             try:

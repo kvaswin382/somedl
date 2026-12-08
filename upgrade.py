@@ -17,7 +17,7 @@ APP=Path('/opt/zedair')
 STATE=Path('/var/lib/zedair')
 CONFIG=Path('/etc/zedair')
 BACKUPS=Path('/var/backups/zedair')
-FILES=('instagram_browser.py','instagram_fallback.py','remote_serve.py','remote_ftp.py','app_time.py','gallery_meter.py','torrent_add.py','activities.py','storage_tools.py','remotes.py','remote_download.py','schedules.py','backups.py','system_control.py','reddit_media.py','url_input.py','download_http.py','engine_settings.py','web_session.py','notifications.py','health_alerts.py','browser_capture.py','download_engine.py','instagram_story.py','maintenance.py','server.py','media.py','platforms.py','publishing.py','speedcheck.py','systemstats.py', 'profiles.py', 'facebook_profile.py', 'instagram_profile.py', 'browser_video.py', 'page_media.py', 'fileops.py','torrent_ownership.py','worker_activity.py','batches.py','instagram_policy.py','ytdlp_plugins.py','cleaner.py', 'setup-local.py', 'setup-local.sh', 'install-facebook.sh', 'install-browser.sh','install-speedtest.py','install-speedtest.sh','README.md','LICENSE','requirements.txt','update.sh','upgrade.sh','upgrade.py')
+FILES=('instagram_browser.py','instagram_fallback.py','remote_serve.py','remote_ftp.py','app_time.py','gallery_meter.py','torrent_add.py','activities.py','storage_tools.py','remotes.py','remote_download.py','schedules.py','backups.py','system_control.py','reddit_media.py','url_input.py','download_http.py','engine_settings.py','web_session.py','notifications.py','health_alerts.py','browser_capture.py','download_engine.py','instagram_story.py','maintenance.py','server.py','media.py','platforms.py','publishing.py','speedcheck.py','systemstats.py', 'profiles.py', 'facebook_profile.py', 'instagram_profile.py', 'browser_video.py', 'page_media.py', 'fileops.py','torrent_ownership.py','worker_activity.py','instagram_policy.py','ytdlp_plugins.py','cleaner.py', 'setup-local.py', 'setup-local.sh', 'install-facebook.sh', 'install-browser.sh','install-speedtest.py','install-speedtest.sh','README.md','LICENSE','requirements.txt','update.sh','upgrade.sh','upgrade.py')
 
 def run(*args):
     subprocess.run([str(x) for x in args],check=True)
@@ -42,7 +42,7 @@ def backup():
     destination=BACKUPS/stamp
     destination.mkdir(parents=True,mode=0o700)
     (destination/'app').mkdir()
-    for name in FILES:
+    for name in (*FILES, 'batches.py'):
         if (APP/name).exists():run('cp','-a',APP/name,destination/'app'/name)
     run('cp','-a',APP/'static',destination/'app'/'static')
     run('cp','-a',STATE,destination/'state')
@@ -105,7 +105,7 @@ def main():
         for name in FILES:
             if not (BASE/name).is_file():raise SystemExit('Missing package file: '+name)
         with tempfile.TemporaryDirectory() as temp:
-            for name in ('remote_serve.py','remote_ftp.py','app_time.py','gallery_meter.py','torrent_add.py','activities.py','storage_tools.py','remotes.py','remote_download.py','schedules.py','backups.py','system_control.py','reddit_media.py','url_input.py','download_http.py','engine_settings.py','web_session.py','notifications.py','health_alerts.py','browser_capture.py','download_engine.py','instagram_story.py','maintenance.py','server.py','media.py','platforms.py','publishing.py','speedcheck.py','systemstats.py','profiles.py','facebook_profile.py', 'instagram_profile.py', 'browser_video.py', 'page_media.py', 'fileops.py','torrent_ownership.py','worker_activity.py','batches.py','instagram_policy.py','ytdlp_plugins.py','cleaner.py','setup-local.py','install-speedtest.py','upgrade.py'):
+            for name in ('remote_serve.py','remote_ftp.py','app_time.py','gallery_meter.py','torrent_add.py','activities.py','storage_tools.py','remotes.py','remote_download.py','schedules.py','backups.py','system_control.py','reddit_media.py','url_input.py','download_http.py','engine_settings.py','web_session.py','notifications.py','health_alerts.py','browser_capture.py','download_engine.py','instagram_story.py','maintenance.py','server.py','media.py','platforms.py','publishing.py','speedcheck.py','systemstats.py','profiles.py','facebook_profile.py', 'instagram_profile.py', 'browser_video.py', 'page_media.py', 'fileops.py','torrent_ownership.py','worker_activity.py','instagram_policy.py','ytdlp_plugins.py','cleaner.py','setup-local.py','install-speedtest.py','upgrade.py'):
                 import py_compile
                 py_compile.compile(str(BASE/name),cfile=str(Path(temp)/(name+'c')),doraise=True)
         run(APP/'venv/bin/python','-c','import yt_dlp, gallery_dl')
@@ -126,6 +126,7 @@ def main():
         if args.rollback:
             restore(args.rollback)
         else:
+            (APP/'batches.py').unlink(missing_ok=True)
             for name in FILES:
                 shutil.copyfile(BASE/name,APP/name)
                 (APP/name).chmod(0o644)

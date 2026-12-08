@@ -248,7 +248,7 @@ Files stay within `Zedair`; paths outside it and symbolic links are refused. Act
 
 ### Social queues and extractor plugins
 
-New jobs are routed to General, Instagram or Threads. General follows the concurrency setting; each social queue runs one job at a time with its own random minimum/maximum gap. Social queues run alongside General and ignore batch Parallel mode. Old jobs remain in General, but cannot overlap a new job from the same social platform. Browser extraction still has one shared browser slot.
+New jobs are routed to General, Instagram or Threads. General follows the concurrency setting; each social queue runs one job at a time with its own random minimum/maximum gap. Social queues run alongside General. Existing jobs are migrated into their platform queue without changing paused states, history or files. Browser extraction still has one shared browser slot.
 
 Settings → Download engines → Custom yt-dlp extractor plugins accepts trusted standalone `.py` extractors (up to 512 KiB each). Uploads are disabled until enabled. Domain rules match the submitted hostname and its subdomains; blank means all domains. Plugins apply to the yt-dlp video engine, not gallery-dl or browser extraction. They run with the service user's permissions: domain rules are not a security sandbox. A running job keeps its snapshot; changes apply on the next attempt.
 

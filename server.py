@@ -28,7 +28,6 @@ import time
 import queue
 import datetime
 import engine_settings
-import batches
 import instagram_policy
 import urllib.error
 import urllib.parse
@@ -198,10 +197,18 @@ class Desk:
                 last_error TEXT DEFAULT '', position REAL);
         ''')
         columns = {r[1] for r in self.db.execute('PRAGMA table_info(jobs)')}
-        for key, definition in {'queue_lane':"TEXT DEFAULT 'base'",'batch_id':"TEXT DEFAULT ''",'restart_pending':'INTEGER DEFAULT 0','retry_base':'INTEGER DEFAULT 0','remote':"TEXT DEFAULT ''", 'remote_path':"TEXT DEFAULT ''", 'container':"TEXT DEFAULT 'auto'", 'layout':'INTEGER DEFAULT 1', 'phase':"TEXT DEFAULT 'download'", 'error_kind':"TEXT DEFAULT ''", 'profile_mode':"TEXT DEFAULT ''", 'profile_username':"TEXT DEFAULT ''", 'scroll_limit':'INTEGER DEFAULT 2000', 'items':'INTEGER DEFAULT 0', 'filename':"TEXT DEFAULT ''", 'images_only':'INTEGER DEFAULT 0', 'browser_fallback':'INTEGER DEFAULT 1', 'engine':"TEXT DEFAULT 'video'", 'browser_force':'INTEGER DEFAULT 0', 'remove_requested':'INTEGER DEFAULT 0'}.items():
+        for key, definition in {'queue_lane':"TEXT DEFAULT 'base'",'restart_pending':'INTEGER DEFAULT 0','retry_base':'INTEGER DEFAULT 0','remote':"TEXT DEFAULT ''", 'remote_path':"TEXT DEFAULT ''", 'container':"TEXT DEFAULT 'auto'", 'layout':'INTEGER DEFAULT 1', 'phase':"TEXT DEFAULT 'download'", 'error_kind':"TEXT DEFAULT ''", 'profile_mode':"TEXT DEFAULT ''", 'profile_username':"TEXT DEFAULT ''", 'scroll_limit':'INTEGER DEFAULT 2000', 'items':'INTEGER DEFAULT 0', 'filename':"TEXT DEFAULT ''", 'images_only':'INTEGER DEFAULT 0', 'browser_fallback':'INTEGER DEFAULT 1', 'engine':"TEXT DEFAULT 'video'", 'browser_force':'INTEGER DEFAULT 0', 'remove_requested':'INTEGER DEFAULT 0'}.items():
             if key not in columns:
                 self.db.execute('ALTER TABLE jobs ADD COLUMN '+key+' '+definition)
-        batches.initialize(self.db)
+        # One-time migration: keep every job and its state; discard only grouping.
+        if not self.db.execute("SELECT 1 FROM settings WHERE key='simple_queues_v249'").fetchone():
+            for row in self.db.execute('SELECT id,url FROM jobs').fetchall():
+                platform=platforms.platform_for(row['url'])
+                self.db.execute('UPDATE jobs SET queue_lane=? WHERE id=?',(platform if platform in ('instagram','threads') else 'base',row['id']))
+            if 'batch_id' in columns:
+                self.db.execute('ALTER TABLE jobs DROP COLUMN batch_id')
+            self.db.execute('DROP TABLE IF EXISTS batches')
+            self.db.execute("INSERT INTO settings(key,value) VALUES('simple_queues_v249','true')")
         self.db.execute('CREATE TABLE IF NOT EXISTS published(job TEXT, source TEXT, target TEXT, signature TEXT, complete INTEGER, PRIMARY KEY(job,source))')
         self.db.execute('CREATE INDEX IF NOT EXISTS published_pending ON published(complete,job)')
         self.db.execute('CREATE INDEX IF NOT EXISTS jobs_queue ON jobs(status,position)')
@@ -425,7 +432,6 @@ class Desk:
                 existing.add(key);pending.append((url,kind))
             if len(self.rows('SELECT id FROM jobs WHERE remove_requested=0'))+len(pending)>1000:
                 raise APIError('History is full (1,000 jobs). Clear finished history first.')
-            batch_id=batches.create(self,data) if pending else ''
             for url,kind in pending:
                 jid = secrets.token_hex(6)
                 prefs = self.platform_settings()[platforms.platform_for(url)]
@@ -435,7 +441,7 @@ class Desk:
                                  VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,2)''',
                     (jid, url, kind, folder, name or urllib.parse.urlsplit(url).hostname, subdir, selected_quality,
                      int(bool(data.get('playlist') or (quality=='platform' and prefs.get('playlist')))), int(bool(data.get('subtitles') or (quality=='platform' and prefs.get('subtitles')))), cookie, 'queued', now(), now(), now()))
-                self.db.execute('UPDATE jobs SET batch_id=?,queue_lane=? WHERE id=?',(batch_id,kind if kind in ('instagram','threads') else 'base',jid))
+                self.db.execute('UPDATE jobs SET queue_lane=? WHERE id=?',(kind if kind in ('instagram','threads') else 'base',jid))
                 selected_container=prefs.get('container','auto') if container=='platform' else container
                 self.db.execute('UPDATE jobs SET container=?,filename=?,browser_fallback=? WHERE id=?',(selected_container,custom,int(data.get('browser_fallback',True) is True),jid))
                 if remote:self.db.execute('UPDATE jobs SET remote=?,remote_path=? WHERE id=?',(remote,remote_path,jid))
@@ -467,8 +473,7 @@ class Desk:
             jid=secrets.token_hex(6)
             self.db.execute("""INSERT INTO jobs(id,url,kind,folder,name,subdir,quality,playlist,subtitles,cookie_profile,status,created,updated,position,layout,profile_mode,profile_username,scroll_limit)
                 VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,2,?,?,?)""",(jid,url,engine_for(url),folder,platform.title()+' / '+username,subdir,'best',0,0,platform,'queued',now(),now(),now(),mode,username,limit))
-            bid=batches.create(self,data)
-            self.db.execute('UPDATE jobs SET images_only=?,batch_id=?,queue_lane=? WHERE id=?',(int(images_only),bid,'instagram' if platform=='instagram' else 'base',jid))
+            self.db.execute('UPDATE jobs SET images_only=?,queue_lane=? WHERE id=?',(int(images_only),'instagram' if platform=='instagram' else 'base',jid))
             self.db.commit()
         return {'id':jid,'destination':'/'.join(x for x in ('Zedair',folder,subdir) if x)}
 
@@ -576,7 +581,6 @@ class Desk:
                 if job['status'] == 'running':
                     raise APIError('This download is already running')
                 reset={'restart_pending':1,'phase':'download','progress':0,'items':0,'layout':2,'browser_force':0} if fresh_retry else {}
-                if job.get('batch_id'):self.db.execute('UPDATE batches SET paused=0 WHERE id=?',(job['batch_id'],))
                 self.update_job(jid, status='queued', retry_base=job['attempts'], next_try=0, last_error='', error_kind='', detail='Fresh retry queued' if fresh_retry else 'Waiting in queue',**reset)
             elif action == 'first':
                 self.update_job(jid, position=now() - 10**10)
@@ -847,11 +851,6 @@ class Desk:
 
     def media_tick(self):
         with self.lock:
-            # A batch pause pauses every runnable child. A queued child in a
-            # paused batch therefore represents an explicit item start/retry.
-            # Repair this state left by older Start All / individual actions.
-            self.db.execute("UPDATE batches SET paused=0 WHERE paused=1 AND id IN (SELECT batch_id FROM jobs WHERE remove_requested=0 AND status='queued')")
-            self.db.commit()
             instagram_policy.migrate_threads_cooldown(self)
             limit=self.enforce_media_limit()
             if self.get_setting('hold',False):return
@@ -860,9 +859,9 @@ class Desk:
             available={lane:cap-sum(j.get('queue_lane','base')==lane for j in active) for lane,cap in (('base',limit),('instagram',1),('threads',1))}
             self.queue_resource_notice=''
             rows=self.rows("SELECT * FROM jobs WHERE status IN ('queued','retry','blocked') AND next_try<=? ORDER BY position",(now(),))
-            paused={b['id'] for b in self.rows('SELECT id FROM batches WHERE paused=1')}
-            social=sorted((r for r in rows if r.get('queue_lane','base')!='base' and r.get('batch_id') not in paused),key=lambda r:(r.get('profile_mode')!='stories',r['position'],r['id']))
-            for row in batches.runnable(self,[r for r in rows if r.get('queue_lane','base')=='base'])+social:
+            general=[r for r in rows if r.get('queue_lane','base')=='base']
+            social=sorted((r for r in rows if r.get('queue_lane','base')!='base'),key=lambda r:(r.get('profile_mode')!='stories',r['position'],r['id']))
+            for row in general+social:
                 lane=row.get('queue_lane','base')
                 if available[lane]<=0:continue
                 if row['id'] in self.workers:continue
@@ -1001,11 +1000,11 @@ class Desk:
         for job in jobs:
             job.update(self.live_progress(job['id']))
             job.pop('last_error', None)
-        return {'threads_policy':{'next_start':self.get_setting('threads_next_start',0),'review':self.get_setting('threads_review_required',False),'cooldown_until':self.get_setting('threads_cooldown_until',0)},'batches':batches.snapshot(self),'instagram_policy':{'review':self.get_setting('instagram_review_required',False),'cooldown_until':self.get_setting('instagram_cooldown_until',0),'next_start':self.get_setting('instagram_next_start',0)},'queue_resource_notice':self.queue_resource_notice,'storage': self.storage(), 'jobs': jobs, 'torrents': self.torrents,
+        return {'threads_policy':{'next_start':self.get_setting('threads_next_start',0),'review':self.get_setting('threads_review_required',False),'cooldown_until':self.get_setting('threads_cooldown_until',0)},'instagram_policy':{'review':self.get_setting('instagram_review_required',False),'cooldown_until':self.get_setting('instagram_cooldown_until',0),'next_start':self.get_setting('instagram_next_start',0)},'queue_resource_notice':self.queue_resource_notice,'storage': self.storage(), 'jobs': jobs, 'torrents': self.torrents,
                 'torrent_error': self.torrent_error, 'telegram_result':self.get_setting('telegram_last_result',{}), 'settings_schema':engine_settings.schema(), 'settings': {**self.settings(),'telegram_bot_token':'','telegram_token_set':bool(self.get_setting('telegram_bot_token',''))}, 'speedtest': self.speedtest.snapshot(),
                 'cookies': {s: (self.state / ('cookies-' + s + '.txt')).exists() for s in COOKIE_SLOTS},
                 'platforms': self.platform_settings(), 'cookie_status': {s: platforms.cookie_status(self.state,s) for s in COOKIE_SLOTS},
-                'engine_versions':self.engine_versions,'uptime': int(now()-self.started), 'version': '2.4.8', 'tools': {'facebook_browser': profiles.browser_ready(), 'local_url': 'http://zed.local', 'local_enabled': Path('/etc/zedair/local-address-enabled').exists()}, 'session_days': DAYS}
+                'engine_versions':self.engine_versions,'uptime': int(now()-self.started), 'version': '2.4.9', 'tools': {'facebook_browser': profiles.browser_ready(), 'local_url': 'http://zed.local', 'local_enabled': Path('/etc/zedair/local-address-enabled').exists()}, 'session_days': DAYS}
 
     def add_stories(self,data):
         from instagram_story import target
@@ -1019,7 +1018,7 @@ class Desk:
             jid=secrets.token_hex(6);subdir='' if folder else ('Instagram/'+owner if owner else 'Instagram')
             self.db.execute("""INSERT INTO jobs(id,url,kind,folder,name,subdir,quality,playlist,subtitles,cookie_profile,status,created,updated,position,layout,profile_mode,profile_username)
                 VALUES(?,?,?,?,?,?,'best',0,0,'instagram','queued',?,?,?,2,?,?)""",(jid,url,'instagram',folder,'Instagram '+mode,subdir,now(),now(),now(),mode,owner))
-            self.db.execute("UPDATE jobs SET batch_id=?,queue_lane='instagram' WHERE id=?",(batches.create(self,data),jid));self.db.commit()
+            self.db.execute("UPDATE jobs SET queue_lane='instagram' WHERE id=?",(jid,));self.db.commit()
         return {'id':jid,'destination':'Zedair/'+(folder or ('Instagram/'+(owner or '<resolved owner>')))}
 
     def record_usage(self,jid,count):
@@ -1478,8 +1477,6 @@ class Handler(BaseHTTPRequestHandler):
         elif p.path == '/api/cleaner':
             import cleaner
             self.reply(cleaner.result(d,query.get('id',[''])[0],int(query.get('threshold',['100'])[0]),int(query.get('offset',['0'])[0])))
-        elif p.path == '/api/batch':
-            self.reply(batches.details(d,query.get('id',[''])[0]))
         elif p.path == '/api/job':
             job = d.job(query.get('id', [''])[0])
             job.update(d.live_progress(job['id']))
@@ -1694,8 +1691,6 @@ class Handler(BaseHTTPRequestHandler):
                 rows=d.rows('SELECT id FROM jobs WHERE remove_requested=0 AND '+predicates[tab]+scope,params)
                 for row in rows:d.job_action(row['id'],op)
             self.reply({'count':len(rows)});return
-        elif path=='/api/batches/action':
-            self.reply(batches.action(d,data));return
         elif path=='/api/threads/resume':
             if data.get('confirm') is not True:raise APIError('Confirm that account verification is complete')
             d.set_setting('threads_review_required',False)

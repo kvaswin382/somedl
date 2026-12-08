@@ -15,11 +15,10 @@ class SocialQueueTests(Fixture):
         with patch('server.validate_url'):
             return self.desk.add_jobs(dict(urls=urls, **options))['ids']
 
-    def test_three_lanes_parallel_batches_and_repeated_ticks(self):
+    def test_three_lanes_and_repeated_ticks(self):
         ids=self.add(['https://example.org/a','https://example.org/b',
                       'https://instagram.com/p/a/','https://instagram.com/p/b/',
-                      'https://threads.com/@a/post/a','https://threads.com/@a/post/b'],
-                     create_batch=True,batch_parallel=True)
+                      'https://threads.com/@a/post/a','https://threads.com/@a/post/b'])
         self.desk.set_setting('simultaneous_downloads',2)
         try:
             with patch('server.threading.Thread.start'):

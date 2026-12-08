@@ -17,6 +17,7 @@ class UpgradeTests(unittest.TestCase):
             (app/'static').mkdir();(app/'static/index.html').write_text('old UI')
             (app/'venv/bin').mkdir(parents=True);(app/'venv/bin/python').touch()
             (app/'server.py').write_text('old source')
+            (app/'batches.py').write_text('old scheduler')
             (state/'private.txt').write_text('private fixture state')
             (config/'config.json').write_text(json.dumps({'state':str(state)}))
             for name in upgrade.FILES:shutil.copyfile(upgrade.BASE/name,source/name)
@@ -35,8 +36,10 @@ class UpgradeTests(unittest.TestCase):
                     with self.assertRaises(RuntimeError):upgrade.main()
                     self.assertEqual((app/'server.py').read_text(),'old source')
                     self.assertEqual((app/'static/index.html').read_text(),'old UI')
+                    self.assertEqual((app/'batches.py').read_text(),'old scheduler')
                 else:
                     upgrade.main();self.assertIn('class Desk',(app/'server.py').read_text())
+                    self.assertFalse((app/'batches.py').exists())
                 self.assertEqual((state/'private.txt').read_text(),'private fixture state')
                 self.assertTrue((app/'venv/bin/python').exists())
                 self.assertEqual(len(list(backups.iterdir())),1)

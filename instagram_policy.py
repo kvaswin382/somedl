@@ -8,7 +8,7 @@ def eligible(desk,job,platform="instagram"):
     prefix=platform+"_"
     if desk.get_setting(prefix+'review_required',False):return False
     if time.time()<desk.get_setting(prefix+'cooldown_until',0):return False
-    return (job.get('profile_mode')=='stories' and job.get('queue_lane','base')=='base') or time.time()>=desk.get_setting(prefix+'next_start',0)
+    return time.time()>=desk.get_setting(prefix+'next_start',0)
 
 
 def finish(desk,platform="instagram"):

@@ -90,7 +90,7 @@ with sync_playwright() as pw:
             page.locator('#authSubmit').click();expect(page.locator('#shell')).to_be_visible(timeout=12000)
             expect(page.locator('#startup')).to_have_count(0)
             page.unroute('**/api/state',initial_state)
-            expect(page.locator('#appVersion')).to_have_text('v2.4.8')
+            expect(page.locator('#appVersion')).to_have_text('v2.4.9')
             page.locator('[data-queue-lane=base]').click()
             original_theme(page)
             # Toasts stay at the top and above nested modal backdrops, without stealing focus.
@@ -144,14 +144,10 @@ with sync_playwright() as pw:
             expect(page.locator('#linkCount')).to_have_text('1 link')
             expect(page.locator('#downloadForm [name=folder]')).to_have_value('Example')
             page.locator('#downloadNext').click()
-            expect(page.locator('#downloadBatchOptions')).to_be_hidden()
-            page.locator('#downloadForm [name=create_batch]').check()
-            page.locator('#downloadForm [name=batch_name]').fill('Browser fixture batch')
             page.locator('#downloadForm [name=filename]').fill('My photo.jpg')
             screenshot(page,'download-desktop')
             page.locator('#downloadForm button[type=submit]').click()
             expect(page.locator('#downloadDialog')).not_to_be_visible()
-            assert desk.rows("SELECT name FROM batches WHERE name='Browser fixture batch'")
             jobs=desk.rows('SELECT * FROM jobs');assert len(jobs)==1 and jobs[0]['quality']=='best' and jobs[0]['container']=='mp4' and not jobs[0]['remote']
             expect(page.locator('.source-icon')).to_have_class(__import__('re').compile('favicon-loaded'))
             expect(page.locator('.source-fallback')).to_be_hidden()
@@ -785,18 +781,8 @@ with sync_playwright() as pw:
             page.locator('[data-filter=all]').click()
             expect(page.locator('#pauseAll')).to_be_visible();expect(page.locator('#clearWaiting')).to_be_hidden();expect(page.locator('#retryAll')).to_be_hidden()
             no_overflow(page);assert not errors,errors
-            desk.add_jobs({'urls':['https://example.com/batch-controls'], 'batch_name':'UI controls batch','create_batch':True})
-            page.evaluate('() => refresh()')
-            page.locator('#batchPanel summary').click()
-            expect(page.locator('#batchList')).to_contain_text('UI controls batch')
-            first_batch=desk.rows("SELECT id FROM batches WHERE name='UI controls batch'")[0]['id']
-            with page.expect_response('**/api/batches/action'):
-                page.locator('[data-batch="'+first_batch+'"][data-batch-action=parallel]').click()
-            assert desk.rows('SELECT parallel FROM batches WHERE id=?',(first_batch,))[0]['parallel']==1
-            page.locator('[data-batch="'+first_batch+'"][data-batch-action=details]').click()
-            expect(page.locator('#detailBody')).to_contain_text('https://example.com/batch-controls')
-            expect(page.locator('#detailBody')).to_contain_text('Destination')
-            page.locator('#detailDialog [data-close]').click()
+            expect(page.locator('[data-queue-lane]')).to_have_count(3)
+            expect(page.locator('#batchPanel')).to_have_count(0)
             page.locator('[data-page=settings]').click();page.locator('[data-settings-tab=general]').click()
             expect(page.locator('[name=download_reserve_mib]')).to_have_count(0)
             expect(page.locator('[name=download_worker_mib]')).to_have_count(0)
@@ -845,25 +831,24 @@ with sync_playwright() as pw:
             assert page.locator('#cleanerThreshold option').all_text_contents()==['100 MB','200 MB','300 MB','400 MB','500 MB','1 GB']
             # Ordinary pacing is silent; actionable platform errors remain visible.
             page.locator('[data-page=queue]').click()
-            page.evaluate("() => {queueLane='all';state.instagram_policy={next_start:Date.now()/1000+600};state.threads_policy={next_start:Date.now()/1000+600};renderBatches();}")
+            page.evaluate("() => {queueLane='instagram';state.instagram_policy={next_start:Date.now()/1000+600};state.threads_policy={next_start:Date.now()/1000+600};renderQueuePolicies();}")
             expect(page.locator('#instagramQueueNotice')).to_be_hidden()
             expect(page.locator('#threadsQueueNotice')).to_be_hidden()
-            page.evaluate("() => {state.instagram_policy.review=true;renderBatches();}")
+            page.evaluate("() => {state.instagram_policy.review=true;renderQueuePolicies();}")
             expect(page.locator('#instagramQueueNotice')).to_contain_text('account verification required')
             page.evaluate('() => refresh()')
-            # Finished batches leave the manager but retain all individual history.
-            finished=desk.add_jobs({'urls':['https://instagram.com/p/finish_fixture/','https://example.org/finish-fixture'],'create_batch':True,'batch_name':'Finished fixture'})['ids']
-            finished_bid=desk.job(finished[0])['batch_id']
+            # Finished downloads remain visible in their own platform history.
+            finished=desk.add_jobs({'urls':['https://instagram.com/p/finish_fixture/','https://example.org/finish-fixture']})['ids']
             for jid in finished:desk.update_job(jid,status='done',progress=100)
             page.locator('[data-page=queue]').click();page.evaluate('() => refresh()')
-            page.locator('[data-queue-lane=all]').click();page.locator('[data-filter=done]').click()
-            page.locator('#batchFilter').select_option(finished_bid)
-            for jid in finished:expect(page.locator('[data-select-job="'+jid+'"]')).to_be_visible()
-            expect(page.locator('#batchList [data-batch="'+finished_bid+'"]')).to_have_count(0)
-            expect(page.locator('#finishedBatchPanel')).to_have_count(0)
+            page.locator('#searchJobs').fill('finish')
+            page.locator('[data-filter=done]').click()
+            for jid,lane in zip(finished,['instagram','base']):
+                page.locator('[data-queue-lane='+lane+']').click()
+                expect(page.locator('[data-select-job="'+jid+'"]')).to_be_visible()
             for width in (390,1360):
                 page.set_viewport_size({'width':width,'height':940});no_overflow(page);screenshot(page,'finished-history-'+str(width))
-            page.locator('#batchFilter').select_option('')
+            page.locator('#searchJobs').fill('')
             # New social lanes remain separate; lane actions never touch another platform.
             social=desk.add_jobs({'urls':['https://instagram.com/p/queue_fixture/','https://threads.com/@fixture/post/queue_fixture']})['ids']
             page.locator('[data-page=queue]').click()

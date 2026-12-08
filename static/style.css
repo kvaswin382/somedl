@@ -165,8 +165,6 @@ body{font-size:14px;line-height:1.55}h1,h2,h3,p{overflow-wrap:break-word}.muted,
  .system-tools>div{grid-template-columns:1fr;gap:3px;padding:9px 0}.system-tools strong{font-size:11px}
 }
 
-
-
 /* Destructive confirmation stays legible in both themes and on hover. */
 .primary.danger{background:#b53d45;border-color:#b53d45;color:#fff}
 .primary.danger:hover{background:#962e36;border-color:#962e36;color:#fff}
@@ -250,28 +248,22 @@ body.dark #toast[data-type=warning]{--toast-bg:#40331b;--toast-ink:#ffe1a0;--toa
 .torrent-file-info{display:block;min-width:0;flex:1}.torrent-file-info strong{display:block;font-weight:550;overflow-wrap:anywhere}.torrent-file-info small{display:block;color:var(--muted);margin-top:5px}
 .torrent-trackers{border-top:1px solid var(--line);padding-top:20px;margin-top:24px}.torrent-trackers h3{margin:0 0 8px}.torrent-trackers table{width:100%;table-layout:fixed;border-collapse:collapse}.torrent-trackers th,.torrent-trackers td{text-align:left;padding:10px 8px;border-bottom:1px solid var(--line);overflow-wrap:anywhere}.torrent-trackers th:first-child{width:64%}.torrent-trackers td small{display:block;color:var(--muted);margin-top:4px}.torrent-trackers textarea{resize:vertical}.torrent-detail .dialog-footer,.torrent-detail .dialog-actions{display:flex;flex-wrap:wrap;gap:10px;justify-content:flex-end}.torrent-detail .dialog-footer button,.torrent-detail .dialog-actions button{white-space:normal}
 @media(max-width:760px){.torrent-detail .dialog-footer button,.torrent-detail .dialog-actions button{flex:1 1 auto;min-height:44px}.torrent-trackers th:first-child{width:54%}.queue-select-icon{min-width:34px}}
-.batch-panel{margin-bottom:16px}.batch-row{display:flex;align-items:center;justify-content:space-between;gap:12px;border-top:1px solid var(--line);padding:12px 0}.batch-row strong{overflow-wrap:anywhere}.batch-row small{display:block;color:var(--muted);margin-top:4px}.batch-buttons{display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end}.batch-filter{max-width:340px;margin-bottom:16px}.batch-buttons .queue-clear{background:#b42318;color:white}.batch-buttons .queue-start{background:#15803d;color:white}.batch-buttons .queue-pause{background:#b45309;color:white}.download-steps{display:flex;gap:8px;margin-bottom:18px}.download-steps button{flex:1;padding:10px;background:var(--soft);border:1px solid var(--line);border-radius:8px;color:var(--ink)}.download-steps .selected{background:var(--blue);color:white}.download-dialog [data-download-panel]{min-width:0}.torrent-job{position:relative}.torrent-active-dot{position:absolute;right:10px;top:10px;width:9px;height:9px;background:#22c55e;border-radius:50%;box-shadow:0 0 0 2px var(--surface)}.torrent-folder-link{margin-bottom:14px}.range-edit{display:none}.range-control input[type=range]{touch-action:pan-y}.range-control input[data-adjusting]{touch-action:none}
+.download-steps{display:flex;gap:8px;margin-bottom:18px}.download-steps button{flex:1;padding:10px;background:var(--soft);border:1px solid var(--line);border-radius:8px;color:var(--ink)}.download-steps .selected{background:var(--blue);color:white}.download-dialog [data-download-panel]{min-width:0}.torrent-job{position:relative}.torrent-active-dot{position:absolute;right:10px;top:10px;width:9px;height:9px;background:#22c55e;border-radius:50%;box-shadow:0 0 0 2px var(--surface)}.torrent-folder-link{margin-bottom:14px}.range-edit{display:none}.range-control input[type=range]{touch-action:pan-y}.range-control input[data-adjusting]{touch-action:none}
 @media(pointer:coarse){.range-edit{display:inline-block;padding:6px 12px;margin-top:8px;border:1px solid var(--line);border-radius:6px;background:var(--soft);color:var(--ink)}}
-@media(max-width:760px){.batch-row{align-items:stretch;flex-direction:column}.batch-buttons{justify-content:flex-start}.download-dialog .dialog-footer{flex-wrap:wrap}.download-dialog .dialog-footer>span{display:none}.download-dialog [data-download-panel] .form-grid{grid-template-columns:1fr 1fr}}
+@media(max-width:760px){.download-dialog .dialog-footer{flex-wrap:wrap}.download-dialog .dialog-footer>span{display:none}.download-dialog [data-download-panel] .form-grid{grid-template-columns:1fr 1fr}}
 
 .torrent-detail-tabs{display:flex;gap:8px;margin-bottom:16px}.torrent-detail-tabs .selected{background:var(--blue);color:white;border-color:var(--blue)}.torrent-tracker-list{display:grid;gap:10px;margin-bottom:16px}.torrent-tracker-list article{border:1px solid var(--line);border-radius:8px;padding:12px;min-width:0}.torrent-tracker-list strong,.torrent-tracker-list small{display:block;overflow-wrap:anywhere}.torrent-tracker-list article>div{display:flex;flex-wrap:wrap;gap:16px;margin:8px 0}.torrent-tracker-list small{color:var(--muted)}
 
 /* Restore the mobile overview and keep secondary controls compact. */
 *{scrollbar-width:thin;scrollbar-color:var(--line) transparent}
 *::-webkit-scrollbar{width:6px;height:6px}*::-webkit-scrollbar-thumb{background:var(--line);border-radius:6px}*::-webkit-scrollbar-track{background:transparent}
-.queue-actions .compact,.batch-buttons .compact{padding:7px 10px!important;font-size:12px!important;min-height:32px;line-height:1.3;border-radius:6px}
 .queue-actions .queue-pause,.queue-actions .queue-pause:hover{color:#fff;background:#b45309;border-color:#b45309}
 .queue-item-select input,.queue-selection input{width:16px;height:16px;min-height:16px}
 .usage-card p{white-space:pre-line;line-height:1.6}
-.batch-toggle{flex-wrap:wrap}.batch-toggle small{color:var(--muted)}
-.batch-detail-jobs article{border-top:1px solid var(--line);padding:16px 0}.batch-detail-jobs h3{overflow-wrap:anywhere}
-.batch-detail-jobs dl{display:grid;grid-template-columns:130px minmax(0,1fr);gap:8px 14px;font-size:13px}.batch-detail-jobs dt{color:var(--muted)}.batch-detail-jobs dd{margin:0;overflow-wrap:anywhere}
+
 @media(max-width:760px){
  .board-toolbar .filters{flex-wrap:nowrap;overflow-x:auto;justify-content:flex-start;width:100%;padding-bottom:4px}
  .board-toolbar .filters button{flex:none;white-space:nowrap;font-size:12px!important}
- .batch-panel{padding:12px 14px;margin-bottom:10px}
- .batch-filter{display:flex;align-items:center;gap:12px;max-width:none;margin:0 0 12px;white-space:nowrap}.batch-filter select{margin:0;min-width:0;flex:1}
- .batch-detail-jobs dl{grid-template-columns:1fr;gap:4px}.batch-detail-jobs dd{margin-bottom:8px}
 }
 
 /* Torrent layout uses named children, never position affected by the active dot. */
@@ -285,3 +277,6 @@ body.dark #toast[data-type=warning]{--toast-bg:#40331b;--toast-ink:#ffe1a0;--toa
 .queue-lanes button.selected{background:var(--blue);border-color:var(--blue);color:#fff}
 
 @media(max-width:600px){.queue-lanes{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));width:100%}.queue-lanes button{width:100%}}
+
+.queue-actions .compact{padding:7px 10px!important;font-size:12px!important;min-height:32px;line-height:1.3;border-radius:6px}
+@media(max-width:600px){.queue-lanes{grid-template-columns:repeat(3,minmax(0,1fr))}.queue-lanes button{padding:10px 6px}}

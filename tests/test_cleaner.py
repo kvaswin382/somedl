@@ -3,7 +3,6 @@ import time
 from unittest.mock import patch
 from test_desk import Fixture
 import cleaner
-import batches
 import instagram_policy
 
 class CleanerTests(Fixture):
@@ -51,8 +50,8 @@ class CleanerTests(Fixture):
         self.assertEqual(sizes,{'a':5});self.assertFalse(pending)
     def test_threads_serial_across_batches_and_global_limit(self):
         with patch('server.validate_url'):
-            a=self.desk.add_jobs({'urls':['https://www.threads.com/@a/post/a','https://www.threads.com/@a/post/b'],'create_batch':True,'batch_parallel':True})['ids']
-            b=self.desk.add_jobs({'urls':['https://example.org/a','https://example.org/b'],'create_batch':True,'batch_parallel':True})['ids']
+            a=self.desk.add_jobs({'urls':['https://www.threads.com/@a/post/a','https://www.threads.com/@a/post/b']})['ids']
+            b=self.desk.add_jobs({'urls':['https://example.org/a','https://example.org/b']})['ids']
         self.desk.set_setting('simultaneous_downloads',2)
         try:
             with patch('server.threading.Thread.start'):self.desk.media_tick()

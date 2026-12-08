@@ -1,6 +1,6 @@
 # Zedair Download Desk
 
-**v2.4.8** · A private download desk for Ubuntu/Debian, built for small hardware.
+**v2.4.9** · A private download desk for Ubuntu/Debian, built for small hardware.
 
 Download webpages, images, videos, HLS streams and torrents. Browse your files, use rclone remotes, and manage everything from your phone or laptop. Site restrictions and login challenges can still prevent downloads.
 
@@ -36,7 +36,7 @@ Refresh the browser and check the version. Account, settings and queue are prese
 
 ## Usage
 
-- **Downloads:** paste links; optionally group them in a batch.
+- **Downloads:** paste links; jobs go to General, Instagram or Threads automatically.
 - **Queues:** General uses your concurrency setting. Instagram and Threads each run one job at a time.
 - **Bulk actions:** select multiple entries. Removing entries keeps downloaded files.
 - **Settings:** save automatically. On mobile, tap **Adjust** to unlock a slider.
@@ -54,6 +54,7 @@ Use `http://LAPTOP-IP:8787/` if `http://zed.local` does not resolve. Never expos
 
 ## Changelog
 
+- **2.4.9:** remove download batches; migrate existing entries into three independent queues; preserve paused items, history and files; keep separate random Instagram/Threads gaps.
 - **2.4.8:** starting or retrying a batch item clears its batch hold without starting paused siblings; recover previously stranded queued items; show storage blockers in the queue.
 
 - **2.4.7:** removed routine pacing banners and repetitive interface prose; shortened settings, dialogs, queue messages and help text; unified Instagram DASH video selection through yt-dlp with resolution-first ranking and per-job quality limits.
