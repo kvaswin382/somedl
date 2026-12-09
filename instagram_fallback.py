@@ -23,6 +23,12 @@ def blocked(error):
     return any(word in text for word in ('429','too many requests','checkpoint','challenge','consent_required','login_required','feedback_required','suspicious','verification','requires login','cooldown'))
 
 
+def unavailable(log):
+    """The post itself is gone/private: another client will not change that."""
+    text=log.lower()
+    return any(word in text for word in ('http error 404','404 not found','page isn\'t available','post is unavailable','content is not available','is private','you must be following','does not exist','has been removed'))
+
+
 def extractor_video(spec,jar):
     """One alternative authenticated extraction for an exact single video post.
     No profile traversal, account rotation, thumbnails or external proxy services.
@@ -66,6 +72,10 @@ def run(spec):
     if code==0 and (outputs(spec['dest']) or spec.get('published')):return 0
     reason='gallery-dl failed (exit '+str(code)+')' if code else 'gallery-dl returned success without producing media'
     if not spec.get('enabled',True):raise ValueError(reason+'; browser fallback is disabled')
+    if code and unavailable(log):
+        raise ValueError('Instagram reports this post is unavailable or private (404 not found); extra clients were not tried. '+log[-600:])
+    if not spec.get('browser_ok',True):
+        raise ValueError('No accessible media found: gallery-dl failed and today\'s browser-fallback budget is used up, so no further Instagram requests were made. Retry tomorrow night. '+log[-600:])
     print('ZEDPROFILE '+reason+'. Trying authenticated Instagram browser fallback.',flush=True)
     settings={**DEFAULTS,**spec.get('settings',{})};spec={**spec,'settings':settings}
     session=Session(Path(spec['state']),spec['url'],spec.get('cookie',''),settings['auto_cookies'])

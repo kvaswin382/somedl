@@ -253,3 +253,31 @@ New jobs are routed to General, Instagram or Threads. General follows the concur
 Settings → Download engines → Custom yt-dlp extractor plugins accepts trusted standalone `.py` extractors (up to 512 KiB each). Uploads are disabled until enabled. Domain rules match the submitted hostname and its subdomains; blank means all domains. Plugins apply to the yt-dlp video engine, not gallery-dl or browser extraction. They run with the service user's permissions: domain rules are not a security sandbox. A running job keeps its snapshot; changes apply on the next attempt.
 
 Threads uses authenticated browser discovery first. A 429 without a positive Retry-After uses the configured cooldown (15 minutes by default); longer server delays are retained. Routine gap notices are hidden; account and rate-limit errors remain visible. A browser-compatible user agent cannot guarantee that a site will accept automated requests.
+
+## Instagram night mode (protects the account)
+
+Instagram jobs are treated as a small overnight batch rather than a continuous crawl. It is **on by default** and only ever reduces traffic.
+
+| Behaviour | Default |
+| --- | --- |
+| Instagram work runs only inside a nightly window (the app timezone, Asia/Kolkata by default) | 23:00 – 06:30 |
+| First start each night is delayed by a random 1–25 minutes | on |
+| Rolling 24-hour cap on job starts (automatic retries count) | 250 (max 300) |
+| Gap between posts: the rest of the window is spread over the posts still allowed, then randomised ±45 %, with an occasional longer pause; never below the minimum | ≥ 35 s |
+| Automatic retries per post | 1 |
+| Rate-limit / `feedback_required` / verification signal | Instagram halts for **6 h**, then **24 h → 48 h → 72 h** if signals keep recurring within a week. Verification also needs your confirmation. |
+| Several failures in a row (deleted/private posts do not count) | Instagram halts for 3 h |
+| Headless-browser fallback (the most conspicuous client) | at most 6 uses per 24 h, never for posts that are private or deleted |
+
+Posts queued during the day simply wait for the window. What is left over continues the next night. The queue page shows the countdown.
+
+Adjust the numeric limits in the Instagram queue settings (daily cap, minimum gap, browser uses, attempts per post, failure streak). The window and the on/off switch are saved through the settings API; on the laptop:
+
+```bash
+sudo sqlite3 /var/lib/zedair/desk.sqlite3 \
+  "INSERT OR REPLACE INTO settings VALUES('instagram_window_start','\"22:00\"'),('instagram_window_end','\"05:30\"');"
+sudo sqlite3 /var/lib/zedair/desk.sqlite3 "INSERT OR REPLACE INTO settings VALUES('instagram_night_mode','false');"   # turn night mode off
+sudo systemctl restart zedair
+```
+
+Night mode cannot make a session immune to Instagram's checks. Use a dedicated downloading account rather than your main one, create its cookies by logging in once from a browser on the same home network, and open Instagram on your phone only occasionally for that account. If a verification prompt appears, resolve it in your own browser, then confirm in the app; the queue still rests before resuming.

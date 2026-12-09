@@ -601,6 +601,7 @@ class Desk:
                     live.update(engine=engine,speed=0,eta=None,transfer_state='connecting');live.pop('progress_at',None)
                     for key in ('exact_bytes','counted_bytes','counted_file'):live.pop(key,None)
                     self.update_job(jid,engine=engine)
+                    if engine=='browser' and platforms.platform_for(self.job(jid)['url'])=='instagram':instagram_policy.note_browser(self)
             elif line.startswith('ZEDOWNER '):
                 owner=line[9:].strip()
                 if re.fullmatch(r'[A-Za-z0-9_.]{1,30}',owner):live['owner']=owner
@@ -711,7 +712,7 @@ class Desk:
             if key=='instagram' and job['layout']==2:
                 spec=self.state/('instagram-'+jid+'.json')
                 spec.write_text(json.dumps({'args':args,'url':job['url'],'dest':str(dest),'state':str(self.state),
-                    'cookie':str(cookie or ''),'settings':settings,'enabled':bool(job.get('browser_fallback',1)),
+                    'cookie':str(cookie or ''),'settings':settings,'enabled':bool(job.get('browser_fallback',1)),'browser_ok':instagram_policy.browser_allowed(self),
                     'mode':job.get('profile_mode',''),'username':job.get('profile_username',''),
                     'quality':job['quality'],'container':job.get('container','mp4'),
                     'images_only':bool(job.get('images_only')),
@@ -800,7 +801,8 @@ class Desk:
                 social=platforms.platform_for(job['url'])
                 instagram_stop=instagram_policy.failure(self,category,error,social) if social in ('instagram','threads') else None
                 profile_retry=not instagram_stop and job.get('profile_mode') in ('posts','reels','everything','avatar') and job['kind']=='instagram' and category in ('transient',) and cycle_attempts<=96
-                again = profile_retry or (category=='transient' and cycle_attempts <= self.get_setting('retry_count', 3))
+                retry_cap=instagram_policy.retry_limit(self) if social=='instagram' and not job.get('profile_mode') else self.get_setting('retry_count', 3)
+                again = profile_retry or (category=='transient' and cycle_attempts <= retry_cap)
                 delay=min(1800,60*2**min(cycle_attempts-1,5))
                 if profile_retry:delay=min(delay,self.get_setting('instagram_cooldown_minutes',15)*60)
                 if profile_retry:detail='Incomplete · retry scheduled.'
@@ -813,7 +815,7 @@ class Desk:
                     last_error=error, error_kind=category, detail=detail if category!='transient' or again else 'Needs attention')
         finally:
             try:
-                if platforms.platform_for(job['url']) in ('instagram','threads'):instagram_policy.finish(self,platforms.platform_for(job['url']))
+                if platforms.platform_for(job['url']) in ('instagram','threads'):instagram_policy.finish(self,platforms.platform_for(job['url']),jid)
             except Exception as exc:
                 print('Queue pacing cleanup:',type(exc).__name__,str(exc),flush=True)
             try:
@@ -880,6 +882,7 @@ class Desk:
                     if row.get('detail')!=notice:self.update_job(row['id'],detail=notice)
                     continue
                 if key in ('instagram','threads','facebook') and any(platforms.platform_for(r['url'])==key for r in running):continue
+                if key=='instagram':instagram_policy.mark_start(self)
                 thread=threading.Thread(target=self.run_job,args=(row,),daemon=True)
                 self.workers[row['id']]=thread
                 thread.start();available[lane]-=1
@@ -1002,7 +1005,7 @@ class Desk:
         for job in jobs:
             job.update(self.live_progress(job['id']))
             job.pop('last_error', None)
-        return {'threads_policy':{'next_start':self.get_setting('threads_next_start',0),'review':self.get_setting('threads_review_required',False),'cooldown_until':self.get_setting('threads_cooldown_until',0)},'instagram_policy':{'review':self.get_setting('instagram_review_required',False),'cooldown_until':self.get_setting('instagram_cooldown_until',0),'next_start':self.get_setting('instagram_next_start',0)},'queue_resource_notice':self.queue_resource_notice,'storage': self.storage(), 'jobs': jobs, 'torrents': self.torrents,
+        return {'threads_policy':{'next_start':self.get_setting('threads_next_start',0),'review':self.get_setting('threads_review_required',False),'cooldown_until':self.get_setting('threads_cooldown_until',0)},'instagram_policy':{'review':self.get_setting('instagram_review_required',False),'cooldown_until':max(self.get_setting('instagram_cooldown_until',0),self.get_setting('instagram_halt_until',0)),'next_start':self.get_setting('instagram_next_start',0)},'queue_resource_notice':self.queue_resource_notice,'storage': self.storage(), 'jobs': jobs, 'torrents': self.torrents,
                 'torrent_error': self.torrent_error, 'telegram_result':self.get_setting('telegram_last_result',{}), 'settings_schema':engine_settings.schema(), 'settings': {**self.settings(),'telegram_bot_token':'','telegram_token_set':bool(self.get_setting('telegram_bot_token',''))}, 'speedtest': self.speedtest.snapshot(),
                 'cookies': {s: (self.state / ('cookies-' + s + '.txt')).exists() for s in COOKIE_SLOTS},
                 'platforms': self.platform_settings(), 'cookie_status': {s: platforms.cookie_status(self.state,s) for s in COOKIE_SLOTS},
@@ -1678,6 +1681,7 @@ class Handler(BaseHTTPRequestHandler):
             if data.get('clear_telegram_token') is True:values['telegram_bot_token']=''
             for key,value in values.items():d.set_setting(key,value)
             if 'instagram_cooldown_minutes' in values:instagram_policy.reconcile_instagram_cooldown(d)
+            instagram_policy.reset_cache()
             if 'simultaneous_downloads' in values:d.enforce_media_limit()
             if values.keys() & {'torrent_down_kib','torrent_up_kib','seed_ratio','torrent_concurrency','torrent_memory_mib','torrent_peers_global','torrent_peers_per_torrent'}:
                 d.torrent_settings_dirty=True

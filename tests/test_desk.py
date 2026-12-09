@@ -24,6 +24,8 @@ class Fixture(unittest.TestCase):
                        'setup_key_hash': digest('installation-key')}
         self.desk = Desk(self.config)
         self.desk.set_setting('reserve_gib', 0)
+        # Legacy queue tests assume Instagram may start at any hour; night mode has its own tests.
+        self.desk.set_setting('instagram_night_mode', False)
 
     def tearDown(self):
         self.desk.close()

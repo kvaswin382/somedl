@@ -116,7 +116,8 @@ def build_command(job, dest, cookie, settings, state):
             'output': {'progress': False},
         }
         lo,hi=sorted((settings.get('instagram_media_min',90),settings.get('instagram_media_max',180)))
-        config['extractor']['instagram'].update({'sleep-request':'10-25','sleep-download':f'{lo}-{hi}','retries':1,'sleep-retries':'60-120'})
+        # gallery-dl has no 'sleep-download' option (it was silently ignored); 'sleep' is the real per-file pause.
+        config['extractor']['instagram'].update({'sleep-request':'10-25','sleep':'2-6','retries':1,'sleep-retries':'60-120'})
         if job.get('profile_mode'):
             config['extractor']['instagram']['max-posts'] = None
             config['extractor']['instagram']['include'] = {'posts':['photos'],'reels':['reels'],'everything':['posts','reels'],'avatar':['avatar']}[job['profile_mode']]
