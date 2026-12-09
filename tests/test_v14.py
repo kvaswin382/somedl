@@ -61,7 +61,7 @@ class FeatureTests(Fixture):
             jid=self.desk.add_profile({'platform':'instagram','profile':'fixture','mode':mode,'images_only':True})['id'];job=self.desk.job(jid)
             args=build_command(job,self.desk.staging(jid),self.desk.cookie_for(job),self.desk.settings(),self.desk.state)
             spec=json.loads(Path(args[2]).read_text());self.assertFalse(spec['config']['extractor']['instagram']['videos'])
-            self.assertEqual(spec['config']['extractor']['instagram']['sleep-download'],'90-180')
+            self.assertEqual(spec['config']['extractor']['instagram']['sleep'],'2-6')
             self.assertEqual(job['subdir'],'Instagram/fixture')
         jid=self.desk.add_profile({'platform':'instagram','profile':'other'})['id']
         with patch('server.validate_url'),patch('server.build_command',return_value=[sys.executable,'-c',"print('429 Too Many Requests');raise SystemExit(1)"]):self.desk.run_job(self.desk.job(jid))

@@ -45,7 +45,7 @@ def worker():
     if sys.argv[1]=='--profile':
         from instagram_profile import run
         spec=json.loads(Path(sys.argv[2]).read_text())
-        spec['config']['extractor']['instagram'].update({'sleep-request':0,'sleep-download':0})
+        spec['config']['extractor']['instagram'].update({'sleep-request':0,'sleep':0})
         raise SystemExit(run(spec))
     sys.argv=['gallery-dl',*sys.argv[2:]]
     raise SystemExit(gallery_dl.main())
@@ -77,7 +77,7 @@ def main():
         args=build_command(job,stage,None,desk.settings(),desk.state)
         spec=json.loads(Path(args[2]).read_text());conf=spec['config']
         conf['extractor']['archive']=str(stage/'.profile-archive.sqlite3')
-        conf['extractor']['instagram'].update({'sleep-request':0,'sleep-download':0})
+        conf['extractor']['instagram'].update({'sleep-request':0,'sleep':0})
         confpath=desk.state/'old-config.json';confpath.write_text(json.dumps(conf))
         args=[sys.executable,'-m','gallery_dl','--config-ignore','--config',str(confpath),'--print','after:ZEDITEM {post_shortcode}','--',job['url']]
         old=subprocess.run(child(args),text=True,capture_output=True,timeout=30)

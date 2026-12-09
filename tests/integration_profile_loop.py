@@ -37,7 +37,7 @@ try:
         platforms.save_cookies(desk.state,'instagram',{'fields':{'sessionid':'fixture'}})
         jid=desk.add_profile({'platform':'instagram','profile':'loopfixture','mode':'images'})['id'];stage=desk.staging(jid)
         args=build_command(desk.job(jid),stage,None,desk.settings(),desk.state);spec=json.loads(Path(args[2]).read_text())
-        spec['config']['extractor']['instagram'].update({'sleep-request':0,'sleep-download':0,'sleep-retries':0,'retries':0})
+        spec['config']['extractor']['instagram'].update({'sleep-request':0,'sleep':0,'sleep-retries':0,'retries':0})
         original=extractor.find;capture=io.StringIO()
         with patch.object(extractor,'find',side_effect=lambda url:LoopFixture.from_url(url) or original(url)),contextlib.redirect_stdout(capture),contextlib.redirect_stderr(capture):
             statuses=[run(spec,slice_seconds=0) for _ in range(3)]

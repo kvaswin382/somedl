@@ -58,7 +58,7 @@ try:
         platforms.save_cookies(desk.state,'instagram',{'fields':{'sessionid':'fixture'}})
         jid=desk.add_profile({'platform':'instagram','profile':'fixture','images_only':True})['id'];stage=desk.staging(jid)
         args=build_command(desk.job(jid),stage,None,desk.settings(),desk.state);spec=json.loads(Path(args[2]).read_text())
-        spec['config']['extractor']['instagram'].update({'sleep-request':0,'sleep-download':0,'sleep-retries':0,'retries':0})
+        spec['config']['extractor']['instagram'].update({'sleep-request':0,'sleep':0,'sleep-retries':0,'retries':0})
         spec['config']['downloader']['http'].update({'retries':0,'sleep':0})
         original=extractor.find
         with patch.object(extractor,'find',side_effect=lambda url:Fixture.from_url(url) or original(url)),contextlib.redirect_stdout(io.StringIO()),contextlib.redirect_stderr(io.StringIO()):
