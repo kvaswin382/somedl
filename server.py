@@ -597,7 +597,7 @@ class Desk:
             live['activity']=time.monotonic()
             if line.startswith('ZEDENGINE '):
                 engine=line[10:].strip()
-                if engine in ('video','page','browser','direct','gallery'):
+                if engine in ('video','page','browser','direct','gallery','rapidapi'):
                     live.update(engine=engine,speed=0,eta=None,transfer_state='connecting');live.pop('progress_at',None)
                     for key in ('exact_bytes','counted_bytes','counted_file'):live.pop(key,None)
                     self.update_job(jid,engine=engine)
@@ -685,12 +685,18 @@ class Desk:
                 return
             key = platforms.platform_for(job['url'])
             prefs = self.platform_settings()[key]
-            if key=='instagram' and prefs['require_cookies']:
+            settings = self.settings()
+            rapidapi_first = (
+                key == 'instagram'
+                and not job.get('profile_mode')
+                and settings.get('instagram_rapidapi_mode') == 'first'
+                and bool(settings.get('instagram_rapidapi_keys', '').strip())
+            )
+            if key=='instagram' and prefs['require_cookies'] and not rapidapi_first:
                 cookie = self.cookie_for(job)
                 slot = job['cookie_profile'] if job['cookie_profile']!='auto' else key
                 if not cookie or not platforms.cookie_status(self.state,slot)['usable']:
                     raise APIError('Instagram login required: add a valid sessionid in Settings → Platforms → Instagram')
-            settings = self.settings()
             if job['cookie_profile']=='none':settings['auto_cookies']=False
             settings['platforms'] = self.platform_settings()
             cookie = self.cookie_for(job)

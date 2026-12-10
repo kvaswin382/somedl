@@ -262,7 +262,7 @@ def redact(text, state):
                 text = text.replace(value, '[redacted]')
         except Exception:
             pass
-    text = re.sub(r'(?i)((?:sessionid|auth_token|csrftoken|ct0|c_user|xs|datr|fr|authorization)[\s\"\x27:=]+)[^\s;,\"\x27]+', r'\1[redacted]', text)
+    text = re.sub(r'(?i)((?:sessionid|auth_token|csrftoken|ct0|c_user|xs|datr|fr|authorization|x-rapidapi-key)[\s\"\x27:=]+)[^\s;,\"\x27]+', r'\1[redacted]', text)
     return text
 
 

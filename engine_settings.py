@@ -3,6 +3,7 @@ DEFAULTS = {
     'timezone':'Asia/Kolkata',
     'threads_gap_min':120,'threads_gap_max':300,'threads_cooldown_minutes':15,
     'instagram_gap_min':120,'instagram_gap_max':300,'instagram_media_min':90,'instagram_media_max':180,'instagram_cooldown_minutes':15,
+    'instagram_rapidapi_mode':'off','instagram_rapidapi_keys':'','instagram_rapidapi_save_thumb':False,
     'torrent_peers_global':64, 'torrent_peers_per_torrent':20,
     'torrent_memory_mib':1024, 'torrent_concurrency':1, 'browser_memory_wait':120,
     'simultaneous_downloads': 1, 'browser_timeout': 90, 'browser_settle': 6,
@@ -34,9 +35,24 @@ def checked(data):
             n=int(value);lo,hi=RANGES[key]
             if str(value).strip()!=str(n) or not lo<=n<=hi:raise ValueError(f'{key} must be {lo}–{hi}')
             result[key]=n
-        elif key in ('auto_cookies','block_trackers','telegram_snapshots','telegram_errors','health_alerts','telegram_pin_critical'):
+        elif key in ('auto_cookies','block_trackers','telegram_snapshots','telegram_errors','health_alerts','telegram_pin_critical','instagram_rapidapi_save_thumb'):
             if type(value) is not bool:raise ValueError(key+' must be true or false')
             result[key]=value
+        elif key=='instagram_rapidapi_mode':
+            s=str(value).strip().lower()
+            if s not in ('off','fallback','first'):raise ValueError('Invalid Instagram RapidAPI mode')
+            result[key]=s
+        elif key=='instagram_rapidapi_keys':
+            if not isinstance(value,str) or len(value)>16000:raise ValueError('RapidAPI keys list is too large')
+            lines=[]
+            seen=set()
+            for line in value.replace('\r\n','\n').split('\n'):
+                k=line.strip()
+                if not k:continue
+                if any(ord(c)<33 or ord(c)>126 for c in k) or len(k)>256:raise ValueError('Invalid RapidAPI key format; paste one key per line')
+                if k not in seen:seen.add(k);lines.append(k)
+            if len(lines)>100:raise ValueError('Store at most 100 RapidAPI keys')
+            result[key]='\n'.join(lines)
         elif key in ('telegram_bot_token','telegram_chat_id','telegram_admin_id','tracker_domains'):
             import re
             s=str(value).strip()

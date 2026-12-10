@@ -92,7 +92,7 @@ function uiMessage(text,{title='Confirm',accept='Confirm',input=false,danger=fal
     openDialog('messageDialog');(input?$('#messageInput'):$('#messageCancel')).focus();
   });
 }
-function engineName(j){return j.kind==='instagram'?'Instagram engine':j.kind==='threads'?'Threads engine':j.engine==='browser'?'Browser engine':j.engine==='page'?'Page engine':j.engine==='direct'?'HTTP file engine':j.engine==='gallery'?'Gallery engine':'Video engine';}
+function engineName(j){return j.engine==='rapidapi'?'RapidAPI engine':j.kind==='instagram'?'Instagram engine':j.kind==='threads'?'Threads engine':j.engine==='browser'?'Browser engine':j.engine==='page'?'Page engine':j.engine==='direct'?'HTTP file engine':j.engine==='gallery'?'Gallery engine':'Video engine';}
 function jobMatches(j,type){return type==='all'||type==='active'&&j.status==='running'||type==='waiting'&&['queued','blocked'].includes(j.status)&&!j.attempts||type==='retrying'&&(j.status==='retry'||['queued','blocked'].includes(j.status)&&j.attempts>0)||type==='paused'&&j.status==='paused'||type==='error'&&j.status==='error'||type==='done'&&['done','cancelled'].includes(j.status);}
 function empty(icon,title,message,button=''){return `<div class="empty"><div class="empty-icon">${icon}</div><h3>${E(title)}</h3><p>${E(message)}</p>${button}</div>`;}
 function button(symbol,title,attrs){return `<button class="icon-button" title="${E(title)}" aria-label="${E(title)}" ${attrs}>${symbol}</button>`;}
@@ -301,6 +301,8 @@ function renderSettings(){
   buildSettingControls();
   Object.entries(state.settings).forEach(([k,v])=>{const field=$(`[name="${k}"]`,$('#settingsForm'));if(field&&!savingSettings.has(k)&&field!==document.activeElement){if(field.type==='checkbox')field.checked=Boolean(v);else if(field.type==='range')setRange(field,v);else field.value=v;}});
   $('#telegramTokenStatus').textContent=state.settings.telegram_token_set?'Token saved · hidden':'No token saved';
+  const rapidKeys=(state.settings.instagram_rapidapi_keys||'').split(/\r?\n/).map(s=>s.trim()).filter(Boolean);
+  if($('#rapidApiKeyCount'))$('#rapidApiKeyCount').textContent=rapidKeys.length?`${rapidKeys.length} key(s) saved`:'No keys saved';
   selectSettingsTab(settingsTab);renderPlatform();
 }
 function renderPlatform(){
@@ -396,7 +398,7 @@ $('#torrentForm').addEventListener('submit',event=>{event.preventDefault();actio
 });});
 async function saveConnectionSettings({telegramOnly=false}={}){
   const form=$('#settingsForm'),data={},names=['telegram_bot_token','telegram_chat_id','telegram_admin_id'];
-  if(!telegramOnly)names.push('tracker_domains');
+  if(!telegramOnly)names.push('tracker_domains','instagram_rapidapi_keys');
   for(const name of names)data[name]=form.elements[name].value;
   await api('settings',data);
   // A completed save must not erase edits made while its request was in flight.
@@ -405,6 +407,7 @@ async function saveConnectionSettings({telegramOnly=false}={}){
   $('#telegramTokenStatus').textContent=state.settings.telegram_token_set?'Token saved · hidden':'No token saved';
 }
 $('#settingsForm').addEventListener('submit',event=>{event.preventDefault();action(async()=>{await saveConnectionSettings();toast('Connection settings saved.');await refresh();});});
+$('#saveRapidApiKeys')?.addEventListener('click',()=>action(async()=>{const value=$('#settingsForm').elements.instagram_rapidapi_keys.value;await api('settings',{instagram_rapidapi_keys:value});toast('RapidAPI keys saved.');await refresh();renderSettings();}));
 $('#passwordForm').addEventListener('submit',event=>{event.preventDefault();action(async()=>{await api('password',Object.fromEntries(new FormData(event.target)));event.target.reset();toast('Password changed. Sign in again on each device.');await showAuth();});});
 $('#folderCreate').addEventListener('submit',event=>{event.preventDefault();action(async()=>{const path=join(folderPath,event.target.elements.name.value.trim());await api('folders',{path});event.target.reset();folderPath=path;await loadFolders();});});
 $('#folderUp').onclick=()=>action(async()=>{folderPath=parent(folderPath);await loadFolders();});
@@ -750,13 +753,13 @@ function setRange(field,value){
 $('#settingsForm').addEventListener('input',e=>{if(e.target.type==='range')paintRange(e.target);});
 $('#settingsForm').addEventListener('change',e=>{
   const field=e.target;if(!field.matches('[data-autosave]'))return;
-  const name=field.name,value=field.type==='checkbox'?field.checked:rangeValue(field),ticket={};
+  const name=field.name,value=field.type==='checkbox'?field.checked:field.tagName==='SELECT'?field.value:rangeValue(field),ticket={};
   savingSettings.set(name,ticket);$('#settingsSaveStatus').textContent='Saving…';$('#settingsSaveStatus').classList.remove('save-error');
   settingsSaveChain=settingsSaveChain.then(async()=>{
     if(savingSettings.get(name)!==ticket)return;
     const previous=state.settings[name];
     try{await api('settings',{[name]:value});state.settings[name]=value;}
-    catch(error){if(savingSettings.get(name)===ticket){if(field.type==='checkbox')field.checked=previous;else setRange(field,previous);}$('#settingsSaveStatus').classList.add('save-error');toast('Could not save '+name.replaceAll('_',' ')+': '+error.message,'error');}
+    catch(error){if(savingSettings.get(name)===ticket){if(field.type==='checkbox')field.checked=previous;else if(field.tagName==='SELECT')field.value=previous;else setRange(field,previous);}$('#settingsSaveStatus').classList.add('save-error');toast('Could not save '+name.replaceAll('_',' ')+': '+error.message,'error');}
     finally{if(savingSettings.get(name)===ticket)savingSettings.delete(name);if(!savingSettings.size)$('#settingsSaveStatus').textContent=$('#settingsSaveStatus').classList.contains('save-error')?'Save failed · try again':'Saved automatically';}
   });
 });
