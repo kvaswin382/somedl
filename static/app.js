@@ -656,14 +656,19 @@ $('#telegramTest').onclick=()=>action(async()=>{
 });
 $('#telegramClear').onclick=()=>action(async()=>{await api('settings',{clear_telegram_token:true});await refresh();renderSettings();});
 $('#clearCache').onclick=()=>action(async()=>{const abandon=$('#removeAbandoned').checked;if(abandon&&!await uiMessage('Permanently remove cancelled and orphan partial downloads? Finished files and active jobs are kept.',{danger:true}))return;const r=await api('cache/clear',{remove_abandoned:abandon,confirm:abandon});$('#cacheResult').textContent=`Removed ${r.removed} cached items/folders · ${bytes(r.bytes)} freed`;});
+let usageRequest=0;
 async function loadUsage(){
-  const period=$('#usagePeriod').value,r=await api('usage?period='+period);if($('#usagePeriod').value!==period)return;
+  const request=++usageRequest,period=$('#usagePeriod').value;$('#usageRange').hidden=period!=='custom';
+  const params=new URLSearchParams({period});
+  if(period==='custom'){if(!$('#usageStart').value||!$('#usageEnd').value){$('#usageReport').innerHTML='<p class=hint>Choose a date range.</p>';return;}params.set('start',$('#usageStart').value);params.set('end',$('#usageEnd').value);}
+  const r=await api('usage?'+params);if(request!==usageRequest)return;
   const peak=Math.max(1,...r.series.map(x=>Math.max(x.bytes,x.uploaded||0))),barWidth=600/r.series.length;
-  const short=d=>period==='day'?d.slice(11)+':00':period==='year'?new Date(d+'-02').toLocaleString(undefined,{month:'short'}):d.slice(5);
+  const short=d=>r.granularity==='hour'?d.slice(11)+':00':r.granularity==='month'?d:d.slice(5);
   const bars=r.series.map((p,i)=>{const height=140*p.bytes/peak,x=i*barWidth+3;return `<g><title>${E(p.label)} ${E(r.timezone)}: ↓ ${bytes(p.bytes)} · ↑ ${bytes(p.uploaded||0)}</title><rect class="usage-bar" x="${x}" y="${160-height}" width="${Math.max(1,(barWidth-6)/2)}" height="${Math.max(2,height)}" rx="3"/><rect class="usage-upload" x="${x+(barWidth-6)/2}" y="${160-140*(p.uploaded||0)/peak}" width="${Math.max(1,(barWidth-6)/2)}" height="${140*(p.uploaded||0)/peak}" rx="3"/>${i%Math.ceil(r.series.length/8)===0?`<text x="${x}" y="184">${E(short(p.label))}</text>`:''}</g>`;}).join('');
-  $('#usageReport').innerHTML=`<div class="usage-summary"><div><span>↓ Downloaded</span><strong>${bytes(r.total)}</strong></div><div><span class="upload-color">↑ Uploaded</span><strong>${bytes(r.uploaded||0)}</strong></div><div><span>Calendar period</span><strong class="usage-period">${E(r.since)} <small>${E(r.timezone)}</small></strong></div></div><div class="usage-chart"><div class="chart-caption"><span>Blue: download · Amber: upload</span><span>Peak ${bytes(peak===1?0:peak)}</span></div><svg viewBox="0 0 600 200" role="img" aria-label="Recorded download payload by ${period==='day'?'hour':period==='year'?'month':'day'}"><line x1="0" y1="162" x2="600" y2="162"/>${bars}</svg></div><h3>By website</h3><div class="domain-list">${r.domains.map((x,i)=>`<div class="domain-row"><span class="domain-rank">${i+1}</span><div><div class="domain-label"><strong>${E(x.domain)}</strong><span>↓ ${bytes(x.bytes)} · ↑ ${bytes(x.uploaded||0)}</span></div><div class="domain-track"><i style="width:${100*x.bytes/Math.max(1,r.total)}%"></i></div></div></div>`).join('')||'<p class="hint empty-usage">No usage recorded for this period.</p>'}</div><p class="hint">${E(r.note)}</p>`;
+  $('#usageReport').innerHTML=`<div class="usage-summary"><div><span>↓ Downloaded</span><strong>${bytes(r.total)}</strong></div><div><span class="upload-color">↑ Uploaded</span><strong>${bytes(r.uploaded||0)}</strong></div><div><span>Calendar period</span><strong class="usage-period">${E(r.since)}${r.until!==r.since?' – '+E(r.until):''} <small>${E(r.timezone)}</small></strong></div></div><div class="usage-chart"><div class="chart-caption"><span>Blue: download · Amber: upload</span><span>Peak ${bytes(peak===1?0:peak)}</span></div><svg viewBox="0 0 600 200" role="img" aria-label="Recorded download payload by ${E(r.granularity)}"><line x1="0" y1="162" x2="600" y2="162"/>${bars}</svg></div><h3>By website</h3><div class="domain-list">${r.domains.map((x,i)=>`<div class="domain-row"><span class="domain-rank">${i+1}</span><div><div class="domain-label"><strong>${E(x.domain)}</strong><span>↓ ${bytes(x.bytes)} · ↑ ${bytes(x.uploaded||0)}</span></div><div class="domain-track"><i style="width:${100*x.bytes/Math.max(1,r.total)}%"></i></div></div></div>`).join('')||'<p class="hint empty-usage">No usage recorded for this period.</p>'}</div><p class="hint">${E(r.note)}</p>`;
 }
 $('#usagePeriod').onchange=()=>action(loadUsage);
+$('#usageRange').onsubmit=e=>{e.preventDefault();action(loadUsage);};
 let packageTimer;
 function engineCommandPanel(command,label){return `<details class="engine-command"><summary>${E(label)}</summary><pre class="command"><code>${E(command)}</code></pre><button type="button" class="secondary compact" data-copy-engine>Copy commands</button></details>`;}
 async function loadPackages(check=false){
@@ -767,7 +772,7 @@ $('#settingsForm').addEventListener('change',e=>{
 
 function renderTelegramStatus(result){
   const status=$('#telegramResult');
-  status.textContent=result.pending?'Test queued…':(result.ok?'Last delivery succeeded. ':'')+(result.diagnostics||[]).concat(result.errors||[],result.warnings||[]).join('; ')+(result.sent_at?' · '+new Date(result.sent_at*1000).toLocaleTimeString():'');
+  status.textContent=result.pending?'Test queued…':(result.ok?'Last delivery succeeded. ':'')+(result.diagnostics||[]).concat(result.errors||[],result.warnings||[]).join('; ')+(result.sent_at?' · '+appDate(result.sent_at):'');
   status.classList.toggle('form-error',result.ok===false);
 }
 

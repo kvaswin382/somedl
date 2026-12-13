@@ -112,6 +112,15 @@ with tempfile.TemporaryDirectory() as tmp:
             with tarfile.open(cloud/result['path']) as tar:
                 assert 'ssd/uploaded.mp4' in tar.getnames();assert 'system/state/desk.sqlite3' in tar.getnames();assert 'zedair-backup.json' in tar.getnames()
             assert len(desk.rows('SELECT * FROM backups'))==2
+            selected=desk.root/'Selected';selected.mkdir();(selected/'one.txt').write_text('selected')
+            (desk.root/'excluded.txt').write_text('excluded')
+            selected_job=desk.tasks.jobs[desk.tasks.submit('backup',lambda j:None)['id']]
+            chosen=backup(desk,selected_job,{'remote':'cloud','path':'Backups','scope':'selected','selected':['Selected','Selected/one.txt'],'days':30})
+            with tarfile.open(cloud/chosen['path']) as tar:
+                assert tar.getnames().count('ssd/Selected/one.txt')==1
+                assert 'ssd/excluded.txt' not in tar.getnames()
+                assert 'ssd/uploaded.mp4' not in tar.getnames()
+
             assert not (cloud/old).exists();assert (cloud/foreign).read_bytes()==b'old backup'
         else:
             with contextlib.suppress(ValueError):desk.remotes.stream_args('cloud','unknown.mp4')

@@ -34,3 +34,29 @@ class MappingTests(unittest.TestCase):
     def test_provider_cannot_receive_secrets_on_arbitrary_host(self):
         for endpoint in ('http://api.p.rapidapi.com/test','https://evil.example/test','https://api.p.rapidapi.com.evil.example/test'):
             with self.assertRaises(ValueError):checked({'endpoint':endpoint})
+
+class UsageRangeTests(Fixture):
+    def test_custom_dates_include_local_midnights_and_uploads(self):
+        self.desk.set_setting('timezone','Asia/Kolkata')
+        for stamp,count in [('2025-01-01T18:29',1),('2025-01-01T18:30',2),('2025-01-02T18:29',4),('2025-01-02T18:30',8)]:
+            self.desk.write('INSERT INTO usage_hourly(hour,domain,bytes,uploaded) VALUES(?,?,?,?)',(stamp,'example.com',count,count*2))
+        result=self.desk.usage_summary('custom','2025-01-02','2025-01-02')
+        self.assertEqual((result['total'],result['uploaded']),(6,12))
+        self.assertEqual(result['granularity'],'hour')
+        self.assertEqual(len(result['series']),24)
+        self.assertEqual(result['until'],'2025-01-02')
+    def test_ranges_validate_and_aggregate_long_periods(self):
+        for start,end in [('invalid','2025-01-01'),('2025-01-03','2025-01-01'),('2025-01-01','9999-01-01')]:
+            with self.assertRaises(ValueError):self.desk.usage_summary('custom',start,end)
+        result=self.desk.usage_summary('custom','2024-01-01','2025-12-31')
+        self.assertEqual(len(result['series']),24)
+        self.assertEqual(result['granularity'],'month')
+    def test_presets(self):
+        import datetime
+        from app_time import zone
+        today=datetime.datetime.now(zone(self.desk)).date()
+        yesterday=self.desk.usage_summary('yesterday')
+        self.assertEqual(yesterday['since'],(today-datetime.timedelta(days=1)).isoformat())
+        self.assertEqual(yesterday['since'],yesterday['until'])
+        self.assertEqual(len(self.desk.usage_summary('last7')['series']),7)
+        self.assertEqual(len(self.desk.usage_summary('last30')['series']),30)

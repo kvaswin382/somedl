@@ -1053,9 +1053,9 @@ class Desk:
                 self.db.execute('INSERT INTO usage(day,domain,uploaded) VALUES(?,?,?) ON CONFLICT(day,domain) DO UPDATE SET uploaded=uploaded+excluded.uploaded',(hour[:10],domain,count))
             self.db.commit();self.usage_pending.clear();self.upload_pending.clear();self.usage_flushed=now()
 
-    def usage_summary(self,period):
+    def usage_summary(self,period,start=None,end=None):
         from app_time import summary
-        return summary(self,period)
+        return summary(self,period,start,end)
 
     def record_direction(self,domain,downloaded=0,uploaded=0):
         hour=datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M')
@@ -1361,7 +1361,7 @@ class Handler(BaseHTTPRequestHandler):
             self.send_response(200);self.headers_common(cache='private, max-age=300');self.send_header('Content-Type',mimetypes.guess_type(str(file))[0] or 'image/jpeg');self.send_header('Content-Length',str(len(raw)));self.end_headers()
             if self.command!='HEAD':self.wfile.write(raw)
         elif p.path == '/api/usage':
-            self.reply(d.usage_summary(query.get('period',['day'])[0]))
+            self.reply(d.usage_summary(query.get('period',['day'])[0],query.get('start',[None])[0],query.get('end',[None])[0]))
         elif p.path == '/api/engines':
             from maintenance import inventory
             self.reply(inventory(d,check=query.get('check',[''])[0]=='1'))

@@ -54,7 +54,7 @@ Use `http://LAPTOP-IP:8787/` if `http://zed.local` does not resolve. Never expos
 
 ## Changelog
 
-- **2.4.10:** append new jobs in queue order; 10,000-item history; selected-file backups; configurable Instagram RapidAPI final fallback with protected keys; compact settings and activity log; configured-zone usage labels; validate published files before reporting success.
+- **2.4.10:** timezone-aware custom usage dates, Yesterday and rolling 7/30-day presets; version-aware UI test; append new jobs in queue order; 10,000-item history; selected-file backups; configurable Instagram RapidAPI final fallback with protected keys; compact settings and activity log; configured-zone usage labels; validate published files before reporting success.
 - **2.4.9:** remove download batches; migrate existing entries into three independent queues; preserve paused items, history and files; keep separate random Instagram/Threads gaps; Instagram cooldown adjustable from 1–360 minutes (default 15), replacing old multi-hour waits.
 - **2.4.8:** starting or retrying a batch item clears its batch hold without starting paused siblings; recover previously stranded queued items; show storage blockers in the queue.
 

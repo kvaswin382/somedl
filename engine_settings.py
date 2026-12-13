@@ -1,9 +1,10 @@
 """Shared, validated configuration; one location for operational limits."""
+from rapidapi_config import DEFAULT as RAPIDAPI_PROVIDER
 DEFAULTS = {
     'timezone':'Asia/Kolkata',
     'threads_gap_min':120,'threads_gap_max':300,'threads_cooldown_minutes':15,
     'instagram_gap_min':120,'instagram_gap_max':300,'instagram_media_min':90,'instagram_media_max':180,'instagram_cooldown_minutes':15,
-    'instagram_rapidapi_provider':{},'instagram_rapidapi_mode':'off','instagram_rapidapi_keys':'','instagram_rapidapi_save_thumb':False,
+    'instagram_rapidapi_provider':RAPIDAPI_PROVIDER,'instagram_rapidapi_mode':'off','instagram_rapidapi_keys':'','instagram_rapidapi_save_thumb':False,
     'torrent_peers_global':64, 'torrent_peers_per_torrent':20,
     'torrent_memory_mib':1024, 'torrent_concurrency':1, 'browser_memory_wait':120,
     'simultaneous_downloads': 1, 'browser_timeout': 90, 'browser_settle': 6,
