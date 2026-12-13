@@ -49,8 +49,17 @@ def save(desk,data):
 def backup_options(desk,data):
     name=data.get('remote');path=data.get('path','');desk.remotes.target(name,path)
     scope=data.get('scope','system');days=data.get('days',30)
-    if scope not in ('system','ssd','both') or type(days) is not int or not 1<=days<=3650:raise ValueError('Choose backup scope and retention of 1–3650 days')
-    return {'remote':name,'path':path,'scope':scope,'days':days}
+    if scope not in ('system','ssd','both','selected') or type(days) is not int or not 1<=days<=3650:raise ValueError('Choose backup scope and retention of 1–3650 days')
+    selected=[]
+    if scope=='selected':
+        raw=data.get('selected',[])
+        if not isinstance(raw,list) or not 1<=len(raw)<=200:raise ValueError('Choose 1–200 files or folders')
+        for item in raw:
+            if not isinstance(item,str) or not item.strip():raise ValueError('Use relative paths')
+            p=desk.destination(item,reserve=False)
+            if not p.exists():raise ValueError('Selected path does not exist: '+item)
+            if item not in selected:selected.append(item)
+    return {'remote':name,'path':path,'scope':scope,'days':days,'selected':selected}
 
 
 def busy(desk):

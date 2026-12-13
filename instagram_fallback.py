@@ -71,15 +71,6 @@ def run(spec):
     settings = {**DEFAULTS, **spec.get('settings', {})}
     spec = {**spec, 'settings': settings}
     rapidapi_mode, rapidapi_ok = _rapidapi_ready(spec, settings)
-    rapidapi_first_error = None
-
-    if rapidapi_mode == 'first' and rapidapi_ok:
-        try:
-            return _try_rapidapi(spec, 'RapidAPI first mode is enabled')
-        except Exception as exc:
-            rapidapi_first_error = diagnostic(exc)
-            print('ZEDPROFILE RapidAPI first attempt failed (' + rapidapi_first_error + '). Falling back to gallery-dl.', flush=True)
-
     code, log = execute(spec['args'])
     # Profile checkpoint and intentionally empty image-only feeds have their own
     # protocol. An archived, already-published collection can also finish empty.
@@ -204,8 +195,7 @@ def run(spec):
                 + '; RapidAPI fallback: ' + diagnostic(rapid_exc)
             ) from rapid_exc
 
-    prefix = ('RapidAPI first attempt: ' + rapidapi_first_error + '; ') if rapidapi_first_error else ''
-    raise ValueError(prefix + reason + '; primary details: ' + log[-2000:] + '; Instagram browser fallback: ' + diagnostic(browser_failure)) from browser_failure
+    raise ValueError(reason + '; primary details: ' + log[-2000:] + '; Instagram browser fallback: ' + diagnostic(browser_failure)) from browser_failure
 
 
 if __name__=='__main__':

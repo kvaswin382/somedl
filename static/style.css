@@ -280,3 +280,12 @@ body.dark #toast[data-type=warning]{--toast-bg:#40331b;--toast-ink:#ffe1a0;--toa
 
 .queue-actions .compact{padding:7px 10px!important;font-size:12px!important;min-height:32px;line-height:1.3;border-radius:6px}
 @media(max-width:600px){.queue-lanes{grid-template-columns:repeat(3,minmax(0,1fr))}.queue-lanes button{padding:10px 6px}}
+
+/* Compact settings panels and queue controls. */
+.queue-lanes .tab-count{margin-left:6px}
+#downloadForm textarea[name=urls]{min-height:180px;height:180px;padding:16px 12px}
+#activityList{max-height:65vh;overflow:auto}.activity-row{padding:10px 0;border-bottom:1px solid var(--line)}.activity-row summary{display:flex;gap:12px;align-items:baseline;cursor:pointer}.activity-row time{flex:none;font-size:12px;color:var(--muted)}.activity-row p{white-space:pre-wrap;overflow-wrap:anywhere;max-height:220px;overflow:auto;font-size:13px}
+.engine-help,.package-details,#engineTerminalSteps{margin-top:16px;padding:14px;border:1px solid var(--line);border-radius:8px}.engine-help summary,.package-details summary{cursor:pointer;font-weight:600}.engine-help .form-grid{margin:14px 0}.engine-command code{max-height:200px;overflow:auto}.system-tools{gap:8px}.engine-table td{vertical-align:middle}
+@media(max-width:600px){.activity-row summary{flex-direction:column;gap:4px}.engine-help .form-grid{grid-template-columns:1fr}}
+
+#backupPicker{max-height:320px;overflow:auto;margin:12px 0}.backup-pick-row{display:flex;gap:8px;align-items:center;padding:6px 0;overflow-wrap:anywhere}#pluginList{display:grid;gap:8px}#pluginList .panel{padding:12px;margin:0}#pluginList .hint{margin:4px 0 8px}

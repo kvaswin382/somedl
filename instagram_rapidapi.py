@@ -1,4 +1,4 @@
-"""Final-stage (or optional first-stage) RapidAPI fallback for Instagram posts, reels, and carousels."""
+"""Final-stage RapidAPI fallback for Instagram posts, reels, and carousels."""
 import hashlib
 import json
 import os
@@ -106,8 +106,10 @@ def _is_quota_body(body_text):
     return any(word in low for word in QUOTA_WORDS)
 
 
-def fetch_post(url, keys, state, timeout=30):
-    """Call RapidAPI /get-post rotating randomly across non-cooled-down keys."""
+def fetch_post(url, keys, state, timeout=30, provider=None):
+    from rapidapi_config import checked, normalize
+    config=checked(provider)
+    """Call the configured provider using available keys in rotation."""
     if not keys:
         raise ValueError('No RapidAPI keys configured')
     cooldowns = _load_cooldowns(state)
@@ -118,18 +120,29 @@ def fetch_post(url, keys, state, timeout=30):
         wait_min = max(1, int((earliest - now + 59) // 60))
         raise ValueError(f'All {len(keys)} RapidAPI key(s) are currently in quota/rate-limit cooldown (~{wait_min} min remaining)')
 
-    random.shuffle(available)
-    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-    endpoint = RAPIDAPI_URL + '?' + urllib.parse.urlencode({'url': url})
+    cursor=Path(state)/'rapidapi-rotation.json'
+    try:offset=int(json.loads(cursor.read_text()).get("next",0))%len(available)
+    except (OSError,ValueError,TypeError):offset=0
+    available=available[offset:]+available[:offset]
+    http.atomic_json(cursor,{"next":offset+1})
+    class NoRedirect(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, req, fp, code, msg, headers, newurl):
+            raise ValueError('Provider redirects are not allowed')
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
+    endpoint = config['endpoint']
+    params={config['url_parameter']:url}
+    if config['method']=='GET':endpoint+='?'+urllib.parse.urlencode(params)
     errors = []
 
     for index, key in enumerate(available, 1):
         label = f'key {index}/{len(available)} ({mask_key(key)})'
         req = urllib.request.Request(
             endpoint,
+            data=json.dumps(params).encode() if config['method']=='POST' else None,
             headers={
                 'x-rapidapi-key': key,
-                'x-rapidapi-host': RAPIDAPI_HOST,
+                'x-rapidapi-host': urllib.parse.urlsplit(config['endpoint']).hostname,
+                'Content-Type':'application/json',
                 'Accept': 'application/json',
                 'User-Agent': http.UA,
             },
@@ -148,11 +161,7 @@ def fetch_post(url, keys, state, timeout=30):
                 print('ZEDPROFILE ' + msg, flush=True)
                 errors.append(msg)
                 continue
-            media = data.get('media')
-            if not isinstance(media, list) or not media:
-                detail = data.get('message') or data.get('error') or 'no media returned'
-                raise ValueError(f'RapidAPI returned no media ({detail})')
-            return data
+            return normalize(data,config)
         except urllib.error.HTTPError as exc:
             body = ''
             try:
@@ -203,7 +212,7 @@ def download(spec):
 
     print('ZEDENGINE rapidapi', flush=True)
     print('ZEDPROFILE Resolving Instagram media via RapidAPI.', flush=True)
-    payload = fetch_post(spec['url'], keys, state, timeout=timeout)
+    payload = fetch_post(spec['url'], keys, state, timeout=timeout,provider=settings.get('instagram_rapidapi_provider'))
 
     owner = ''
     if isinstance(payload.get('owner'), dict):
@@ -230,6 +239,8 @@ def download(spec):
         candidate = http.inspect(client, item['url'], None, timeout)
         if candidate['kind'] not in ('video', 'image'):
             raise ValueError(f'RapidAPI media URL returned {candidate["kind"]} instead of image/video')
+        if item.get('is_video') and candidate['kind']!='video':
+            raise ValueError('Provider returned an image for a video; refusing thumbnail substitution')
         if spec.get('images_only') and candidate['kind'] != 'image':
             continue
         path = http.transfer(client, candidate, stage, key_name, rate_kib, timeout, identity=f'rapidapi-{key_name}')

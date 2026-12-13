@@ -28,7 +28,7 @@ def backup(desk,job,options):
         if scope in ('system','both'):
             with desk.lock,sqlite3.connect(snapshot) as conn:desk.db.backup(conn)
             snapshot.chmod(0o600)
-        if scope in ('ssd','both'):desk.destination('',reserve=False)
+        if scope in ('ssd','both','selected'):desk.destination('',reserve=False)
         sink=desk.tasks.process(job,args,stdin=subprocess.PIPE,stdout=subprocess.DEVNULL,stderr=subprocess.PIPE)
         def log():
             for line in sink.stderr:
@@ -68,9 +68,16 @@ def backup(desk,job,options):
                     if p.name in ('desk.sqlite3','desk.sqlite3-wal','desk.sqlite3-shm') or p.name.startswith(('video-','profile-','gallery-')):continue
                     if p.suffix in ('.txt','.json','.conf') or 'cookies' in rel.parts:add(tar,p,'system/state/'+rel.as_posix())
                 config=json.dumps(desk.config).encode();info=tarfile.TarInfo('system/config.json');info.size=len(config);info.mode=0o600;tar.addfile(info,io.BytesIO(config))
-            if scope in ('ssd','both'):
+            if scope in ('ssd','both','selected'):
                 from storage_tools import visible_files
-                for p in visible_files(desk.root):add(tar,p,'ssd/'+p.relative_to(desk.root).as_posix())
+                roots=[desk.destination(item,reserve=False) for item in options.get('selected',[])] if scope=='selected' else [desk.root]
+                included=[]
+                for selected_root in sorted(set(roots),key=lambda p:len(p.parts)):
+                    if any(selected_root.is_relative_to(parent) for parent in included):continue
+                    included.append(selected_root)
+                    for p in ([selected_root] if selected_root.is_file() else visible_files(selected_root)):
+                        desk.destination(p.relative_to(desk.root).as_posix(),reserve=False)
+                        add(tar,p,'ssd/'+p.relative_to(desk.root).as_posix())
         sink.stdin.close();desk.tasks.wait(job,sink);success=True
         desk.write('INSERT INTO backups(remote,path,created,owner) VALUES(?,?,?,?)',(name,target,time.time(),appid))
         cutoff=time.time()-int(options['days'])*86400

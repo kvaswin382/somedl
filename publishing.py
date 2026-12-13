@@ -89,7 +89,10 @@ def _publish(desk, job, stage, destination):
         desk.write('INSERT INTO published(job,source,target,signature,complete) VALUES (?,?,?,?,0)',
                    (jid,source.name,target.name,fingerprint(source)))
         finish(desk,{'job':jid,'source':source.name,'target':target.name,'signature':fingerprint(source)},stage,destination)
-    if not desk.rows('SELECT source FROM published WHERE job=? AND complete=1',(jid,)):
+    saved=desk.rows('SELECT target FROM published WHERE job=? AND complete=1',(jid,))
+    if saved and not all((destination/r['target']).is_file() and not (destination/r['target']).is_symlink() and (destination/r['target']).stat().st_size>0 for r in saved):
+        raise ValueError('Previously published files are missing from the destination. Retry as a fresh download.')
+    if not saved:
         raise ValueError('No downloadable media files were produced. Check the link and website cookies.')
 
 def finish(desk,row,stage,destination):
@@ -101,7 +104,7 @@ def finish(desk,row,stage,destination):
             raise ValueError('A reserved output file changed; publication stopped to preserve it')
         os.replace(source,target)
     elif not target.is_file() or target.is_symlink() or fingerprint(target)!=row['signature']:
-        raise ValueError('A published output file is missing or changed; inspect the SSD before retrying')
+        raise ValueError('A published output file is missing or changed; inspect storage before retrying')
     # Persist completion time separately from the source website's original mtime.
     stat=target.stat();folder=destination.relative_to(desk.root).as_posix()
     if folder=='.':folder=''

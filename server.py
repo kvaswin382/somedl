@@ -380,6 +380,9 @@ class Desk:
             self.db.execute('UPDATE jobs SET ' + ','.join(k + '=?' for k in fields) + ' WHERE id=?', (*fields.values(), jid))
             self.db.commit()
 
+    def next_position(self):
+        return max(now(),self.db.execute("SELECT coalesce(max(position),0)+1 FROM jobs").fetchone()[0])
+
     def add_jobs(self, data):
         from url_input import clean
         original=data.get('urls',[])
@@ -430,8 +433,8 @@ class Desk:
                 key=url_key(url)
                 if key in existing:continue
                 existing.add(key);pending.append((url,kind))
-            if len(self.rows('SELECT id FROM jobs WHERE remove_requested=0'))+len(pending)>1000:
-                raise APIError('History is full (1,000 jobs). Clear finished history first.')
+            if len(self.rows('SELECT id FROM jobs WHERE remove_requested=0'))+len(pending)>10000:
+                raise APIError('History is full (10,000 jobs). Clear finished history first.')
             for url,kind in pending:
                 jid = secrets.token_hex(6)
                 prefs = self.platform_settings()[platforms.platform_for(url)]
@@ -440,7 +443,7 @@ class Desk:
                 self.db.execute('''INSERT INTO jobs(id,url,kind,folder,name,subdir,quality,playlist,subtitles,cookie_profile,status,created,updated,position,layout)
                                  VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,2)''',
                     (jid, url, kind, folder, name or urllib.parse.urlsplit(url).hostname, subdir, selected_quality,
-                     int(bool(data.get('playlist') or (quality=='platform' and prefs.get('playlist')))), int(bool(data.get('subtitles') or (quality=='platform' and prefs.get('subtitles')))), cookie, 'queued', now(), now(), now()))
+                     int(bool(data.get('playlist') or (quality=='platform' and prefs.get('playlist')))), int(bool(data.get('subtitles') or (quality=='platform' and prefs.get('subtitles')))), cookie, 'queued', now(), now(), self.next_position()))
                 self.db.execute('UPDATE jobs SET queue_lane=? WHERE id=?',(kind if kind in ('instagram','threads') else 'base',jid))
                 selected_container=prefs.get('container','auto') if container=='platform' else container
                 self.db.execute('UPDATE jobs SET container=?,filename=?,browser_fallback=? WHERE id=?',(selected_container,custom,int(data.get('browser_fallback',True) is True),jid))
@@ -469,10 +472,10 @@ class Desk:
         with self.lock:
             if self.db.execute("SELECT id FROM jobs WHERE url=? AND profile_mode=? AND images_only=? AND remove_requested=0 AND status IN ('queued','running','retry','paused','blocked')",(url,mode,int(images_only))).fetchone():
                 raise APIError('This profile and selection are already in the queue')
-            if self.db.execute('SELECT count(*) FROM jobs').fetchone()[0]>=1000:raise APIError('History is full. Clear finished jobs first.')
+            if self.db.execute('SELECT count(*) FROM jobs').fetchone()[0]>=10000:raise APIError('History is full. Clear finished jobs first.')
             jid=secrets.token_hex(6)
             self.db.execute("""INSERT INTO jobs(id,url,kind,folder,name,subdir,quality,playlist,subtitles,cookie_profile,status,created,updated,position,layout,profile_mode,profile_username,scroll_limit)
-                VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,2,?,?,?)""",(jid,url,engine_for(url),folder,platform.title()+' / '+username,subdir,'best',0,0,platform,'queued',now(),now(),now(),mode,username,limit))
+                VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,2,?,?,?)""",(jid,url,engine_for(url),folder,platform.title()+' / '+username,subdir,'best',0,0,platform,'queued',now(),now(),self.next_position(),mode,username,limit))
             self.db.execute('UPDATE jobs SET images_only=?,queue_lane=? WHERE id=?',(int(images_only),'instagram' if platform=='instagram' else 'base',jid))
             self.db.commit()
         return {'id':jid,'destination':'/'.join(x for x in ('Zedair',folder,subdir) if x)}
@@ -689,7 +692,7 @@ class Desk:
             rapidapi_first = (
                 key == 'instagram'
                 and not job.get('profile_mode')
-                and settings.get('instagram_rapidapi_mode') == 'first'
+                and settings.get('instagram_rapidapi_mode') == 'fallback'
                 and bool(settings.get('instagram_rapidapi_keys', '').strip())
             )
             if key=='instagram' and prefs['require_cookies'] and not rapidapi_first:
@@ -1004,15 +1007,15 @@ class Desk:
         return live
 
     def snapshot(self):
-        jobs = self.rows("SELECT * FROM jobs WHERE remove_requested=0 ORDER BY CASE WHEN status='running' THEN 0 WHEN status IN ('queued','retry','blocked','paused') THEN 1 ELSE 2 END, CASE WHEN status IN ('queued','retry','blocked','paused') THEN position ELSE -created END LIMIT 1000")
+        jobs = self.rows("SELECT * FROM jobs WHERE remove_requested=0 ORDER BY CASE WHEN status='running' THEN 0 WHEN status IN ('queued','retry','blocked','paused') THEN 1 ELSE 2 END, CASE WHEN status IN ('queued','retry','blocked','paused') THEN position ELSE -created END LIMIT 10000")
         for job in jobs:
             job.update(self.live_progress(job['id']))
             job.pop('last_error', None)
         return {'threads_policy':{'next_start':self.get_setting('threads_next_start',0),'review':self.get_setting('threads_review_required',False),'cooldown_until':self.get_setting('threads_cooldown_until',0)},'instagram_policy':{'review':self.get_setting('instagram_review_required',False),'cooldown_until':self.get_setting('instagram_cooldown_until',0),'next_start':self.get_setting('instagram_next_start',0)},'queue_resource_notice':self.queue_resource_notice,'storage': self.storage(), 'jobs': jobs, 'torrents': self.torrents,
-                'torrent_error': self.torrent_error, 'telegram_result':self.get_setting('telegram_last_result',{}), 'settings_schema':engine_settings.schema(), 'settings': {**self.settings(),'telegram_bot_token':'','telegram_token_set':bool(self.get_setting('telegram_bot_token',''))}, 'speedtest': self.speedtest.snapshot(),
+                'torrent_error': self.torrent_error, 'telegram_result':self.get_setting('telegram_last_result',{}), 'settings_schema':engine_settings.schema(), 'settings': {**self.settings(),'instagram_rapidapi_keys':'','instagram_rapidapi_key_count':len(self.get_setting('instagram_rapidapi_keys','').split()),'telegram_bot_token':'','telegram_token_set':bool(self.get_setting('telegram_bot_token',''))}, 'speedtest': self.speedtest.snapshot(),
                 'cookies': {s: (self.state / ('cookies-' + s + '.txt')).exists() for s in COOKIE_SLOTS},
                 'platforms': self.platform_settings(), 'cookie_status': {s: platforms.cookie_status(self.state,s) for s in COOKIE_SLOTS},
-                'engine_versions':self.engine_versions,'uptime': int(now()-self.started), 'version': '2.4.9', 'tools': {'facebook_browser': profiles.browser_ready(), 'local_url': 'http://zed.local', 'local_enabled': Path('/etc/zedair/local-address-enabled').exists()}, 'session_days': DAYS}
+                'engine_versions':self.engine_versions,'uptime': int(now()-self.started), 'version': '2.4.10', 'tools': {'facebook_browser': profiles.browser_ready(), 'local_url': 'http://zed.local', 'local_enabled': Path('/etc/zedair/local-address-enabled').exists()}, 'session_days': DAYS}
 
     def add_stories(self,data):
         from instagram_story import target
@@ -1022,10 +1025,10 @@ class Desk:
         folder=safe_relative(data.get('folder',''))
         with self.lock:
             if self.rows("SELECT id FROM jobs WHERE url=? AND status IN ('queued','running','paused','retry','blocked')",(url,)):raise APIError('This story/highlight collection is already queued')
-            if len(self.rows('SELECT id FROM jobs'))>=1000:raise APIError('History is full; clear finished history')
+            if len(self.rows('SELECT id FROM jobs'))>=10000:raise APIError('History is full; clear finished history')
             jid=secrets.token_hex(6);subdir='' if folder else ('Instagram/'+owner if owner else 'Instagram')
             self.db.execute("""INSERT INTO jobs(id,url,kind,folder,name,subdir,quality,playlist,subtitles,cookie_profile,status,created,updated,position,layout,profile_mode,profile_username)
-                VALUES(?,?,?,?,?,?,'best',0,0,'instagram','queued',?,?,?,2,?,?)""",(jid,url,'instagram',folder,'Instagram '+mode,subdir,now(),now(),now(),mode,owner))
+                VALUES(?,?,?,?,?,?,'best',0,0,'instagram','queued',?,?,?,2,?,?)""",(jid,url,'instagram',folder,'Instagram '+mode,subdir,now(),now(),self.next_position(),mode,owner))
             self.db.execute("UPDATE jobs SET queue_lane='instagram' WHERE id=?",(jid,));self.db.commit()
         return {'id':jid,'destination':'Zedair/'+(folder or ('Instagram/'+(owner or '<resolved owner>')))}
 
@@ -1292,7 +1295,7 @@ class Handler(BaseHTTPRequestHandler):
             self.reply({'tasks':d.tasks.public(query.get('id',[None])[0])})
         elif p.path == '/api/activity':
             before=int(query.get('before',['9223372036854775807'])[0])
-            self.reply({'entries':d.rows('SELECT * FROM activity WHERE id<? ORDER BY id DESC LIMIT 200',(before,))})
+            self.reply({'entries':d.rows('SELECT * FROM activity WHERE id<? ORDER BY id DESC LIMIT 30',(before,))})
         elif p.path == '/api/processes':
             from activities import processes
             self.reply({'processes':processes(d)})
@@ -1681,6 +1684,8 @@ class Handler(BaseHTTPRequestHandler):
                 values[key]=value
             # Blank masked token means preserve; explicit clear is a separate flag.
             if values.get('telegram_bot_token')=='':values.pop('telegram_bot_token')
+            if values.get('instagram_rapidapi_keys')=='':values.pop('instagram_rapidapi_keys')
+            if data.get('clear_rapidapi_keys') is True:values['instagram_rapidapi_keys']=''
             if data.get('clear_telegram_token') is True:values['telegram_bot_token']=''
             for key,value in values.items():d.set_setting(key,value)
             if 'instagram_cooldown_minutes' in values:instagram_policy.reconcile_instagram_cooldown(d)

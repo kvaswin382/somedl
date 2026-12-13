@@ -76,10 +76,10 @@ function scheduleEditor(id){
 }
 scheduleEditor('backupSchedule');scheduleEditor('rebootSchedule');
 function cronValue(form){const [h,m]=form.time.value.split(':').map(Number),v=form.repeat.value;if(v==='custom')return form.cron.value.trim();if(!Number.isFinite(h)||!Number.isFinite(m))throw Error('Choose a valid time.');return `${m} ${h} ${['monthly','yearly'].includes(v)?form.day.value:'*'} ${v==='yearly'?form.month.value:'*'} ${v==='weekly'?form.weekday.value:'*'}`;}
-function backupValues(){const f=$('#backupForm');return {remote:f.remote.value,path:f.path.value,scope:f.scope.value,days:Number(f.days.value)};}
+function backupValues(){const f=$('#backupForm');return {remote:f.remote.value,path:f.path.value,scope:f.scope.value,selected:f.selected_paths.value.split('\n').map(p=>p.trim()).filter(Boolean),days:Number(f.days.value)};}
 let schedulesLoaded=false;
 async function loadSchedules(){
-  if(!schedulesLoaded){const r=await api('schedules');for(const kind of ['backup','reboot']){const f=$('#'+kind+'Form'),s=r[kind]||{};f.enabled.checked=!!s.enabled;if(s.cron){f.repeat.value='custom';f.cron.value=s.cron;f.repeat.onchange();}if(kind==='backup'){if(s.remote&&[...f.remote.options].some(o=>o.value===s.remote))f.remote.value=s.remote;f.path.value=s.path||'';f.scope.value=s.scope||'system';f.days.value=s.days||30;}}schedulesLoaded=true;$('#retentionLabel').textContent=$('#backupForm').days.value+' days';}
+  if(!schedulesLoaded){const r=await api('schedules');for(const kind of ['backup','reboot']){const f=$('#'+kind+'Form'),s=r[kind]||{};f.enabled.checked=!!s.enabled;if(s.cron){f.repeat.value='custom';f.cron.value=s.cron;f.repeat.onchange();}if(kind==='backup'){if(s.remote&&[...f.remote.options].some(o=>o.value===s.remote))f.remote.value=s.remote;f.path.value=s.path||'';f.scope.value=s.scope||'system';f.selected_paths.value=(s.selected||[]).join('\n');f.scope.onchange();f.days.value=s.days||30;}}schedulesLoaded=true;$('#retentionLabel').textContent=$('#backupForm').days.value+' days';}
   const r=await api('system/control');$('#systemControlResult').textContent=r.detail||'';
 }
 $('#backupForm').days.oninput=e=>$('#retentionLabel').textContent=e.target.value+' days';
@@ -153,7 +153,7 @@ $('#uploadFiles').onchange=e=>action(async()=>{
           const result=await uploadChunk(id,offset,blob,loaded=>update(offset+loaded));
           offset=result.offset;update(offset);
         }
-        label.textContent='Saving to SSD…';
+        label.textContent='Saving to Storage…';
         await api('files/upload',{action:'finish',id});bar.value=100;
         label.textContent='Uploaded'+(file.size?' · '+bytes(file.size/Math.max(.001,(performance.now()-started)/1000))+'/s average':'');
       }catch(error){label.textContent=error.message;if(id)try{await api('files/upload',{action:'cancel',id});}catch{}}
@@ -166,7 +166,7 @@ async function loadProcesses(){
   $('#processList').innerHTML='<div class="table-scroll"><table><thead><tr><th>Process</th><th>PID</th><th>RAM</th><th>CPU</th><th></th></tr></thead><tbody>'+r.processes.map(p=>`<tr><td>${E(p.name)}</td><td>${p.pid}</td><td>${bytes(p.ram)}</td><td>${p.cpu}%</td><td>${p.worker?`<button class="secondary compact" data-stop-task="${E(p.worker)}" data-kind="${E(p.kind)}">Stop safely</button>`:''}</td></tr>`).join('')+'</tbody></table></div><p class="hint">CPU per core · only Zedair workers can be stopped.</p>';
 }
 $('#showProcesses').onchange=()=>{$('#processList').hidden=!$('#showProcesses').checked;if($('#showProcesses').checked)action(loadProcesses);};
-async function loadActivity(older=false){const r=await api('activity'+(older&&activityBefore?'?before='+activityBefore:''));if(!older)$('#activityList').innerHTML='';$('#activityList').insertAdjacentHTML('beforeend',r.entries.map(e=>`<article class="activity-row"><time>${appDate(e.time)}</time><strong>${E(e.event)}</strong><p>${E(e.detail)}</p></article>`).join(''));if(r.entries.length)activityBefore=r.entries.at(-1).id;$('#olderActivity').disabled=r.entries.length<200;}
+async function loadActivity(older=false){const r=await api('activity'+(older&&activityBefore?'?before='+activityBefore:''));if(!older)$('#activityList').innerHTML='';$('#activityList').insertAdjacentHTML('beforeend',r.entries.map(e=>`<details class="activity-row"><summary><time>${appDate(e.time)}</time><strong>${E(e.event)}</strong></summary><p>${E(e.detail)}</p></details>`).join(''));if(r.entries.length)activityBefore=r.entries.at(-1).id;$('#olderActivity').disabled=r.entries.length<30;}
 $('#refreshActivity').onclick=()=>action(()=>loadActivity());$('#olderActivity').onclick=()=>action(()=>loadActivity(true));
 $('#clearActivity').onclick=()=>action(async()=>{if(!await uiMessage('Clear the activity journal?',{danger:true}))return;await api('activity/clear',{confirm:true});await loadActivity();});
 document.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;action(async()=>{
@@ -213,3 +213,14 @@ async function loadPlugins(){const r=await api('plugins',{action:'list'});$('#pl
 $('#loadPlugins').onclick=()=>action(loadPlugins);
 $('#uploadPlugin').onclick=()=>action(async()=>{const file=$('#pluginFile').files[0];if(!file||!file.name.endsWith('.py')||file.size>524288)throw Error('Choose a .py file up to 512 KiB');await api('plugins',{action:'upload',name:file.name,source:await file.text(),domains:$('#pluginDomains').value});$('#pluginFile').value='';await loadPlugins();toast('Plugin uploaded · disabled.');});
 document.addEventListener('click',event=>{const button=event.target.closest('[data-plugin]');if(!button)return;action(async()=>{const data={id:button.dataset.plugin,action:'update'};if(button.hasAttribute('data-plugin-delete')){if(!await uiMessage('Remove this plugin? Running jobs keep their current copy.',{title:'Remove plugin',accept:'Remove',danger:true}))return;data.action='delete';data.confirm=true;}else if(button.hasAttribute('data-plugin-domains')){const value=await uiMessage('Allowed domains, separated by commas. Leave empty for all sites.',{title:'Plugin domains',input:true,allowEmpty:true,value:button.dataset.pluginDomains,accept:'Save'});if(value===null)return;data.domains=value;}else{data.enabled=button.dataset.pluginEnabled==='true';if(data.enabled&&!await uiMessage('Enable this trusted Python plugin? It can run code with the same access as Zedair. Domain rules are not a sandbox.',{title:'Enable plugin',accept:'Enable'}))return;}await api('plugins',data);await loadPlugins();});});
+
+$('#backupForm').scope.onchange=()=>{$('#backupSelection').hidden=$('#backupForm').scope.value!=='selected';};
+
+let backupPickPath='';
+async function browseBackup(path=''){
+ backupPickPath=path;const r=await api('folders?path='+encodeURIComponent(path)+'&sort=name&order=asc');
+ const box=$('#backupPicker');box.hidden=false;
+ box.innerHTML=`<p>${E('Zedair/'+path)}</p><button type="button" class="secondary compact" data-backup-open="${E(parent(path))}">Up</button>`+r.entries.map(e=>{const p=join(path,e.name);return `<div class="backup-pick-row"><button type="button" class="secondary compact" data-backup-add="${E(p)}">Select</button> ${e.directory?`<button type="button" class="secondary compact" data-backup-open="${E(p)}">${E(e.name)}/</button>`:`<span>${E(e.name)}</span>`}</div>`;}).join('');
+}
+$('#backupPick').onclick=()=>action(()=>browseBackup(backupPickPath));
+document.addEventListener('click',event=>{const b=event.target.closest('[data-backup-open],[data-backup-add]');if(!b)return;if(b.hasAttribute('data-backup-open'))action(()=>browseBackup(b.dataset.backupOpen));else{const f=$('#backupForm').selected_paths;f.value=[...new Set([...f.value.split(/\r?\n/).filter(Boolean),b.dataset.backupAdd])].join('\n');}});

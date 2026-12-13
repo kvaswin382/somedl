@@ -135,7 +135,7 @@ def test_end_to_end_rotation_and_modes():
         }
 
         try:
-            with patch.object(rapidapi, 'RAPIDAPI_URL', base + '/get-post'), \
+            with patch('rapidapi_config.checked', return_value={**__import__('rapidapi_config').DEFAULT, 'endpoint': base + '/get-post'}), \
                  patch('download_http.validate_url', side_effect=validate):
 
                 # 1. Mode 'off': must NOT call RapidAPI even if gallery-dl and browser fail.
@@ -197,21 +197,6 @@ def test_end_to_end_rotation_and_modes():
                 assert not list(dest_cool.glob('*.mp4'))
                 assert (dest_cool / 'DMB1tfjPjV8_01.png').is_file()
 
-                # 4. Mode 'first': skips gallery-dl completely when RapidAPI succeeds.
-                dest_first = root / 'dest_first'
-                dest_first.mkdir()
-                with patch.object(fallback, 'execute', side_effect=AssertionError('gallery-dl must not run when RapidAPI first succeeds')):
-                    rc = fallback.run({
-                        **base_spec,
-                        'dest': str(dest_first),
-                        'settings': {
-                            'instagram_rapidapi_mode': 'first',
-                            'instagram_rapidapi_keys': keys_str,
-                        },
-                    })
-                assert rc == 0
-                assert (dest_first / 'DMB1tfjPjV8_01.mp4').is_file()
-
                 # 5. All keys exhausted: fails cleanly without leaking keys.
                 fail_all['value'] = True
                 dest_exhaust = root / 'dest_exhaust'
@@ -240,3 +225,8 @@ if __name__ == '__main__':
     test_url_eligibility_and_redaction()
     test_end_to_end_rotation_and_modes()
     print('PASS: Instagram RapidAPI settings, rotation, cooldowns, redaction, and fallback modes verified.')
+
+
+def load_tests(loader, tests, pattern):
+    import unittest
+    return unittest.TestSuite(unittest.FunctionTestCase(value) for name,value in sorted(globals().items()) if name.startswith("test_") and callable(value))

@@ -224,6 +224,13 @@ def capture(url,jar,state,quality='best',settings=None,dest=None):
                             if rate_limited[0]:raise ValueError(f'HTTP 429 Too Many Requests: Threads cooldown required. Retry-After: {retry_after[0]}')
                             if (urlsplit(page.url).hostname or '') in ('threads.com','www.threads.com','threads.net','www.threads.net'):
                                 post=re.search(r'/(?:post|t)/([\w-]+)',urlsplit(page.url).path)
+                                if not post:
+                                    canonical=page.locator('link[rel=canonical],meta[property="og:url"]').evaluate_all('(els)=>els.map(e=>e.href||e.content)')
+                                    for link in canonical:
+                                        parsed=urlsplit(link)
+                                        if parsed.hostname in ('threads.com','www.threads.com','threads.net','www.threads.net'):
+                                            post=re.search(r'/(?:post|t)/([\w-]+)',parsed.path)
+                                            if post:break
                                 if post:
                                     try:
                                         from media import threads_media

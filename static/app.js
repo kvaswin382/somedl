@@ -31,7 +31,7 @@ function transferInfo(j){
   return `${bytes(j.speed)}/s · ETA ${known?eta(j.eta)+' · current file':'—'}`;
 }
 const appDate = n => new Date(n*1000).toLocaleString(undefined,{timeZone:state?.settings?.timezone||'Asia/Kolkata'});
-const labels = {running:'Downloading',queued:'Queued',retry:'Retry waiting',blocked:'Waiting for SSD',paused:'Paused',done:'Finished',error:'Needs attention',cancelled:'Cancelled'};
+const labels = {running:'Downloading',queued:'Queued',retry:'Retry waiting',blocked:'Waiting for Storage',paused:'Paused',done:'Finished',error:'Needs attention',cancelled:'Cancelled'};
 const symbols = {video:'↙',instagram:'▦',threads:'@'};
 const toastLabels={success:'Success',error:'Error',warning:'Warning',info:'Info'};
 let toastDialogs=[];
@@ -144,7 +144,7 @@ function renderOverview(){
   $('#statQueued').textContent=jobs.filter(j=>['queued','retry','blocked'].includes(j.status)).length;
   $('#statDone').textContent=jobs.filter(j=>j.status==='done').length;
   $('#statFree').textContent=s.storage.total?bytes(s.storage.free):'Offline';
-  $('#storageCaption').textContent=s.storage.total?`free of ${bytes(s.storage.total)} · Zedair/`:'SSD not mounted';
+  $('#storageCaption').textContent=s.storage.total?`free of ${bytes(s.storage.total)} · Zedair/`:'Storage not mounted';
   $('#diskFill').style.width=s.storage.total?100*(1-s.storage.free/s.storage.total)+'%':'0%';
   $('#storageAlert').hidden=s.storage.ready&&!s.settings.hold&&!s.queue_resource_notice;
   $('#storageAlert').textContent=s.settings.hold?'Queue is held. Active transfers are stopping; resume when you are ready.':s.storage.reason||s.queue_resource_notice||'';
@@ -193,7 +193,7 @@ function renderJobs(fast=false){
   visibleQueueIds=jobs.slice(queueOffset,queueOffset+queuePageSize).map(j=>j.id);
   const rowsHTML=jobs.slice(queueOffset,queueOffset+queuePageSize).map(j=>{
     const active=['queued','running','retry','blocked'].includes(j.status);
-    const info=j.profile_mode?`${j.items||0} files this job · ${j.profile_mode} · ${j.status==='running'?'total unknown':labels[j.status]||j.status}`:j.status==='running'?transferInfo(j):j.status==='retry'?`Retry in ${eta(Math.max(1,j.next_try-Date.now()/1000))}`:j.status==='done'?(j.remote?'On '+j.remote+':':'On the SSD'):`Attempt ${j.attempts} · ${engineName(j)}`;
+    const info=j.profile_mode?`${j.items||0} files this job · ${j.profile_mode} · ${j.status==='running'?'total unknown':labels[j.status]||j.status}`:j.status==='running'?transferInfo(j):j.status==='retry'?`Retry in ${eta(Math.max(1,j.next_try-Date.now()/1000))}`:j.status==='done'?(j.remote?'On '+j.remote+':':'On the Storage'):`Attempt ${j.attempts} · ${engineName(j)}`;
     const percent=Math.max(0,Math.min(100,Number(j.progress)||0));
     return `<article class="job" data-progress-job="${j.id}"><div class="queue-select-icon"><label class="queue-item-select"><input type="checkbox" data-select-job="${j.id}" aria-label="Select ${E(j.name)}"><span>Select</span></label><div class="source-icon ${E(j.kind)}"><img class="queue-favicon" src="/api/favicon?id=${j.id}" alt=""><span class="source-fallback" aria-hidden="true">${symbols[j.kind]||'↙'}</span></div></div><div class="job-info"><span class="job-title" title="${E(j.name)}">${E(j.name)}</span><div class="job-meta" title="${E(shortFolder(j))}">${E(shortFolder(j))}</div><span class="engine-badge">${E(engineName(j))}</span>${j.status==='error'?`<span class="attention-note">${E(j.detail)}</span>`:''}</div><div class="job-progress"><div class="job-state"><span class="pill ${E(j.status)}">${E(labels[j.status]||j.status)}</span><span>${j.status==='running'?(j.profile_mode?'Working…':percent.toFixed(1)+'%'):''}</span></div><div class="progress"><i style="width:${percent}%"></i></div><div class="job-speed">${E(info)}</div></div><div class="job-controls">${active?button('Ⅱ','Pause',`data-job="${j.id}" data-action="pause"`):j.status!=='done'?button('▶','Resume / retry',`data-job="${j.id}" data-action="retry"`):button('▤','Open destination',`data-job-folder="${E(join(j.folder,j.subdir))}"`)}${button('⋯','Details and log',`data-detail="${j.id}"`)}${button('×','Remove from queue',`data-job="${j.id}" data-action="remove"`)}</div></article>`;
   }).join('');
@@ -201,7 +201,7 @@ function renderJobs(fast=false){
 }
 function renderTorrents(){
   $('#torrentAlert').hidden=!state.torrent_error;$('#torrentAlert').textContent=state.torrent_error;
-  if(!state.torrents.length){$('#torrents').innerHTML=empty('⇄','No torrents yet.','Add a magnet link or upload a .torrent file. Files download directly into your chosen SSD folder.');return;}
+  if(!state.torrents.length){$('#torrents').innerHTML=empty('⇄','No torrents yet.','Add a magnet link or upload a .torrent file. Files download directly into your chosen Storage folder.');return;}
   const status=['Paused','Verify queued','Verifying','Queued','Downloading','Seed queued','Seeding'];
   $('#torrents').innerHTML=state.torrents.map(t=>`<article class="job torrent-job">${[4,6].includes(t.status)?'<span class="torrent-active-dot" title="Active: downloading or seeding" aria-label="Active torrent"></span>':''}<div class="source-icon torrent">⇄</div><div class="torrent-info"><div class="job-title">${E(t.name)}</div><div class="job-meta">${bytes(t.totalSize)} <b>·</b> Peers ${t.peersConnected||0} · ↓ ${t.peersSendingToUs||0} · ↑ ${t.peersGettingFromUs||0} <b>·</b> Ratio ${Number(t.uploadRatio||0).toFixed(2)}</div>${t.errorString?`<p class="form-error">${E(t.errorString)}</p>`:''}</div><div class="job-progress"><div class="job-state"><span class="pill ${t.status===4?'running':''}">${E(status[t.status]||'Waiting')}</span><span>${(100*t.percentDone).toFixed(1)}%</span></div><div class="progress"><i style="width:${100*t.percentDone}%"></i></div><div class="job-speed">↓ ${bytes(t.rateDownload)}/s · ↑ ${bytes(t.rateUpload)}/s</div></div><div class="job-controls">${button(t.status===0?'▶':'Ⅱ',t.status===0?'Resume':'Pause',`data-torrent="${E(t.hashString)}" data-action="${t.status===0?'resume':'pause'}"`)}${button('▤','Select files',`data-torrent-files="${E(t.hashString)}"`)}${button('×','Remove torrent, keep files',`data-torrent="${E(t.hashString)}" data-action="remove"`)}</div></article>`).join('');
 }
@@ -301,8 +301,9 @@ function renderSettings(){
   buildSettingControls();
   Object.entries(state.settings).forEach(([k,v])=>{const field=$(`[name="${k}"]`,$('#settingsForm'));if(field&&!savingSettings.has(k)&&field!==document.activeElement){if(field.type==='checkbox')field.checked=Boolean(v);else if(field.type==='range')setRange(field,v);else field.value=v;}});
   $('#telegramTokenStatus').textContent=state.settings.telegram_token_set?'Token saved · hidden':'No token saved';
-  const rapidKeys=(state.settings.instagram_rapidapi_keys||'').split(/\r?\n/).map(s=>s.trim()).filter(Boolean);
-  if($('#rapidApiKeyCount'))$('#rapidApiKeyCount').textContent=rapidKeys.length?`${rapidKeys.length} key(s) saved`:'No keys saved';
+  if(document.activeElement!==$('#rapidApiProvider'))$('#rapidApiProvider').value=JSON.stringify(state.settings.instagram_rapidapi_provider||{},null,2);
+  const rapidCount=state.settings.instagram_rapidapi_key_count||0;
+  if($('#rapidApiKeyCount'))$('#rapidApiKeyCount').textContent=rapidCount?`${rapidCount} key(s) saved`:'No keys saved';
   selectSettingsTab(settingsTab);renderPlatform();
 }
 function renderPlatform(){
@@ -339,7 +340,7 @@ async function showTorrentFiles(id){
   openDialog('detailDialog');
 }
 $('#authForm').addEventListener('submit',async event=>{event.preventDefault();const form=event.target;const button=$('button[type=submit]',form);button.disabled=true;$('#authError').textContent='';try{const data=Object.fromEntries(new FormData(form));await api(form.dataset.setup==='true'?'setup':'login',data);form.reset();await showAuth();}catch(error){$('#authError').textContent=error.message;if($('#auth').hidden&&!state)startDesk();}finally{button.disabled=false;}});
-$('#downloadForm').addEventListener('submit',event=>{event.preventDefault();action(async()=>{const form=event.target,data=Object.fromEntries(new FormData(form));data.urls=cleanLinks(data.urls);data.filename=form.filename.value.trim();data.folder_selected=form.folder_selected.checked;data.browser_fallback=form.browser_fallback.checked;data.playlist=form.playlist.checked;data.subtitles=form.subtitles.checked;const result=await api('jobs',data);const lanes=new Set(data.urls.map(url=>{const name=suggestedPlatform(url).toLowerCase();return ['instagram','threads'].includes(name)?name:'base';}));queueLane=lanes.size===1?[...lanes][0]:'base';filter='all';queueOffset=0;selectedJobs.clear();$('#searchJobs').value='';$$('[data-queue-lane]').forEach(b=>{b.classList.toggle('selected',b.dataset.queueLane===queueLane);b.setAttribute('aria-pressed',String(b.dataset.queueLane===queueLane));});$$('[data-filter]').forEach(b=>b.classList.toggle('selected',b.dataset.filter==='all'));closeDialog($('#downloadDialog'));form.urls.value='';updateLinkCount();toast(`${result.ids.length} download(s) queued${result.skipped?`; ${result.skipped} duplicate(s) skipped`:''}.`);await refresh();const addedIndex=state.jobs.filter(j=>(j.queue_lane||"base")===queueLane).findIndex(j=>result.ids.includes(j.id));if(addedIndex>=0){queueOffset=Math.floor(addedIndex/queuePageSize)*queuePageSize;renderJobs();}});});
+$('#downloadForm').addEventListener('submit',event=>{event.preventDefault();action(async()=>{const form=event.target,data=Object.fromEntries(new FormData(form));data.urls=cleanLinks(data.urls);data.filename=form.filename.value.trim();data.folder_selected=form.folder_selected.checked;data.browser_fallback=form.browser_fallback.checked;data.playlist=form.playlist.checked;data.subtitles=form.subtitles.checked;const result=await api('jobs',data);const lanes=new Set(data.urls.map(url=>{const name=suggestedPlatform(url).toLowerCase();return ['instagram','threads'].includes(name)?name:'base';}));queueLane=lanes.size===1?[...lanes][0]:'base';filter='all';queueOffset=0;selectedJobs.clear();$('#searchJobs').value='';$$('[data-queue-lane]').forEach(b=>{b.classList.toggle('selected',b.dataset.queueLane===queueLane);b.setAttribute('aria-pressed',String(b.dataset.queueLane===queueLane));});$$('[data-filter]').forEach(b=>b.classList.toggle('selected',b.dataset.filter==='all'));closeDialog($('#downloadDialog'));form.urls.value='';updateLinkCount();toast(`${result.ids.length} download(s) queued${result.skipped?`; ${result.skipped} duplicate(s) skipped`:''}.`);await refresh();});});
 let torrentBatchBusy=false;
 const torrentFileInput=$('#torrentForm [name=torrent]');
 torrentFileInput.onchange=()=>{
@@ -407,7 +408,7 @@ async function saveConnectionSettings({telegramOnly=false}={}){
   $('#telegramTokenStatus').textContent=state.settings.telegram_token_set?'Token saved · hidden':'No token saved';
 }
 $('#settingsForm').addEventListener('submit',event=>{event.preventDefault();action(async()=>{await saveConnectionSettings();toast('Connection settings saved.');await refresh();});});
-$('#saveRapidApiKeys')?.addEventListener('click',()=>action(async()=>{const value=$('#settingsForm').elements.instagram_rapidapi_keys.value;await api('settings',{instagram_rapidapi_keys:value});toast('RapidAPI keys saved.');await refresh();renderSettings();}));
+$('#saveRapidApiKeys')?.addEventListener('click',()=>action(async()=>{const value=$('#settingsForm').elements.instagram_rapidapi_keys.value;await api('settings',{instagram_rapidapi_keys:value});$('#settingsForm').elements.instagram_rapidapi_keys.value='';toast('RapidAPI keys saved.');await refresh();renderSettings();}));
 $('#passwordForm').addEventListener('submit',event=>{event.preventDefault();action(async()=>{await api('password',Object.fromEntries(new FormData(event.target)));event.target.reset();toast('Password changed. Sign in again on each device.');await showAuth();});});
 $('#folderCreate').addEventListener('submit',event=>{event.preventDefault();action(async()=>{const path=join(folderPath,event.target.elements.name.value.trim());await api('folders',{path});event.target.reset();folderPath=path;await loadFolders();});});
 $('#folderUp').onclick=()=>action(async()=>{folderPath=parent(folderPath);await loadFolders();});
@@ -421,7 +422,7 @@ $('#logoutBtn').onclick=()=>action(async()=>{await api('logout',{});await showAu
 $('#themeBtn').onclick=()=>{document.body.classList.toggle('dark');localStorage.setItem('zedair-theme',document.body.classList.contains('dark')?'dark':'light');};
 if(localStorage.getItem('zedair-theme')==='dark')document.body.classList.add('dark');
 $('#searchJobs').addEventListener('input',()=>{selectedJobs.clear();queueOffset=0;renderJobs();});
-$('#clearHistory').onclick=()=>action(async()=>{if(!await uiMessage('Clear completed and cancelled jobs from history? Downloaded files will stay on the SSD.'))return;await api('history/clear',{lane:queueLane});await refresh();});
+$('#clearHistory').onclick=()=>action(async()=>{if(!await uiMessage('Clear completed and cancelled jobs from history? Downloaded files will stay on the Storage.'))return;await api('history/clear',{lane:queueLane});await refresh();});
 $('#cookieFile').addEventListener('change',event=>action(async()=>{const file=event.target.files[0];if(!file)return;if(file.size>1024*1024)throw Error('Cookie file must be smaller than 1 MiB.');await api('cookies',{slot:cookieSlot,content:await file.text()});event.target.value='';await refresh();renderSettings();toast('Cookie file imported. It will be used by new download attempts.');}));
 document.addEventListener('click',event=>{
   const el=event.target.closest('button');if(!el)return;
@@ -433,7 +434,7 @@ document.addEventListener('click',event=>{
     if(el.dataset.settingsTab)selectSettingsTab(el.dataset.settingsTab);
     if(el.dataset.platform){selectedPlatform=el.dataset.platform;renderPlatform();}
     if(el.hasAttribute('data-open-platforms')){closeDialog($('#detailDialog'));settingsTab='platforms';await setPage('settings');}
-    if(el.dataset.deleteFile){if(!await uiMessage('Permanently delete Zedair/'+el.dataset.deleteFile+' from the SSD? This cannot be undone.'))return;await api('file/delete',{path:el.dataset.deleteFile,stamp:el.dataset.stamp,confirm:true});selectedFiles.delete(el.dataset.deleteFile);await loadFiles();toast('File deleted.');}
+    if(el.dataset.deleteFile){if(!await uiMessage('Permanently delete Zedair/'+el.dataset.deleteFile+' from the Storage? This cannot be undone.'))return;await api('file/delete',{path:el.dataset.deleteFile,stamp:el.dataset.stamp,confirm:true});selectedFiles.delete(el.dataset.deleteFile);await loadFiles();toast('File deleted.');}
     if(el.dataset.renameFolder)openOrganize('rename',[{path:el.dataset.renameFolder,stamp:el.dataset.stamp,directory:true}]);
     if(el.dataset.renameFile)openOrganize('rename',[{path:el.dataset.renameFile,stamp:el.dataset.stamp}]);
     if(el.dataset.previewFile)showPreview(el.dataset.previewFile,el.dataset.previewKind);
@@ -450,14 +451,14 @@ document.addEventListener('click',event=>{
     if(el.dataset.fileFolder!==undefined){await fileNavigate(el.dataset.fileFolder);}
     if(el.dataset.jobFolder!==undefined){$$('dialog[open]').forEach(closeDialog);filePath=el.dataset.jobFolder;await setPage('files');}
     if(el.dataset.detail)await showDetail(el.dataset.detail);
-    if(el.dataset.job){if(el.dataset.action==='remove'&&!await uiMessage('Remove this item from the queue? Its transfer will stop. Downloaded files stay on the SSD.',{title:'Remove download',accept:'Remove',danger:true}))return;await api('job/action',{id:el.dataset.job,action:el.dataset.action});if($('#detailDialog').open)closeDialog($('#detailDialog'));await refresh();}
+    if(el.dataset.job){if(el.dataset.action==='remove'&&!await uiMessage('Remove this item from the queue? Its transfer will stop. Downloaded files stay on the Storage.',{title:'Remove download',accept:'Remove',danger:true}))return;await api('job/action',{id:el.dataset.job,action:el.dataset.action});if($('#detailDialog').open)closeDialog($('#detailDialog'));await refresh();}
     if(el.id==='removeCompletedTorrents'){
       if(!await uiMessage('Remove completed, stopped torrents? Active torrents and downloaded files stay.',{title:'Remove completed torrents',accept:'Remove entries'}))return;
       el.disabled=true;el.textContent='Removing…';
       try{const result=await api('torrents/remove-completed',{confirm:true});toast(result.removed?`Removed ${result.removed} completed torrent entries. Files kept.`:'No eligible completed torrents to remove.');await refresh();}
       finally{el.disabled=false;el.textContent='Remove completed';}
     }
-    if(el.dataset.torrent){if(el.dataset.action==='remove'&&!await uiMessage('Remove this torrent from the queue? Downloaded files will stay on the SSD.'))return;await api('torrent/action',{id:el.dataset.torrent,action:el.dataset.action});toast('Torrent updated.');await refresh();}
+    if(el.dataset.torrent){if(el.dataset.action==='remove'&&!await uiMessage('Remove this torrent from the queue? Downloaded files will stay on the Storage.'))return;await api('torrent/action',{id:el.dataset.torrent,action:el.dataset.action});toast('Torrent updated.');await refresh();}
     if(el.dataset.torrentFiles)await showTorrentFiles(el.dataset.torrentFiles);
     if(el.dataset.cookie){cookieSlot=el.dataset.cookie;$('#cookieFile').click();}
     if(el.dataset.cookieDelete){if(!await uiMessage('Remove the saved '+platformNames[el.dataset.cookieDelete]+' session from this laptop?'))return;await api('cookies',{slot:el.dataset.cookieDelete,delete:true});await refresh();renderSettings();toast('Cookie file deleted.');}
@@ -562,7 +563,7 @@ async function renderSystem(){
     const data=await api('system');
     const gauge=(title,pct,detail,critical=90)=>{const known=Number.isFinite(pct),value=known?Math.max(0,Math.min(100,pct)):0;return `<article class="usage-card"><div class="usage-ring" role="img" aria-label="${E(title)}: ${known?value.toFixed(1)+' percent':'unavailable'}" data-level="${known?(value>=critical?'critical':value>=Math.min(70,critical-10)?'warning':'normal'):'unknown'}" style="--usage:${value}%"><strong>${known?Math.round(value)+'<small>%</small>':'—'}</strong></div><h3>${E(title)}</h3><p>${E(detail)}</p></article>`;};
     const size=d=>d?`${bytes(d.used)} / ${bytes(d.total)}`:'Unavailable';
-    $('#systemGauges').innerHTML=gauge('CPU',data.cpu_percent,data.cpu_percent===null?'Waiting for next sample':`${data.cores} logical cores · whole laptop`,state.settings.alert_cpu_percent)+gauge('RAM used',data.memory?.percent,data.memory?`${size(data.memory)} used\n${bytes(data.memory.available)} available (cache reclaimable)\n${bytes(data.memory.free)} free (unused)`:'Unavailable',state.settings.alert_ram_percent)+gauge('Swap',data.swap?.percent,data.swap?.total?size(data.swap):'No swap configured')+gauge('System disk',data.system_disk?.percent,size(data.system_disk),state.settings.alert_disk_percent)+gauge('External SSD',data.ssd?.percent,data.ssd?size(data.ssd):'SSD unavailable');
+    $('#systemGauges').innerHTML=gauge('CPU',data.cpu_percent,data.cpu_percent===null?'Waiting for next sample':`${data.cores} logical cores · whole laptop`,state.settings.alert_cpu_percent)+gauge('RAM used',data.memory?.percent,data.memory?`${size(data.memory)} used\n${bytes(data.memory.available)} available (cache reclaimable)\n${bytes(data.memory.free)} free (unused)`:'Unavailable',state.settings.alert_ram_percent)+gauge('Swap',data.swap?.percent,data.swap?.total?size(data.swap):'No swap configured')+gauge('System disk',data.system_disk?.percent,size(data.system_disk),state.settings.alert_disk_percent)+gauge('External Storage',data.ssd?.percent,data.ssd?size(data.ssd):'Storage unavailable');
     $('#systemDetails').innerHTML=`<div><span>Uptime</span><strong>${data.uptime_seconds===null?'Unavailable':Math.floor(data.uptime_seconds/86400)+'d '+Math.floor(data.uptime_seconds%86400/3600)+'h '+Math.floor(data.uptime_seconds%3600/60)+'m'}</strong></div><div><span>Load average · 1 / 5 / 15 min</span><strong>${data.load?.map(x=>x.toFixed(2)).join(' / ')||'Unavailable'}</strong></div><div><span>CPU temperature</span><strong>${data.temperature_c===null?'Sensor unavailable':data.temperature_c.toFixed(1)+' °C'}</strong></div><div><span>RAM available · includes reclaimable cache</span><strong>${data.memory?bytes(data.memory.available):'Unavailable'}</strong></div><div><span>RAM free · completely unused</span><strong>${Number.isFinite(data.memory?.free)?bytes(data.memory.free):'Unavailable'}</strong></div><div><span>RAM buffers/cache</span><strong>${Number.isFinite(data.memory?.buffers_cache)?bytes(data.memory.buffers_cache):'Unavailable'}</strong></div><p class="memory-explanation">Available includes reclaimable cache; Free is unused RAM.</p>`;
     if($('#showProcesses').checked)await loadProcesses();
     $('#systemUpdated').textContent='Updated '+appDate(data.sampled_at);$('#systemError').hidden=true;
@@ -659,8 +660,8 @@ async function loadUsage(){
   const period=$('#usagePeriod').value,r=await api('usage?period='+period);if($('#usagePeriod').value!==period)return;
   const peak=Math.max(1,...r.series.map(x=>Math.max(x.bytes,x.uploaded||0))),barWidth=600/r.series.length;
   const short=d=>period==='day'?d.slice(11)+':00':period==='year'?new Date(d+'-02').toLocaleString(undefined,{month:'short'}):d.slice(5);
-  const bars=r.series.map((p,i)=>{const height=140*p.bytes/peak,x=i*barWidth+3;return `<g><title>${E(p.label)} UTC: ↓ ${bytes(p.bytes)} · ↑ ${bytes(p.uploaded||0)}</title><rect class="usage-bar" x="${x}" y="${160-height}" width="${Math.max(1,(barWidth-6)/2)}" height="${Math.max(2,height)}" rx="3"/><rect class="usage-upload" x="${x+(barWidth-6)/2}" y="${160-140*(p.uploaded||0)/peak}" width="${Math.max(1,(barWidth-6)/2)}" height="${140*(p.uploaded||0)/peak}" rx="3"/>${i%Math.ceil(r.series.length/8)===0?`<text x="${x}" y="184">${E(short(p.label))}</text>`:''}</g>`;}).join('');
-  $('#usageReport').innerHTML=`<div class="usage-summary"><div><span>↓ Downloaded</span><strong>${bytes(r.total)}</strong></div><div><span class="upload-color">↑ Uploaded</span><strong>${bytes(r.uploaded||0)}</strong></div><div><span>Calendar period</span><strong class="usage-period">${E(r.since)} <small>UTC</small></strong></div></div><div class="usage-chart"><div class="chart-caption"><span>Blue: download · Amber: upload</span><span>Peak ${bytes(peak===1?0:peak)}</span></div><svg viewBox="0 0 600 200" role="img" aria-label="Recorded download payload by ${period==='day'?'hour':period==='year'?'month':'day'}"><line x1="0" y1="162" x2="600" y2="162"/>${bars}</svg></div><h3>By website</h3><div class="domain-list">${r.domains.map((x,i)=>`<div class="domain-row"><span class="domain-rank">${i+1}</span><div><div class="domain-label"><strong>${E(x.domain)}</strong><span>↓ ${bytes(x.bytes)} · ↑ ${bytes(x.uploaded||0)}</span></div><div class="domain-track"><i style="width:${100*x.bytes/Math.max(1,r.total)}%"></i></div></div></div>`).join('')||'<p class="hint empty-usage">No usage recorded for this period.</p>'}</div><p class="hint">${E(r.note)}</p>`;
+  const bars=r.series.map((p,i)=>{const height=140*p.bytes/peak,x=i*barWidth+3;return `<g><title>${E(p.label)} ${E(r.timezone)}: ↓ ${bytes(p.bytes)} · ↑ ${bytes(p.uploaded||0)}</title><rect class="usage-bar" x="${x}" y="${160-height}" width="${Math.max(1,(barWidth-6)/2)}" height="${Math.max(2,height)}" rx="3"/><rect class="usage-upload" x="${x+(barWidth-6)/2}" y="${160-140*(p.uploaded||0)/peak}" width="${Math.max(1,(barWidth-6)/2)}" height="${140*(p.uploaded||0)/peak}" rx="3"/>${i%Math.ceil(r.series.length/8)===0?`<text x="${x}" y="184">${E(short(p.label))}</text>`:''}</g>`;}).join('');
+  $('#usageReport').innerHTML=`<div class="usage-summary"><div><span>↓ Downloaded</span><strong>${bytes(r.total)}</strong></div><div><span class="upload-color">↑ Uploaded</span><strong>${bytes(r.uploaded||0)}</strong></div><div><span>Calendar period</span><strong class="usage-period">${E(r.since)} <small>${E(r.timezone)}</small></strong></div></div><div class="usage-chart"><div class="chart-caption"><span>Blue: download · Amber: upload</span><span>Peak ${bytes(peak===1?0:peak)}</span></div><svg viewBox="0 0 600 200" role="img" aria-label="Recorded download payload by ${period==='day'?'hour':period==='year'?'month':'day'}"><line x1="0" y1="162" x2="600" y2="162"/>${bars}</svg></div><h3>By website</h3><div class="domain-list">${r.domains.map((x,i)=>`<div class="domain-row"><span class="domain-rank">${i+1}</span><div><div class="domain-label"><strong>${E(x.domain)}</strong><span>↓ ${bytes(x.bytes)} · ↑ ${bytes(x.uploaded||0)}</span></div><div class="domain-track"><i style="width:${100*x.bytes/Math.max(1,r.total)}%"></i></div></div></div>`).join('')||'<p class="hint empty-usage">No usage recorded for this period.</p>'}</div><p class="hint">${E(r.note)}</p>`;
 }
 $('#usagePeriod').onchange=()=>action(loadUsage);
 let packageTimer;
@@ -709,7 +710,7 @@ for(const dialog of $$('dialog')){
 const settingGroups={
   transferControls:[
     ['simultaneous_downloads','Concurrent downloads','jobs','Browser downloads: one at a time.'],
-    ['reserve_gib','Keep SSD space free','GiB',''],
+    ['reserve_gib','Keep Storage space free','GiB',''],
     ['media_kib','Website speed limit','speed','Per download · 0 = unlimited.'],
     ['torrent_memory_mib','Torrent memory ceiling','MiB','Maximum, not reserved RAM.'],
     ['torrent_concurrency','Active torrent downloads','count',''],
@@ -771,3 +772,7 @@ function renderTelegramStatus(result){
 }
 
 $$("[data-queue-lane]").forEach(button=>button.onclick=()=>{queueLane=button.dataset.queueLane;selectedJobs.clear();queueOffset=0;$$("[data-queue-lane]").forEach(b=>{b.classList.toggle("selected",b===button);b.setAttribute("aria-pressed",String(b===button));});renderJobs();});
+
+$('#clearRapidApiKeys').onclick=()=>action(async()=>{if(!await uiMessage('Remove all saved RapidAPI keys?',{danger:true,accept:'Remove'}))return;await api('settings',{clear_rapidapi_keys:true});await refresh();renderSettings();});
+
+$('#saveRapidApiProvider').onclick=()=>action(async()=>{await api('settings',{instagram_rapidapi_provider:JSON.parse($('#rapidApiProvider').value||'{}')});toast('Provider saved');await refresh();});
