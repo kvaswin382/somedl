@@ -276,6 +276,21 @@ with sync_playwright() as pw:
             assert desk.get_setting('timezone')=='Europe/London'
             page.locator('#globalTimezone').select_option('Asia/Kolkata')
             page.wait_for_function("() => state.settings.timezone === 'Asia/Kolkata'")
+            page.locator('[data-settings-tab=platforms]').click()
+            for platform in ('instagram','youtube','facebook','reddit','x','threads','other'):
+                page.locator('[data-platform='+platform+']').click()
+                with page.expect_response(lambda r: '/api/platforms' in r.url and r.request.method=='POST') as saved:
+                    page.locator('#platformForm button[type=submit]').click()
+                assert saved.value.ok,platform
+                expect(page.locator('#toast')).to_contain_text('Platform defaults saved')
+            assert desk.platform_settings()['instagram']['videos']=='dash'
+            page.locator('[data-platform=instagram]').click()
+            desk.set_setting('instagram_review_required',True)
+            page.locator('#sessionForm [name=sessionid]').fill('replacement-fixture')
+            with page.expect_response(lambda r: '/api/cookies' in r.url and r.request.method=='POST') as saved:
+                page.locator('#sessionForm button[type=submit]').click()
+            assert saved.value.ok
+            assert not desk.get_setting('instagram_review_required')
             page.locator('[data-settings-tab=usage]').click()
             expect(page.locator('#usageReport svg')).to_be_visible()
             expect(page.locator('#usageReport')).to_contain_text('files.example.com')

@@ -20,7 +20,7 @@ def finish(desk,platform="instagram"):
 def failure(desk,category,error,platform="instagram"):
     prefix=platform+"_";label=platform.title()
     text=error.lower()
-    if category=='auth' or any(k in text for k in ('challenge_required','checkpoint_required','/challenge/','login_required','suspicious activity','consent_required')):
+    if category=='challenge' or explicit_challenge(text):
         desk.set_setting(prefix+'review_required',True);return label+' · account verification required.'
     if category=='rate_limit' or any(k in text for k in ('429','too many requests','please wait a few minutes','feedback_required')):
         delay=desk.get_setting(prefix+'cooldown_minutes',15)*60
@@ -66,3 +66,23 @@ def reconcile_instagram_cooldown(desk, migration=False):
         if migration:
             desk.write("DELETE FROM settings WHERE key='instagram_cooldown_hours'")
             desk.set_setting('instagram_cooldown_policy',3)
+
+
+def explicit_challenge(error):
+    return any(k in error.lower() for k in ('challenge_required','checkpoint_required','/challenge/','/checkpoint/','suspicious activity','consent_required','/accounts/suspended'))
+
+
+def session_replaced(desk,platform):
+    if platform in ('instagram','threads'):
+        desk.set_setting(platform+'_review_required',False)
+        # Keep pacing and server rate-limit waits. Failed jobs remain retryable.
+
+
+def migrate_auth_review(desk):
+    """Clear legacy login-error holds only when the last failure proves their cause."""
+    if desk.get_setting('social_auth_review_policy',0)==1:return
+    for platform in ('instagram','threads'):
+        rows=desk.rows("SELECT last_error,error_kind FROM jobs WHERE kind=? AND error_kind!='' ORDER BY updated DESC LIMIT 1",(platform,))
+        if rows and rows[0]['error_kind']=='auth' and not explicit_challenge(rows[0]['last_error'] or ''):
+            desk.set_setting(platform+'_review_required',False)
+    desk.set_setting('social_auth_review_policy',1)

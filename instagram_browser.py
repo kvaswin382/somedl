@@ -358,7 +358,7 @@ def _discover(spec,jar):
                         if restricted:raise ValueError(restricted[0])
                         if available_memory()<120*1024**2:raise ValueError('Instagram browser stopped because memory headroom fell below 120 MiB')
                         if re.search(r'/(accounts/login|challenge|checkpoint|accounts/suspended)',urlsplit(page.url).path):
-                            raise ValueError('Instagram requires login or account verification. Complete it in your own browser, then upload fresh cookies.')
+                            raise ValueError('Instagram authentication required: the browser was redirected to login.' if '/accounts/login' in urlsplit(page.url).path else 'Instagram challenge_required: the browser was redirected to a verification or suspended-account page.')
                         scripts=page.locator('script[type="application/json"],script[type="application/ld+json"]').evaluate_all('(els)=>{let n=0;return els.map(e=>e.textContent).filter(t=>t.length<4000000&&(n+=t.length)<8000000)}')
                         for script in scripts:
                             try:selection.ingest(json.loads(script))

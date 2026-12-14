@@ -479,7 +479,7 @@ startDesk();
 
 document.addEventListener('submit',event=>{
   if(event.target.id==='platformForm'){
-    event.preventDefault();action(async()=>{const form=event.target,p=state.platforms[selectedPlatform],values={};for(const [key,value] of Object.entries(p)){const input=form.elements[key];values[key]=typeof value==='boolean'?input.checked:typeof value==='number'?Number(input.value):input.value;}await api('platforms',{platform:selectedPlatform,values});await refresh();renderPlatform();toast('Platform defaults saved.');});
+    event.preventDefault();action(async()=>{const form=event.target,p=state.platforms[selectedPlatform],values={};for(const [key,value] of Object.entries(p)){const input=form.elements.namedItem(key);if(!input){values[key]=value;continue;}values[key]=typeof value==='boolean'?input.checked:typeof value==='number'?Number(input.value):input.value;}await api('platforms',{platform:selectedPlatform,values});await refresh();renderPlatform();toast('Platform defaults saved.');});
   }
   if(event.target.id==='sessionForm'){
     event.preventDefault();action(async()=>{const form=event.target;await api('cookies',{slot:selectedPlatform,fields:Object.fromEntries(new FormData(form))});form.reset();await refresh();renderPlatform();toast('Private session saved. Retry the affected download when ready.');});

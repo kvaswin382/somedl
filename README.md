@@ -1,6 +1,6 @@
 # Zedair Download Desk
 
-**v2.4.10** · A private download desk for Ubuntu/Debian, built for small hardware.
+**v2.4.11** · A private download desk for Ubuntu/Debian, built for small hardware.
 
 Download webpages, images, videos, HLS streams and torrents. Browse your files, use rclone remotes, and manage everything from your phone or laptop. Site restrictions and login challenges can still prevent downloads.
 
@@ -54,6 +54,7 @@ Use `http://LAPTOP-IP:8787/` if `http://zed.local` does not resolve. Never expos
 
 ## Changelog
 
+- **2.4.11:** fix platform settings saves; distinguish login failures from verification challenges; clear stale browser sessions and review holds when cookies are replaced.
 - **2.4.10:** timezone-aware custom usage dates, Yesterday and rolling 7/30-day presets; version-aware UI test; append new jobs in queue order; 10,000-item history; selected-file backups; configurable Instagram RapidAPI final fallback with protected keys; compact settings and activity log; configured-zone usage labels; validate published files before reporting success.
 - **2.4.9:** remove download batches; migrate existing entries into three independent queues; preserve paused items, history and files; keep separate random Instagram/Threads gaps; Instagram cooldown adjustable from 1–360 minutes (default 15), replacing old multi-hour waits.
 - **2.4.8:** starting or retrying a batch item clears its batch hold without starting paused siblings; recover previously stranded queued items; show storage blockers in the queue.

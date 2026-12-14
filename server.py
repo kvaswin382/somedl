@@ -863,6 +863,7 @@ class Desk:
         with self.lock:
             instagram_policy.reconcile_instagram_cooldown(self,migration=True)
             instagram_policy.migrate_threads_cooldown(self)
+            instagram_policy.migrate_auth_review(self)
             limit=self.enforce_media_limit()
             if self.get_setting('hold',False):return
             # Exiting and preparing workers still own their slots until cleanup.
@@ -1015,7 +1016,7 @@ class Desk:
                 'torrent_error': self.torrent_error, 'telegram_result':self.get_setting('telegram_last_result',{}), 'settings_schema':engine_settings.schema(), 'settings': {**self.settings(),'instagram_rapidapi_keys':'','instagram_rapidapi_key_count':len(self.get_setting('instagram_rapidapi_keys','').split()),'telegram_bot_token':'','telegram_token_set':bool(self.get_setting('telegram_bot_token',''))}, 'speedtest': self.speedtest.snapshot(),
                 'cookies': {s: (self.state / ('cookies-' + s + '.txt')).exists() for s in COOKIE_SLOTS},
                 'platforms': self.platform_settings(), 'cookie_status': {s: platforms.cookie_status(self.state,s) for s in COOKIE_SLOTS},
-                'engine_versions':self.engine_versions,'uptime': int(now()-self.started), 'version': '2.4.10', 'tools': {'facebook_browser': profiles.browser_ready(), 'local_url': 'http://zed.local', 'local_enabled': Path('/etc/zedair/local-address-enabled').exists()}, 'session_days': DAYS}
+                'engine_versions':self.engine_versions,'uptime': int(now()-self.started), 'version': '2.4.11', 'tools': {'facebook_browser': profiles.browser_ready(), 'local_url': 'http://zed.local', 'local_enabled': Path('/etc/zedair/local-address-enabled').exists()}, 'session_days': DAYS}
 
     def add_stories(self,data):
         from instagram_story import target
@@ -1759,9 +1760,10 @@ class Handler(BaseHTTPRequestHandler):
         elif path == '/api/cookies':
             with d.lock:
                 platforms.save_cookies(d.state,data.get('slot'),data)
-                if data.get('delete') is True:
-                    from web_session import forget
-                    forget(d.state,data.get('slot'))
+                from web_session import forget
+                forget(d.state,data.get('slot'))
+                if data.get('delete') is not True:
+                    instagram_policy.session_replaced(d,data.get('slot'))
         elif path == '/api/torrents':
             from torrent_add import add
             self.reply(add(d,data));return
