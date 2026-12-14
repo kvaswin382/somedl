@@ -11,6 +11,7 @@ from unittest.mock import patch
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 from playwright.sync_api import sync_playwright, BrowserContext
 import instagram_browser as ig
+from platforms import failure_kind
 
 try:
     with sync_playwright() as pw:
@@ -48,6 +49,8 @@ def fixture_route(context,pattern,handler,**kwargs):
             body='''<article><a href="/p/MixedDom/">Post</a><div style="display:flex"><img style="width:250px;height:250px" src="https://cdn.example/mixed.jpg"><video style="width:250px;height:250px" src="https://cdn.example/mixed.mp4"></video></div><div style="display:none"><video src="blob:hidden"></video></div></article>'''
         elif '/p/Login/' in url:
             body="<script>location.replace('/accounts/login/')</script>"
+        elif '/p/Challenge/' in url:
+            body="<script>location.replace('/challenge/fixture/')</script>"
         elif '/p/RateLimit/' in url:
             return route.fulfill(status=429,content_type='text/html',body='<p>Too many requests</p>')
         elif '/cookie-check' in url:
@@ -72,8 +75,13 @@ with tempfile.TemporaryDirectory() as root,patch.object(BrowserContext,'route',f
     items=ig.discover({**spec,'url':'https://www.instagram.com/p/MixedDom/'},jar)
     assert [i['url'] for i in items]==['https://cdn.example/mixed.jpg','https://cdn.example/mixed.mp4'],items
     try:ig.discover({**spec,'url':'https://www.instagram.com/p/Login/'},jar)
-    except ValueError as exc:assert 'verification' in str(exc),str(exc)
+    except ValueError as exc:
+        assert failure_kind(str(exc))[0]=='auth',str(exc)
+        assert 'verification' not in str(exc),str(exc)
     else:raise AssertionError('Login wall was accepted')
+    try:ig.discover({**spec,'url':'https://www.instagram.com/p/Challenge/'},jar)
+    except ValueError as exc:assert failure_kind(str(exc))[0]=='challenge',str(exc)
+    else:raise AssertionError('Verification challenge was accepted')
     try:ig.discover({**spec,'url':'https://www.instagram.com/p/RateLimit/'},jar)
     except ValueError as exc:assert '429' in str(exc),str(exc)
     else:raise AssertionError('Rate-limited page was accepted')
