@@ -303,6 +303,7 @@ function renderSettings(){
   $('#telegramTokenStatus').textContent=state.settings.telegram_token_set?'Token saved · hidden':'No token saved';
   if(document.activeElement!==$('#rapidApiProvider'))$('#rapidApiProvider').value=JSON.stringify(state.settings.instagram_rapidapi_provider||{},null,2);
   const rapidCount=state.settings.instagram_rapidapi_key_count||0;
+  if($('#rapidApiSavedKeys'))$('#rapidApiSavedKeys').innerHTML=(state.settings.instagram_rapidapi_saved_keys||[]).map((k,i)=>`<span>Key ${i+1} <code>${E(k)}</code></span>`).join('')||'<span>No saved API keys</span>';
   if($('#rapidApiKeyCount'))$('#rapidApiKeyCount').textContent=rapidCount?`${rapidCount} key(s) saved`:'No keys saved';
   selectSettingsTab(settingsTab);renderPlatform();
 }

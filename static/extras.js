@@ -166,7 +166,15 @@ async function loadProcesses(){
   $('#processList').innerHTML='<div class="table-scroll"><table><thead><tr><th>Process</th><th>PID</th><th>RAM</th><th>CPU</th><th></th></tr></thead><tbody>'+r.processes.map(p=>`<tr><td>${E(p.name)}</td><td>${p.pid}</td><td>${bytes(p.ram)}</td><td>${p.cpu}%</td><td>${p.worker?`<button class="secondary compact" data-stop-task="${E(p.worker)}" data-kind="${E(p.kind)}">Stop safely</button>`:''}</td></tr>`).join('')+'</tbody></table></div><p class="hint">CPU per core · only Zedair workers can be stopped.</p>';
 }
 $('#showProcesses').onchange=()=>{$('#processList').hidden=!$('#showProcesses').checked;if($('#showProcesses').checked)action(loadProcesses);};
-async function loadActivity(older=false){const r=await api('activity'+(older&&activityBefore?'?before='+activityBefore:''));if(!older)$('#activityList').innerHTML='';$('#activityList').insertAdjacentHTML('beforeend',r.entries.map(e=>`<details class="activity-row"><summary><time>${appDate(e.time)}</time><strong>${E(e.event)}</strong></summary><p>${E(e.detail)}</p></details>`).join(''));if(r.entries.length)activityBefore=r.entries.at(-1).id;$('#olderActivity').disabled=r.entries.length<30;}
+function activityTitle(event){const labels={'web /api/settings':'Settings updated','web /api/platforms':'Platform settings updated','web /api/plugins':'Plugin operation','download running':'Download started','download done':'Download completed','download error':'Download failed','download retry':'Download retry scheduled'};return labels[event]||event.replace(/^web \/api\//,'Action: ').replaceAll('/',' · ');}
+async function loadActivity(older=false){
+ const params=new URLSearchParams({q:$('#activityQuery').value.trim()});if(older&&activityBefore)params.set('before',activityBefore);
+ const r=await api('activity?'+params);if(!older){$('#activityList').innerHTML='';activityBefore=null;}
+ $('#activityList').insertAdjacentHTML('beforeend',r.entries.map(e=>{const level=/error|failed/i.test(e.event)?'error':/done|completed/i.test(e.event)?'success':'info';return `<details class="activity-entry"><summary><span class="activity-dot ${level}"></span><span class="activity-title">${E(activityTitle(e.event))}</span><time>${E(appDate(e.time))}</time><span class="activity-chevron">⌄</span></summary><pre>${E(e.detail||'No additional details.')}</pre></details>`;}).join(''));
+ if(!$('#activityList').children.length)$('#activityList').innerHTML='<p class="hint">No matching activity.</p>';
+ if(r.entries.length)activityBefore=r.entries.at(-1).id;$('#olderActivity').disabled=r.entries.length<30;
+}
+$('#activitySearch').onsubmit=e=>{e.preventDefault();action(()=>loadActivity());};
 $('#refreshActivity').onclick=()=>action(()=>loadActivity());$('#olderActivity').onclick=()=>action(()=>loadActivity(true));
 $('#clearActivity').onclick=()=>action(async()=>{if(!await uiMessage('Clear the activity journal?',{danger:true}))return;await api('activity/clear',{confirm:true});await loadActivity();});
 document.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;action(async()=>{

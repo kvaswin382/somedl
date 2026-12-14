@@ -1013,10 +1013,10 @@ class Desk:
             job.update(self.live_progress(job['id']))
             job.pop('last_error', None)
         return {'threads_policy':{'next_start':self.get_setting('threads_next_start',0),'review':self.get_setting('threads_review_required',False),'cooldown_until':self.get_setting('threads_cooldown_until',0)},'instagram_policy':{'review':self.get_setting('instagram_review_required',False),'cooldown_until':self.get_setting('instagram_cooldown_until',0),'next_start':self.get_setting('instagram_next_start',0)},'queue_resource_notice':self.queue_resource_notice,'storage': self.storage(), 'jobs': jobs, 'torrents': self.torrents,
-                'torrent_error': self.torrent_error, 'telegram_result':self.get_setting('telegram_last_result',{}), 'settings_schema':engine_settings.schema(), 'settings': {**self.settings(),'instagram_rapidapi_keys':'','instagram_rapidapi_key_count':len(self.get_setting('instagram_rapidapi_keys','').split()),'telegram_bot_token':'','telegram_token_set':bool(self.get_setting('telegram_bot_token',''))}, 'speedtest': self.speedtest.snapshot(),
+                'torrent_error': self.torrent_error, 'telegram_result':self.get_setting('telegram_last_result',{}), 'settings_schema':engine_settings.schema(), 'settings': {**self.settings(),'instagram_rapidapi_saved_keys':['••••'+k[-4:] if len(k)>4 else '••••' for k in self.get_setting('instagram_rapidapi_keys','').split()],'instagram_rapidapi_keys':'','instagram_rapidapi_key_count':len(self.get_setting('instagram_rapidapi_keys','').split()),'telegram_bot_token':'','telegram_token_set':bool(self.get_setting('telegram_bot_token',''))}, 'speedtest': self.speedtest.snapshot(),
                 'cookies': {s: (self.state / ('cookies-' + s + '.txt')).exists() for s in COOKIE_SLOTS},
                 'platforms': self.platform_settings(), 'cookie_status': {s: platforms.cookie_status(self.state,s) for s in COOKIE_SLOTS},
-                'engine_versions':self.engine_versions,'uptime': int(now()-self.started), 'version': '2.4.11', 'tools': {'facebook_browser': profiles.browser_ready(), 'local_url': 'http://zed.local', 'local_enabled': Path('/etc/zedair/local-address-enabled').exists()}, 'session_days': DAYS}
+                'engine_versions':self.engine_versions,'uptime': int(now()-self.started), 'version': '2.4.12', 'tools': {'facebook_browser': profiles.browser_ready(), 'local_url': 'http://zed.local', 'local_enabled': Path('/etc/zedair/local-address-enabled').exists()}, 'session_days': DAYS}
 
     def add_stories(self,data):
         from instagram_story import target
@@ -1296,7 +1296,8 @@ class Handler(BaseHTTPRequestHandler):
             self.reply({'tasks':d.tasks.public(query.get('id',[None])[0])})
         elif p.path == '/api/activity':
             before=int(query.get('before',['9223372036854775807'])[0])
-            self.reply({'entries':d.rows('SELECT * FROM activity WHERE id<? ORDER BY id DESC LIMIT 30',(before,))})
+            term=query.get('q',[''])[0][:120]
+            self.reply({'entries':d.rows('SELECT * FROM activity WHERE id<? AND (event LIKE ? OR detail LIKE ?) ORDER BY id DESC LIMIT 30',(before,'%'+term+'%','%'+term+'%'))})
         elif p.path == '/api/processes':
             from activities import processes
             self.reply({'processes':processes(d)})

@@ -428,7 +428,17 @@ with sync_playwright() as pw:
             expect(page.locator('#processList table')).to_be_visible()
             assert page.locator('#processList [data-stop-task]').count()==0
             page.locator('[data-settings-tab=activity]').click()
-            expect(page.locator('#activityList')).to_contain_text('web /api/')
+            expect(page.locator('#activityList .activity-entry').first).to_be_visible()
+            assert page.locator('#activityList .activity-title').first.evaluate('(e)=>getComputedStyle(e).fontWeight')=='500'
+            page.locator('#activityQuery').fill('no-such-fixture-event')
+            page.locator('#activitySearch button[type=submit]').click()
+            expect(page.locator('#activityList')).to_contain_text('No matching activity')
+            page.locator('#activityQuery').fill('')
+            page.locator('#refreshActivity').click()
+            expect(page.locator('#activityList .activity-entry').first).to_be_visible()
+            page.locator('#activityList summary').first.click()
+            expect(page.locator('#activityList .activity-entry[open] pre')).to_be_visible()
+            no_overflow(page);screenshot(page,'activity-redesign')
             pending_cloud=[]
             page.route('**/api/remotes',lambda route:pending_cloud.append(route))
             with page.expect_request('**/api/remotes'):

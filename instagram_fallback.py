@@ -63,11 +63,12 @@ def _rapidapi_ready(spec, settings):
 
 def _try_rapidapi(spec, reason):
     import instagram_rapidapi as rapidapi
+    spec.setdefault('_rapidapi_state',{})['attempted']=True
     print('ZEDPROFILE ' + reason + '. Trying Instagram RapidAPI fallback.', flush=True)
     return rapidapi.download(spec)
 
 
-def run(spec):
+def _run(spec):
     settings = {**DEFAULTS, **spec.get('settings', {})}
     spec = {**spec, 'settings': settings}
     rapidapi_mode, rapidapi_ok = _rapidapi_ready(spec, settings)
@@ -196,6 +197,20 @@ def run(spec):
             ) from rapid_exc
 
     raise ValueError(reason + '; primary details: ' + log[-2000:] + '; Instagram browser fallback: ' + diagnostic(browser_failure)) from browser_failure
+
+
+def run(spec):
+    state={};spec={**spec,'_rapidapi_state':state}
+    settings={**DEFAULTS,**spec.get('settings',{})}
+    mode,ready=_rapidapi_ready(spec,settings)
+    if mode!='fallback':print('ZEDPROFILE RapidAPI fallback disabled in settings.',flush=True)
+    elif not ready:print('ZEDPROFILE RapidAPI unavailable: requires saved keys and a direct post/reel URL; profile, story and highlight jobs are not supported by this provider.',flush=True)
+    try:return _run(spec)
+    except Exception as exc:
+        if mode=='fallback' and ready and not state.get('attempted'):
+            try:return _try_rapidapi(spec,'Instagram extraction setup failed: '+diagnostic(exc))
+            except Exception as api_error:raise ValueError('Instagram extraction: '+diagnostic(exc)+'; RapidAPI fallback: '+diagnostic(api_error)) from api_error
+        raise
 
 
 if __name__=='__main__':
