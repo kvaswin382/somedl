@@ -163,7 +163,7 @@ def build_command(job, dest, cookie, settings, state):
             '--no-simulate', '-f', fmt, '-P', str(dest), '-P', f'temp:{dest}',
             '-o', '%(title).120B [%(id)s].%(ext)s',
             '--postprocessor-args', 'ffmpeg:-threads 1',
-            '--downloader', 'm3u8:ffmpeg', '--hls-use-mpegts',
+            '--downloader', 'm3u8:ffmpeg', '--no-hls-use-mpegts' if key == 'youtube' else '--hls-use-mpegts',
             '--downloader-args', 'ffmpeg_i:-live_start_index 0',
             '--yes-playlist' if job['playlist'] else '--no-playlist',
             '--playlist-end', str(prefs.get('playlist_limit',settings['playlist_limit']))]

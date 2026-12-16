@@ -1,6 +1,6 @@
 # Zedair Download Desk
 
-**v2.4.14** · A private download desk for Ubuntu/Debian, built for small hardware.
+**v2.4.15** · A private download desk for Ubuntu/Debian, built for small hardware.
 
 Download webpages, images, videos, HLS streams and torrents. Browse your files, use rclone remotes, and manage everything from your phone or laptop. Site restrictions and login challenges can still prevent downloads.
 
@@ -54,6 +54,7 @@ Use `http://LAPTOP-IP:8787/` if `http://zed.local` does not resolve. Never expos
 
 ## Changelog
 
+- **2.4.15:** Fix YouTube VP9 HLS merge failures caused by forced MPEG-TS, repair affected retry intermediates, and align diagnostic-log links.
 - **2.4.14:** Retain bounded download diagnostics, including FFmpeg merge errors; download logs from Details and Activity. Activity now includes underlying failure details.
 - **2.4.13:** YouTube uses yt-dlp exclusively, including source refresh; retain extractor/postprocessing errors without entering browser fallback.
 - **2.4.12:** searchable compact activity view, masked saved API keys, and final API fallback for browser/session setup failures.

@@ -452,6 +452,19 @@ with sync_playwright() as pw:
             expect(page.locator('#activityList .activity-entry[open]')).to_contain_text('Invalid argument')
             expect(page.locator('#activityList .activity-entry[open] a[download]')).to_be_visible()
             no_overflow(page);screenshot(page,'activity-redesign')
+            original_viewport=page.viewport_size
+            for width in (390,1280):
+                page.set_viewport_size({'width':width,'height':850})
+                page.evaluate('(id)=>showDetail(id)',diagnostic_id)
+                expect(page.locator('#detailDialog .diagnostic-log-link')).to_be_visible()
+                assert page.locator('#detailDialog').evaluate('''(dialog)=>{
+                    const link=dialog.querySelector('.diagnostic-log-link').getBoundingClientRect();
+                    const log=dialog.querySelector('pre.log').getBoundingClientRect();
+                    const title=dialog.querySelector('.diagnostic-log-link').previousElementSibling.getBoundingClientRect();
+                    return link.bottom<=log.top && title.bottom<=link.top && dialog.scrollWidth<=dialog.clientWidth;
+                }'''),'Diagnostic link overlaps adjacent output'
+                page.locator('#detailDialog [data-close]').click()
+            page.set_viewport_size(original_viewport)
             pending_cloud=[]
             page.route('**/api/remotes',lambda route:pending_cloud.append(route))
             with page.expect_request('**/api/remotes'):

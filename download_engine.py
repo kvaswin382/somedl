@@ -164,6 +164,25 @@ def finish_gifs(dest):
         os.replace(temp,target);path.unlink();http.output_register(path.parent,target.name)
 
 
+def repair_youtube_intermediates(dest):
+    """Discard only the old VP9-as-TS bug's private format intermediates."""
+    for path in dest.glob('*'):
+        if path.is_symlink() or not path.is_file() or not re.search(r'\.f[0-9]+\.mp4(?:\.part)?$',path.name):
+            continue
+        try:
+            result=subprocess.run(['ffprobe','-v','error','-show_streams','-show_format','-of','json',str(path)],
+                                  capture_output=True,text=True,timeout=20)
+            if result.returncode:continue
+            info=json.loads(result.stdout)
+        except (OSError,ValueError,subprocess.TimeoutExpired):
+            continue
+        streams=info.get('streams',[])
+        if info.get('format',{}).get('format_name')=='mpegts' and streams and all(
+                stream.get('codec_name')=='bin_data' and stream.get('codec_type')=='data' for stream in streams):
+            path.unlink()
+            say('Removed an invalid YouTube video intermediate; yt-dlp will download it again.')
+
+
 def run(spec):
     spec['settings']={**DEFAULTS,**spec.get('settings',{})}
     settings=spec['settings'];dest=Path(spec['dest']);state=Path(spec.get('state',dest))
@@ -171,6 +190,7 @@ def run(spec):
         # YouTube is extractor-only, including refresh/force requests. Preserve
         # yt-dlp's own cookies and diagnostics; do not inspect or visit the page.
         print('ZEDENGINE video',flush=True)
+        repair_youtube_intermediates(dest)
         status,log=execute(spec['args'])
         if status:raise ValueError('YouTube yt-dlp failed; no fallback attempted. '+log[-6000:])
         return 0
