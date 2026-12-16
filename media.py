@@ -169,6 +169,9 @@ def build_command(job, dest, cookie, settings, state):
             '--playlist-end', str(prefs.get('playlist_limit',settings['playlist_limit']))]
     if mp4:
         args += ['--merge-output-format','mp4','--remux-video','mp4']
+    if key == 'youtube':
+        # Preserve FFmpeg's command and stderr when a postprocessor fails.
+        args += ['--verbose']
     if key == 'x':
         args += ['--extractor-args', 'twitter:api='+prefs['api']]
     if quality == 'audio':
