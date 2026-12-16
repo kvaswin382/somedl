@@ -374,7 +374,7 @@ class Desk:
     def update_job(self, jid, **fields):
         if 'status' in fields:
             import activities
-            activities.record(self,'download '+fields['status'],jid+' '+str(fields.get('detail','')))
+            activities.record(self,'download '+fields['status'],jid+' '+str(fields.get('detail',''))+'\n'+str(fields.get('last_error','')),job=jid)
         fields['updated'] = now()
         with self.lock:
             self.db.execute('UPDATE jobs SET ' + ','.join(k + '=?' for k in fields) + ' WHERE id=?', (*fields.values(), jid))
@@ -593,11 +593,21 @@ class Desk:
     def consume(self, pipe, jid):
         tail = collections.deque(maxlen=24)
         for raw in iter(lambda: pipe.readline(65536), b''):
-            line = platforms.redact(raw.decode('utf-8', 'replace').strip(), self.state)[:3000]
+            line = platforms.redact(raw.decode('utf-8', 'replace').strip(), self.state)
+            try:
+                import job_logs
+                job_logs.append(self.state,jid,line)
+            except (OSError,ValueError) as exc:
+                if not self.live.setdefault(jid,{}).get('log_warning'):
+                    self.live[jid]['log_warning']=True
+                    print('Download diagnostic log unavailable:',jid,type(exc).__name__,flush=True)
+            line = line[:3000]
             if not line:
                 continue
             live = self.live.setdefault(jid, {})
             live['activity']=time.monotonic()
+            if re.search(r'(?i)(^ERROR:|error opening|invalid argument|unable to|could not write|not supported in container)',line):
+                live['diagnostic_errors']=(live.get('diagnostic_errors',[])+[line])[-8:]
             if line.startswith('ZEDENGINE '):
                 engine=line[10:].strip()
                 if engine in ('video','page','browser','direct','gallery','rapidapi'):
@@ -671,6 +681,12 @@ class Desk:
                     return
                 self.current=jid
                 self.update_job(jid, status='running', attempts=job['attempts']+1, engine='video', detail='Connecting…')
+            try:
+                import job_logs
+                job_logs.prune(self.state,self.live.keys())
+                job_logs.append(self.state,jid,'--- Attempt '+str(job['attempts']+1)+' ---')
+            except (OSError,ValueError):
+                pass
             validate_url(job['url'])
             self.prepare_fresh_retry(job)
             if job.get('remote'):
@@ -802,7 +818,12 @@ class Desk:
             fresh = self.job(jid)
             if fresh['status']=='running':
                 attempts = max(fresh['attempts'], job['attempts'] + 1)
-                error = platforms.redact(str(exc), self.state)[-8000:]
+                error = ( '\n'.join(self.live.get(jid,{}).get('diagnostic_errors',[]))[:2500]+'\n'+platforms.redact(str(exc), self.state)[-5500:]).strip()
+                try:
+                    import job_logs
+                    job_logs.append(self.state,jid,'Download failed: '+error)
+                except (OSError,ValueError):
+                    pass
                 category, detail = platforms.failure_kind(error)
                 self.queue_notice(job,error)
                 cycle_attempts=max(1,attempts-job.get('retry_base',0))
@@ -1016,7 +1037,7 @@ class Desk:
                 'torrent_error': self.torrent_error, 'telegram_result':self.get_setting('telegram_last_result',{}), 'settings_schema':engine_settings.schema(), 'settings': {**self.settings(),'instagram_rapidapi_saved_keys':['••••'+k[-4:] if len(k)>4 else '••••' for k in self.get_setting('instagram_rapidapi_keys','').split()],'instagram_rapidapi_keys':'','instagram_rapidapi_key_count':len(self.get_setting('instagram_rapidapi_keys','').split()),'telegram_bot_token':'','telegram_token_set':bool(self.get_setting('telegram_bot_token',''))}, 'speedtest': self.speedtest.snapshot(),
                 'cookies': {s: (self.state / ('cookies-' + s + '.txt')).exists() for s in COOKIE_SLOTS},
                 'platforms': self.platform_settings(), 'cookie_status': {s: platforms.cookie_status(self.state,s) for s in COOKIE_SLOTS},
-                'engine_versions':self.engine_versions,'uptime': int(now()-self.started), 'version': '2.4.13', 'tools': {'facebook_browser': profiles.browser_ready(), 'local_url': 'http://zed.local', 'local_enabled': Path('/etc/zedair/local-address-enabled').exists()}, 'session_days': DAYS}
+                'engine_versions':self.engine_versions,'uptime': int(now()-self.started), 'version': '2.4.14', 'tools': {'facebook_browser': profiles.browser_ready(), 'local_url': 'http://zed.local', 'local_enabled': Path('/etc/zedair/local-address-enabled').exists()}, 'session_days': DAYS}
 
     def add_stories(self,data):
         from instagram_story import target
@@ -1490,6 +1511,17 @@ class Handler(BaseHTTPRequestHandler):
         elif p.path == '/api/cleaner':
             import cleaner
             self.reply(cleaner.result(d,query.get('id',[''])[0],int(query.get('threshold',['100'])[0]),int(query.get('offset',['0'])[0])))
+        elif p.path == '/api/job/log':
+            job = d.job(query.get('id', [''])[0])
+            import job_logs
+            raw = job_logs.read(d.state,job['id'])
+            self.send_response(200)
+            self.headers_common()
+            self.send_header('Content-Type','text/plain; charset=utf-8')
+            self.send_header('Content-Disposition','attachment; filename="download-'+job['id']+'.log"')
+            self.send_header('Content-Length',str(len(raw)))
+            self.end_headers()
+            if self.command!='HEAD':self.wfile.write(raw)
         elif p.path == '/api/job':
             job = d.job(query.get('id', [''])[0])
             job.update(d.live_progress(job['id']))

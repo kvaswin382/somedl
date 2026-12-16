@@ -427,6 +427,17 @@ with sync_playwright() as pw:
             page.locator('#showProcesses').check()
             expect(page.locator('#processList table')).to_be_visible()
             assert page.locator('#processList [data-stop-task]').count()==0
+            import io,job_logs
+            diagnostic_id=desk.add_jobs({'urls':['https://example.com/diagnostic.mp4']})['ids'][0]
+            desk.consume(io.BytesIO(b'[debug] ffmpeg command line: ffmpeg -i input output.mp4\nERROR: Invalid argument\n'+b'traceback frame\n'*100),diagnostic_id)
+            desk.update_job(diagnostic_id,status='error',last_error='ERROR: Invalid argument',detail='Needs attention')
+            diagnostic_response=page.request.get(f'http://127.0.0.1:{site.server_port}/api/job/log?id='+diagnostic_id)
+            assert diagnostic_response.status==200
+            assert 'ffmpeg command line' in diagnostic_response.text()
+            import urllib.request,urllib.error
+            try:urllib.request.urlopen(f'http://127.0.0.1:{site.server_port}/api/job/log?id='+diagnostic_id)
+            except urllib.error.HTTPError as exc:assert exc.code==401
+            else:raise AssertionError('Diagnostic log accessible without login')
             page.locator('[data-settings-tab=activity]').click()
             expect(page.locator('#activityList .activity-entry').first).to_be_visible()
             assert page.locator('#activityList .activity-title').first.evaluate('(e)=>getComputedStyle(e).fontWeight')=='500'
@@ -438,6 +449,8 @@ with sync_playwright() as pw:
             expect(page.locator('#activityList .activity-entry').first).to_be_visible()
             page.locator('#activityList summary').first.click()
             expect(page.locator('#activityList .activity-entry[open] pre')).to_be_visible()
+            expect(page.locator('#activityList .activity-entry[open]')).to_contain_text('Invalid argument')
+            expect(page.locator('#activityList .activity-entry[open] a[download]')).to_be_visible()
             no_overflow(page);screenshot(page,'activity-redesign')
             pending_cloud=[]
             page.route('**/api/remotes',lambda route:pending_cloud.append(route))

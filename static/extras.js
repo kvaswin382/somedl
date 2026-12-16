@@ -170,7 +170,7 @@ function activityTitle(event){const labels={'web /api/settings':'Settings update
 async function loadActivity(older=false){
  const params=new URLSearchParams({q:$('#activityQuery').value.trim()});if(older&&activityBefore)params.set('before',activityBefore);
  const r=await api('activity?'+params);if(!older){$('#activityList').innerHTML='';activityBefore=null;}
- $('#activityList').insertAdjacentHTML('beforeend',r.entries.map(e=>{const level=/error|failed/i.test(e.event)?'error':/done|completed/i.test(e.event)?'success':'info';return `<details class="activity-entry"><summary><span class="activity-dot ${level}"></span><span class="activity-title">${E(activityTitle(e.event))}</span><time>${E(appDate(e.time))}</time><span class="activity-chevron">⌄</span></summary><pre>${E(e.detail||'No additional details.')}</pre></details>`;}).join(''));
+ $('#activityList').insertAdjacentHTML('beforeend',r.entries.map(e=>{const level=/error|failed/i.test(e.event)?'error':/done|completed/i.test(e.event)?'success':'info';return `<details class="activity-entry"><summary><span class="activity-dot ${level}"></span><span class="activity-title">${E(activityTitle(e.event))}</span><time>${E(appDate(e.time))}</time><span class="activity-chevron">⌄</span></summary><pre>${E(e.detail||'No additional details.')}</pre>${e.job?`<a class="secondary" href="/api/job/log?id=${encodeURIComponent(e.job)}" download>Download diagnostic log</a>`:''}</details>`;}).join(''));
  if(!$('#activityList').children.length)$('#activityList').innerHTML='<p class="hint">No matching activity.</p>';
  if(r.entries.length)activityBefore=r.entries.at(-1).id;$('#olderActivity').disabled=r.entries.length<30;
 }

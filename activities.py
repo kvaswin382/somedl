@@ -12,13 +12,15 @@ from notifications import sanitized
 def initialize(desk):
     desk.write('CREATE TABLE IF NOT EXISTS activity(id INTEGER PRIMARY KEY, time REAL, event TEXT, detail TEXT)')
 
+    if 'job' not in [r['name'] for r in desk.rows('PRAGMA table_info(activity)')]:
+        desk.write("ALTER TABLE activity ADD COLUMN job TEXT NOT NULL DEFAULT ''")
 
-def record(desk,event,detail=''):
+def record(desk,event,detail='',job=''):
     # Call sites pass identifiers/outcomes, never request bodies, credentials or cookies.
     try:text=sanitized(str(detail))[:2000]
     except ValueError:text='Detail omitted: malformed URL'
     with desk.lock:
-        desk.db.execute('INSERT INTO activity(time,event,detail) VALUES(?,?,?)',(time.time(),str(event)[:80],text))
+        desk.db.execute('INSERT INTO activity(time,event,detail,job) VALUES(?,?,?,?)',(time.time(),str(event)[:80],text,job))
         desk.db.execute('DELETE FROM activity WHERE id <= (SELECT max(id)-10000 FROM activity)')
         desk.db.commit()
 
