@@ -457,12 +457,13 @@ with sync_playwright() as pw:
                 page.set_viewport_size({'width':width,'height':850})
                 page.evaluate('(id)=>showDetail(id)',diagnostic_id)
                 expect(page.locator('#detailDialog .diagnostic-log-link')).to_be_visible()
-                assert page.locator('#detailDialog').evaluate('''(dialog)=>{
+                geometry=page.locator('#detailDialog').evaluate('''(dialog)=>{
                     const link=dialog.querySelector('.diagnostic-log-link').getBoundingClientRect();
                     const log=dialog.querySelector('pre.log').getBoundingClientRect();
                     const title=dialog.querySelector('.diagnostic-log-link').previousElementSibling.getBoundingClientRect();
-                    return link.bottom<=log.top && title.bottom<=link.top && dialog.scrollWidth<=dialog.clientWidth;
-                }'''),'Diagnostic link overlaps adjacent output'
+                    return {linkBottom:link.bottom,logTop:log.top,titleBottom:title.bottom,linkTop:link.top,scroll:dialog.scrollWidth,client:dialog.clientWidth};
+                }''')
+                assert geometry['linkBottom']<=geometry['logTop'] and geometry['titleBottom']<=geometry['linkTop'] and geometry['scroll']<=geometry['client'],geometry
                 page.locator('#detailDialog [data-close]').click()
             page.set_viewport_size(original_viewport)
             pending_cloud=[]

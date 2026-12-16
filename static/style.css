@@ -295,3 +295,7 @@ body.dark #toast[data-type=warning]{--toast-bg:#40331b;--toast-ink:#ffe1a0;--toa
 /* Download links occupy their own row instead of overlapping adjacent text. */
 .diagnostic-log-link{display:flex;align-items:center;justify-content:center;width:fit-content;max-width:100%;box-sizing:border-box;margin:10px 0 14px;padding:8px 12px;min-height:36px;border-radius:8px;text-decoration:none;font-size:12px;line-height:1.4;white-space:normal}
 .activity-entry>.diagnostic-log-link{margin:0 8px 14px 28px;max-width:calc(100% - 36px)}
+#detailDialog .dialog-footer{flex-wrap:wrap;justify-content:flex-end}
+#detailDialog .dialog-footer>button{white-space:normal;min-width:0;flex:1 1 auto}
+#detailDialog .dialog-heading>h2{min-width:0;overflow-wrap:anywhere}
+#detailDialog .dialog-heading>[data-close]{flex:none}
