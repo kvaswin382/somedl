@@ -167,6 +167,13 @@ def finish_gifs(dest):
 def run(spec):
     spec['settings']={**DEFAULTS,**spec.get('settings',{})}
     settings=spec['settings'];dest=Path(spec['dest']);state=Path(spec.get('state',dest))
+    if platforms.platform_for(spec['url'])=='youtube':
+        # YouTube is extractor-only, including refresh/force requests. Preserve
+        # yt-dlp's own cookies and diagnostics; do not inspect or visit the page.
+        print('ZEDENGINE video',flush=True)
+        status,log=execute(spec['args'])
+        if status:raise ValueError('YouTube yt-dlp failed; no fallback attempted. '+log[-6000:])
+        return 0
     session=Session(state,spec['url'],spec.get('cookie',''),settings['auto_cookies'])
     client=http.opener(session.jar);jarfile=dest/'.engine-cookies.txt'
     problems=[]
