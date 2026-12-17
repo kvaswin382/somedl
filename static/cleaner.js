@@ -241,6 +241,7 @@ $('#cleanerKeepNewest').onclick = () => autoSelectDuplicates('newest');
 $('#cleanerDelete').onclick = () => action(async () => {
   const paths = [...cleanerSelected];
   if (!paths.length) return;
+  hideToast();
   if (!await uiMessage(`Permanently delete ${paths.length} selected file(s)?`, { title: 'Delete Selected Files', accept: 'Delete', danger: true })) return;
   const id = cleanerScanIds[cleanerMode];
   const res = await api('cleaner/delete', { scan: id, paths, confirm: true });
@@ -250,14 +251,14 @@ $('#cleanerDelete').onclick = () => action(async () => {
     const t = await api('tasks?id=' + encodeURIComponent(res.id));
     const job = (t.tasks || []).find(x => x.id === res.id);
     if (!job || job.status === 'queued' || job.status === 'running') {
-      setTimeout(checkDone, 800);
+      setTimeout(checkDone, 300);
       return;
     }
     if (job.status === 'done') toast(`Deleted ${job.result?.removed ?? paths.length} file(s).`, 'success');
     else toast(job.detail || 'Delete failed', 'error');
     fetchCleanerResults();
   };
-  setTimeout(checkDone, 700);
+  setTimeout(checkDone, 250);
 });
 
 /* Cache & Incomplete Inspector */
