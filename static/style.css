@@ -157,14 +157,15 @@ button.icon-btn{width:34px;height:34px;padding:0;font-size:16px}
 .top-actions{display:none;align-items:center;gap:6px}
 
 .workspace{flex:1;min-width:0;padding:22px 28px;display:flex;flex-direction:column;gap:16px;align-items:center}
-.page{width:100%;max-width:1180px;display:grid;gap:16px;margin:0 auto}
+.page{width:100%;max-width:1180px;display:grid;grid-template-columns:minmax(0,1fr);gap:16px;margin:0 auto}
 .settings-wrap{max-width:1040px;margin:0 auto}
-.settings-panel{width:100%;margin:0 auto;display:grid;gap:14px}
+.settings-panel{width:100%;margin:0 auto;display:grid;grid-template-columns:minmax(0,1fr);gap:14px}
+.page>*,.settings-panel>*,.settings-tabs,.table-wrap{min-width:0}
 
 .page-heading{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
 .page-sub{font-size:13px;color:var(--muted);margin-top:2px}
 .row-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
-.stack{display:grid;gap:12px}
+.stack{display:grid;grid-template-columns:minmax(0,1fr);gap:12px}
 .form-row{display:grid;gap:12px}
 .two-col{grid-template-columns:repeat(2,minmax(0,1fr))}
 .three-col{grid-template-columns:repeat(3,minmax(0,1fr))}
@@ -209,7 +210,7 @@ body.dark .pill.selected{background:#f2f3f5;border-color:#f2f3f5;color:#202125}
 .badge.accent{background:rgba(66,94,172,.15);color:var(--blue)}
 
 /* Board (Queue, Torrents, History) */
-.board{padding:16px;display:grid;gap:12px}
+.board{padding:16px;display:grid;grid-template-columns:minmax(0,1fr);gap:12px}
 .board-head{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
 .lane-tabs,.filters,.settings-tabs,.platform-tabs,.cloud-tabs{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
 .settings-tabs,.cloud-tabs{overflow-x:auto;flex-wrap:nowrap;padding-bottom:2px}
@@ -228,7 +229,7 @@ body.dark .pill.selected{background:#f2f3f5;border-color:#f2f3f5;color:#202125}
 .list{display:grid;gap:8px}
 .compact-list{max-height:280px;overflow:auto}
 .job-row,.torrent-job{
-  display:flex;align-items:center;gap:12px;padding:12px;
+  display:flex;align-items:flex-start;gap:12px;padding:12px;
   border:1px solid var(--line);border-radius:9px;background:var(--surface);min-width:0;
 }
 .job-row [data-select-job]{width:16px;height:16px;flex:0 0 16px;margin:0}

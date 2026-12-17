@@ -324,18 +324,21 @@ $('#newCryptRemote').onclick = () => action(() => startRemoteWizard('crypt'));
 $('#refreshRemotes').onclick = () => loadCloud();
 $('#importRemote').onclick = () => openDialog('remoteImportDialog');
 
-$('#remoteImportForm').onsubmit = ev => action(async () => {
+$('#remoteImportForm').onsubmit = ev => {
   ev.preventDefault();
-  const file = $('#importFile').files?.[0];
-  if (!file) return;
-  const content = await file.text();
-  const password = $('#importPass').value;
-  const r = await api('remotes/import', { content, password });
-  ev.currentTarget.reset();
-  closeDialog($('#remoteImportDialog'));
-  toast(`Imported ${r.added?.length || 0} remote(s).`, 'success');
-  await loadCloud();
-});
+  const form = ev.currentTarget;
+  return action(async () => {
+    const file = $('#importFile').files?.[0];
+    if (!file) return;
+    const content = await file.text();
+    const password = $('#importPass').value;
+    const r = await api('remotes/import', { content, password });
+    form.reset();
+    closeDialog($('#remoteImportDialog'));
+    toast(`Imported ${r.added?.length || 0} remote(s).`, 'success');
+    await loadCloud();
+  });
+};
 
 function renderWizardStep(res) {
   if (res.done) {
@@ -634,10 +637,16 @@ function renderStreamingState(r) {
     status.innerHTML = `<strong>Stopped</strong> ${r.error ? `<span class="inline-alert error">${E(r.error)}</span>` : '<span class="muted">LAN read-only HTTP/WebDAV/FTP streaming server</span>'}`;
     return;
   }
-  const urls = Object.entries(r.urls || {}).map(([k, v]) => `<div><strong>${E(k.toUpperCase())}</strong> <code>${E(v)}</code></div>`).join('');
+  const proto = saved.protocol || 'both';
+  const ports = [];
+  if (['http', 'both', 'all'].includes(proto)) ports.push(`HTTP ${saved.http_port || 8090}`);
+  if (['webdav', 'both', 'all'].includes(proto)) ports.push(`WebDAV ${saved.webdav_port || 8091}`);
+  if (['ftp', 'all'].includes(proto)) ports.push(`FTP ${saved.ftp_port || 2121} · Passive FTP 8110–8129`);
+  const labels = { http: 'HTTP', webdav: 'WebDAV', ftp: 'FTP' };
+  const urls = Object.entries(r.urls || {}).map(([k, v]) => `<div><strong>${E(labels[k] || k.toUpperCase())}</strong> <code>${E(v)}</code></div>`).join('');
   status.innerHTML = `
     <div class="stack">
-      <div class="section-head"><strong class="badge ok">Running</strong><span class="muted">User: ${E(saved.username || '')} · Passive FTP 8110–8129</span></div>
+      <div class="section-head"><strong class="badge ok">Running</strong><span class="muted">User: ${E(saved.username || '')} · ${E(ports.join(' · ') || 'Passive FTP 8110–8129')}</span></div>
       ${urls}
       <div class="muted">Open HTTP or WebDAV links in VLC Media Player, Kodi, or your browser.</div>
     </div>

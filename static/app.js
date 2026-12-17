@@ -55,6 +55,8 @@ const speedPageSize = 15;
 let darkMode = localStorage.getItem('zdl_theme') === 'dark';
 let settingsLoaded = false;
 let timezonesLoaded = false;
+let initialStateReady = false;
+let retryInitTimer = null;
 let pollFails = 0;
 let toastTimer = null;
 let refreshTimer = null;
@@ -265,9 +267,12 @@ function uiMessage(text, opts = {}) {
     const finish = val => {
       if (settled) return;
       settled = true;
+      dlg.removeEventListener('close', onClose);
       closeDialog(dlg);
       resolve(val);
     };
+    const onClose = () => finish(isPrompt ? null : false);
+    dlg.addEventListener('close', onClose);
     $('#messageCancel').onclick = () => finish(isPrompt ? null : false);
     $('#messageForm').onsubmit = ev => {
       ev.preventDefault();
@@ -304,6 +309,7 @@ async function api(path, body = null, opts = {}) {
   }
   if (resp.status === 401 && path !== 'auth' && path !== 'login' && path !== 'setup') {
     state.authenticated = false;
+    initialStateReady = false;
     updateAuthScreen();
   }
   const text = await resp.text();
@@ -440,7 +446,7 @@ $$('[data-open]').forEach(btn => btn.onclick = () => openDialog(btn.dataset.open
 function updateAuthScreen() {
   const showAuth = !state.authenticated;
   $('#auth').hidden = !showAuth;
-  $('#shell').inert = showAuth;
+  $('#shell').inert = showAuth || !initialStateReady;
   if (showAuth) {
     $('#authHeading').textContent = state.setup ? 'Create Administrator Account' : 'Sign in to ZDL';
     $('#authIntro').textContent = state.setup ? 'Set up initial administrator access using your host setup key.' : 'Self-hosted downloader and media workspace';
@@ -459,7 +465,8 @@ $('#toggleAuthPass').onclick = () => {
 
 $('#authForm').onsubmit = async ev => {
   ev.preventDefault();
-  const fd = new FormData(ev.currentTarget);
+  const form = ev.currentTarget;
+  const fd = new FormData(form);
   const endpoint = state.setup ? 'setup' : 'login';
   const payload = { username: String(fd.get('username') || '').trim(), password: String(fd.get('password') || '') };
   if (state.setup) payload.setup_key = String(fd.get('setup_key') || '').trim();
@@ -470,7 +477,8 @@ $('#authForm').onsubmit = async ev => {
     state.csrf = res.csrf || '';
     state.authenticated = true;
     state.setup = false;
-    ev.currentTarget.reset();
+    initialStateReady = false;
+    form.reset();
     updateAuthScreen();
     await refresh();
   } catch (err) {
@@ -483,6 +491,7 @@ async function logout() {
   await action(async () => {
     await api('logout', {});
     state.authenticated = false;
+    initialStateReady = false;
     updateAuthScreen();
   });
 }
@@ -905,7 +914,8 @@ $('#downloadForm [name=urls]').addEventListener('input', e => {
 
 $('#downloadForm').onsubmit = async ev => {
   ev.preventDefault();
-  const fd = new FormData(ev.currentTarget);
+  const form = ev.currentTarget;
+  const fd = new FormData(form);
   const urls = cleanLinks(fd.get('urls'));
   if (!urls.length) { toast('Add at least one valid HTTP/HTTPS URL.', 'warning'); return; }
   await action(async () => {
@@ -920,7 +930,7 @@ $('#downloadForm').onsubmit = async ev => {
       subtitles: !!fd.get('subtitles'),
     });
     closeDialog($('#downloadDialog'));
-    ev.currentTarget.reset();
+    form.reset();
     $('#linkCount').textContent = '0 links';
     toast(`Queued ${res.ids.length} download(s) → ${res.destination}.`, 'success');
     await refresh();
@@ -1097,7 +1107,8 @@ function readFileBase64(file) {
 
 $('#torrentForm').onsubmit = async ev => {
   ev.preventDefault();
-  const fd = new FormData(ev.currentTarget);
+  const form = ev.currentTarget;
+  const fd = new FormData(form);
   const magnet = String(fd.get('magnet') || '').trim();
   const files = [...($('#torrentFiles').files || [])];
   const folder = String(fd.get('folder') || '').trim();
@@ -1112,7 +1123,7 @@ $('#torrentForm').onsubmit = async ev => {
       if (r.status === 'duplicate') toast(`Torrent already queued: ${r.name}`, 'warning');
       else toast(`Added torrent: ${r.name}`, 'success');
       closeDialog($('#torrentDialog'));
-      ev.currentTarget.reset();
+      form.reset();
       $('#torrentFileCount').textContent = '0 files selected';
       await refresh();
     });
@@ -1338,13 +1349,14 @@ $$('[data-file-view]').forEach(b => b.onclick = () => {
 $('#newFolder').onclick = () => openDialog('folderDialog');
 $('#folderForm').onsubmit = async ev => {
   ev.preventDefault();
-  const name = String(new FormData(ev.currentTarget).get('name') || '').trim();
+  const form = ev.currentTarget;
+  const name = String(new FormData(form).get('name') || '').trim();
   if (!name) return;
   const rel = currentFolder ? `${currentFolder}/${name}` : name;
   await action(async () => {
     await api('folders', { path: rel });
     closeDialog($('#folderDialog'));
-    ev.currentTarget.reset();
+    form.reset();
     toast('Folder created.', 'success');
     await loadFiles();
   });
@@ -1727,33 +1739,39 @@ function renderTools() {
 }
 
 $('#profilePlatform').onchange = () => renderTools();
-$('#profileForm').onsubmit = ev => action(async () => {
+$('#profileForm').onsubmit = ev => {
   ev.preventDefault();
-  const fd = new FormData(ev.currentTarget);
-  const res = await api('profiles', {
-    platform: fd.get('platform'),
-    profile: String(fd.get('profile') || '').trim(),
-    mode: fd.get('mode'),
-    scroll_limit: Number(fd.get('scroll_limit') || 2000),
-    folder: String(fd.get('folder') || '').trim(),
+  const form = ev.currentTarget;
+  return action(async () => {
+    const fd = new FormData(form);
+    const res = await api('profiles', {
+      platform: fd.get('platform'),
+      profile: String(fd.get('profile') || '').trim(),
+      mode: fd.get('mode'),
+      scroll_limit: Number(fd.get('scroll_limit') || 2000),
+      folder: String(fd.get('folder') || '').trim(),
+    });
+    form.reset();
+    toast(`Profile queued → ${res.destination}.`, 'success');
+    await refresh();
   });
-  ev.currentTarget.reset();
-  toast(`Profile queued → ${res.destination}.`, 'success');
-  await refresh();
-});
+};
 
-$('#storiesForm').onsubmit = ev => action(async () => {
+$('#storiesForm').onsubmit = ev => {
   ev.preventDefault();
-  const fd = new FormData(ev.currentTarget);
-  const res = await api('instagram/stories', {
-    mode: fd.get('mode'),
-    profile: String(fd.get('profile') || '').trim(),
-    folder: String(fd.get('folder') || '').trim(),
+  const form = ev.currentTarget;
+  return action(async () => {
+    const fd = new FormData(form);
+    const res = await api('instagram/stories', {
+      mode: fd.get('mode'),
+      profile: String(fd.get('profile') || '').trim(),
+      folder: String(fd.get('folder') || '').trim(),
+    });
+    form.reset();
+    toast(`Collection queued → ${res.destination}.`, 'success');
+    await refresh();
   });
-  ev.currentTarget.reset();
-  toast(`Collection queued → ${res.destination}.`, 'success');
-  await refresh();
-});
+};
 
 $('#profileJobs').addEventListener('click', e => {
   const rBtn = e.target.closest('[data-prof-retry]');
@@ -2104,19 +2122,23 @@ function renderAbout() {
   `;
 }
 
-$('#passwordForm').onsubmit = ev => action(async () => {
+$('#passwordForm').onsubmit = ev => {
   ev.preventDefault();
-  const fd = new FormData(ev.currentTarget);
-  const old = String(fd.get('old') || '');
-  const password = String(fd.get('password') || '');
-  const confirm = String(fd.get('confirm') || '');
-  if (password !== confirm) { toast('New passwords do not match.', 'warning'); return; }
-  await api('password', { old, password });
-  ev.currentTarget.reset();
-  state.authenticated = false;
-  updateAuthScreen();
-  toast('Password changed. Sign in with your new password.', 'success');
-});
+  const form = ev.currentTarget;
+  return action(async () => {
+    const fd = new FormData(form);
+    const old = String(fd.get('old') || '');
+    const password = String(fd.get('password') || '');
+    const confirm = String(fd.get('confirm') || '');
+    if (password !== confirm) { toast('New passwords do not match.', 'warning'); return; }
+    await api('password', { old, password });
+    form.reset();
+    state.authenticated = false;
+    initialStateReady = false;
+    updateAuthScreen();
+    toast('Password changed. Sign in with your new password.', 'success');
+  });
+};
 
 /* State & Fast Progress Loops */
 async function refresh() {
@@ -2124,8 +2146,14 @@ async function refresh() {
   try {
     const snap = await api('state');
     pollFails = 0;
+    clearTimeout(retryInitTimer);
+    retryInitTimer = null;
     setConnectionStatus(true);
     Object.assign(state, snap);
+    if (!initialStateReady) {
+      initialStateReady = true;
+      updateAuthScreen();
+    }
     renderOverview();
     renderJobs(false);
     renderTorrents();
@@ -2138,6 +2166,9 @@ async function refresh() {
   } catch (err) {
     pollFails++;
     if (pollFails >= 2) setConnectionStatus(false);
+    if (!initialStateReady && state.authenticated && !retryInitTimer) {
+      retryInitTimer = setTimeout(() => { retryInitTimer = null; refresh(); }, 250);
+    }
   }
 }
 
