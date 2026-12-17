@@ -551,9 +551,11 @@ function renderOverview() {
   `;
 
   const agg = $('#aggregateSpeed');
-  if (running.length >= 2) {
-    const sumSpeed = running.reduce((a, j) => a + (Number(j.speed) || 0), 0);
-    agg.textContent = `${running.length} active · ${rate(sumSpeed)}`;
+  const activeTorrents = (state.torrents || []).filter(t => t.status === 4);
+  if (running.length + activeTorrents.length >= 2) {
+    const sumSpeed = running.reduce((a, j) => a + (Number(j.speed) || 0), 0)
+      + activeTorrents.reduce((a, t) => a + (Number(t.rateDownload) || 0), 0);
+    agg.textContent = `↓ ${rate(sumSpeed)}`;
     agg.hidden = false;
   } else {
     agg.hidden = true;

@@ -48,8 +48,16 @@
 <div id="shell" class="layout" inert>
   <aside class="sidebar" aria-label="Primary navigation">
     <div class="brand-row">
-      <img src="/favicon.svg" alt="" class="brand-logo" width="28" height="28">
-      <span class="brand-title">ZDL</span>
+      <img src="/favicon.svg" alt="" class="brand-logo" width="26" height="26">
+      <div class="brand-text">
+        <span class="brand-title">ZDL</span>
+        <small class="brand-sub">DOWNLOADER</small>
+      </div>
+    </div>
+
+    <div class="side-status">
+      <span id="connection" class="conn-badge">Connected</span>
+      <span id="holdStatus" class="hold-badge">Active</span>
     </div>
 
     <nav class="nav" aria-label="Workspace sections">
@@ -62,10 +70,6 @@
     </nav>
 
     <div class="side-bottom">
-      <div class="side-status">
-        <span id="connection" class="conn-badge">Connected</span>
-        <span id="holdStatus" class="hold-badge">Active</span>
-      </div>
       <button id="holdToggle" type="button" class="side-btn">Pause Queue</button>
       <div class="side-util">
         <button id="themeBtn" type="button" class="side-btn" title="Switch theme">Dark Mode</button>
@@ -76,13 +80,9 @@
 
   <section class="main">
     <header class="topbar">
-      <div class="top-brand">
-        <img src="/favicon.svg" alt="" class="brand-logo" width="22" height="22">
-        <span>ZDL</span>
-      </div>
       <div class="top-meta">
         <span id="storageSummary" class="top-chip">External Storage: —</span>
-        <span id="aggregateSpeed" class="top-chip accent" hidden></span>
+        <span id="aggregateSpeed" class="top-speed" hidden></span>
       </div>
       <div class="top-actions">
         <button id="mobileThemeBtn" type="button" class="icon-btn" aria-label="Toggle theme" title="Toggle theme"></button>
@@ -1043,9 +1043,8 @@
                   <h3>Host Resources</h3>
                   <p class="muted card-desc" id="systemUptimeLine">Sampling metrics…</p>
                 </div>
-                <label class="pill-switch" for="showProcesses">
+                <label class="toggle-box" for="showProcesses">
                   <input id="showProcesses" type="checkbox">
-                  <span class="switch-track"></span>
                   <span>Process Monitor</span>
                 </label>
               </div>
