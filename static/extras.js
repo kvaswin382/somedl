@@ -608,7 +608,7 @@ function syncStreamPortFields() {
 }
 
 $('#streamProto').onchange = syncStreamPortFields;
-$('#streamBuffer').addEventListener('input', e => { $('#streamBufferLabel').textContent = `${e.target.value} MiB`; });
+$('#streamBuffer').addEventListener('input', e => { $('#streamBufferLabel').textContent = `${e.target.value} MiB`; paintRange(e.target); });
 
 function renderStreamingState(r) {
   streamingState = r;
@@ -630,6 +630,7 @@ function renderStreamingState(r) {
     $('#streamBuffer').value = saved.buffer_mib;
     $('#streamBufferLabel').textContent = `${saved.buffer_mib} MiB`;
   }
+  paintRange($('#streamBuffer'));
   syncStreamPortFields();
 
   const status = $('#streamStatus');

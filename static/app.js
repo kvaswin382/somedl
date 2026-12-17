@@ -1981,6 +1981,13 @@ function settingGroups() {
   ];
 }
 
+// Presentation only: keep the blue slider track aligned with its actual value.
+function paintRange(field) {
+  const min = Number(field.min || 0), max = Number(field.max || 100);
+  const fill = max > min ? Math.max(0, Math.min(100, (Number(field.value) - min) * 100 / (max - min))) : 0;
+  field.style.setProperty('--range-fill', `${fill}%`);
+}
+
 function buildRangeRow(key, label, unit = '') {
   const meta = state.settings_schema?.[key] || { min: 0, max: 100, step: 1 };
   const val = state.settings?.[key] ?? meta.min;
@@ -2050,6 +2057,7 @@ function buildGeneralFormOnce() {
   form.addEventListener('input', e => {
     const t = e.target;
     if (t.type === 'range' && t.name) {
+      paintRange(t);
       const disp = $('#value-' + t.name);
       if (disp) disp.textContent = `${t.value}${t.dataset.unit || ''}`;
     }
@@ -2067,6 +2075,7 @@ function syncGeneralSettingsValues() {
     if (document.activeElement === inp) return;
     if (inp.type === 'checkbox') inp.checked = !!s[inp.name];
     else if (s[inp.name] !== undefined) inp.value = s[inp.name];
+    if (inp.type === 'range') paintRange(inp);
     const disp = $('#value-' + inp.name);
     if (disp && s[inp.name] !== undefined) disp.textContent = `${s[inp.name]}${inp.dataset.unit || ''}`;
   });

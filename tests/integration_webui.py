@@ -1032,6 +1032,21 @@ with sync_playwright() as pw:
             expect(page.locator('#pluginTestResult')).to_contain_text('fixture.py')
             for width in (390,1360):
                 page.set_viewport_size({'width':width,'height':940});no_overflow(page);screenshot(page,'plugins-'+str(width))
+            # Review every v3 settings surface at desktop/mobile sizes in both themes.
+            for width,dark in ((1360,False),(390,False),(1360,True),(390,True)):
+                page.set_viewport_size({'width':width,'height':940 if width>760 else 844})
+                page.evaluate('(dark)=>{document.body.classList.toggle("dark",dark);showPage("settings");}',dark)
+                for tab in page.locator('[data-settings-tab]').evaluate_all('(els)=>els.map(el=>el.dataset.settingsTab)'):
+                    page.evaluate('(tab)=>{showSettingsTab(tab);scrollTo(0,0);}',tab)
+                    no_overflow(page);centered_settings(page)
+                    if tab in ('about','general'):
+                        screenshot(page,f'theme-{tab}-{width}-{"dark" if dark else "light"}')
+                page.evaluate('()=>showSettingsTab("general")')
+                slider=page.locator('#set-simultaneous_downloads')
+                fill=slider.evaluate('(el)=>getComputedStyle(el).getPropertyValue("--range-fill")')
+                assert fill.endswith('%'),fill
+                slider.focus()
+                assert slider.evaluate('(el)=>getComputedStyle(el).boxShadow')=='none'
             assert not errors,errors
             print('PASS: original blue/neutral light and dark palettes, centered settings, border-free slider tracks and compact engine rows verified; real UI verified default MP4, live link count, stable single favicon, range autosave 1–20 step 1, masked token, release-aware engine cards, usage chart, exact highlight share, backdrop dismissal and mobile/dark layouts without overflow.')
         finally:
