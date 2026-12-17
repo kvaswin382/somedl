@@ -25,6 +25,12 @@ def original_theme(page,dark=False):
               '--muted':'#a5a9b4' if dark else '#6c726c'}
     actual=page.evaluate('(keys) => Object.fromEntries(keys.map(k => [k,getComputedStyle(document.body).getPropertyValue(k).trim().toLowerCase()]))',list(expected))
     assert actual==expected,(actual,expected)
+    # Assert component styling as well as tokens: v3 retained tokens but changed the theme.
+    assert page.locator('.nav button.selected').evaluate('(el)=>getComputedStyle(el).backgroundColor')=='rgb(244, 244, 245)'
+    assert page.locator('.nav button.selected').evaluate('(el)=>getComputedStyle(el).color')=='rgb(24, 25, 29)'
+    assert page.locator('[data-queue-lane=base]').evaluate('(el)=>getComputedStyle(el).borderRadius')=='8px'
+    assert page.locator('#queuePage h1').evaluate('(el)=>parseFloat(getComputedStyle(el).fontSize)') >= 30
+
 
 def centered_settings(page):
     geometry=page.evaluate("""() => {

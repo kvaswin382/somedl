@@ -1,6 +1,6 @@
 # ZDL
 
-**v3.0.0** · Self-hosted LAN media downloader, BitTorrent frontend, and External Storage workspace for Ubuntu & Debian.
+**v3.0.1** · Self-hosted LAN media downloader, BitTorrent frontend, and External Storage workspace for Ubuntu & Debian.
 
 ---
 
@@ -68,7 +68,7 @@ git pull --ff-only
 sudo bash upgrade.sh
 ```
 
-Refresh your browser (`Ctrl+F5`) and verify `Settings → About` displays **`v3.0.0`**.
+Refresh your browser (`Ctrl+F5`) and verify `Settings → About` displays **`v3.0.1`**.
 
 Rollback if needed:
 
@@ -114,3 +114,8 @@ If `ufw` firewall is enabled, allow LAN access to port `8787` (and port `80` if 
 ## Security Note
 
 Never expose ZDL or rclone streaming ports outside your trusted LAN without an authenticated TLS reverse proxy. Engine package upgrades remain manual via CLI commands generated in **Settings → Engines**.
+
+## v3.0.1
+
+- Restore the blue and neutral theme from `improve/rapidapi-review` across v3, including new controls, dialogs, mobile views and dark mode.
+- Preserve v3 page structure and functionality. Theme changes are on `v3-gpt`.
