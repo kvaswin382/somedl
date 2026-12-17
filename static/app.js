@@ -194,6 +194,7 @@ function hideToast() {
     try { el.hidePopover(); } catch {}
   }
   el.hidden = true;
+  if ($('#toastText')) $('#toastText').textContent = '';
 }
 
 function toast(text, type = 'info') {
