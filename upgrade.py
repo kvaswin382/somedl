@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Install a checked-out source revision without touching the SSD or fstab."""
+"""Install a checked-out source revision without touching External Storage or fstab."""
 import argparse
 import datetime
 import json
@@ -17,7 +17,7 @@ APP=Path('/opt/zedair')
 STATE=Path('/var/lib/zedair')
 CONFIG=Path('/etc/zedair')
 BACKUPS=Path('/var/backups/zedair')
-FILES=('instagram_browser.py','instagram_fallback.py','instagram_rapidapi.py','rapidapi_config.py','remote_serve.py','remote_ftp.py','app_time.py','gallery_meter.py','torrent_add.py','activities.py','job_logs.py','storage_tools.py','remotes.py','remote_download.py','schedules.py','backups.py','system_control.py','reddit_media.py','url_input.py','download_http.py','engine_settings.py','web_session.py','notifications.py','health_alerts.py','browser_capture.py','download_engine.py','instagram_story.py','maintenance.py','server.py','media.py','platforms.py','publishing.py','speedcheck.py','systemstats.py', 'profiles.py', 'facebook_profile.py', 'instagram_profile.py', 'browser_video.py', 'page_media.py', 'fileops.py','torrent_ownership.py','worker_activity.py','instagram_policy.py','ytdlp_plugins.py','cleaner.py', 'setup-local.py', 'setup-local.sh', 'install-facebook.sh', 'install-browser.sh','install-speedtest.py','install-speedtest.sh','README.md','LICENSE','requirements.txt','update.sh','upgrade.sh','upgrade.py')
+FILES=('instagram_browser.py','instagram_fallback.py','instagram_rapidapi.py','rapidapi_config.py','remote_serve.py','remote_ftp.py','app_time.py','gallery_meter.py','torrent_add.py','activities.py','job_logs.py','storage_tools.py','remotes.py','remote_download.py','schedules.py','backups.py','system_control.py','reddit_media.py','url_input.py','download_http.py','engine_settings.py','web_session.py','notifications.py','health_alerts.py','browser_capture.py','download_engine.py','instagram_story.py','maintenance.py','server.py','media.py','platforms.py','publishing.py','speedcheck.py','systemstats.py', 'profiles.py', 'facebook_profile.py', 'instagram_profile.py', 'browser_video.py', 'page_media.py', 'fileops.py','torrent_ownership.py','worker_activity.py','instagram_policy.py','ytdlp_plugins.py','cleaner.py', 'setup-local.py', 'setup-local.sh', 'install-facebook.sh', 'install-browser.sh','install-speedtest.py','install-speedtest.sh','README.md','MIGRATION.md','AGENT.md','LICENSE','requirements.txt','update.sh','upgrade.sh','upgrade.py')
 
 def run(*args):
     subprocess.run([str(x) for x in args],check=True)
@@ -32,7 +32,7 @@ def stop():
     run('systemctl','stop','zedair','zedair-transmission')
 
 def start():
-    # Web UI still starts if the SSD is absent and Transmission cannot start.
+    # Web UI still starts if External Storage is absent and Transmission cannot start.
     subprocess.run(['systemctl','start','zedair-transmission'],check=False)
     run('systemctl','start','zedair')
     if LOCAL_SOCKET_ACTIVE:run('systemctl','start','zedair-local.socket')
@@ -155,8 +155,8 @@ def main():
         else:
             start()
         raise
-    print('Zedair update complete. Refresh the browser (Ctrl+F5).')
-    print('SSD files, mount configuration and Python engine versions were not changed.')
+    print('ZDL update complete. Refresh the browser (Ctrl+F5).')
+    print('External Storage files, mount configuration and Python engine versions were not changed.')
     print('Keep the backup until you have checked the app. Backups contain private login cookies.')
 
 if __name__=='__main__':

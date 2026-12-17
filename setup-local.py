@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Advertise zed.local using Avahi and forward HTTP port 80 to the existing Zedair service."""
+"""Advertise zed.local using Avahi and forward HTTP port 80 to the existing ZDL service."""
 import argparse
 import json
 import os
@@ -10,7 +10,8 @@ import socket
 import subprocess
 import time
 
-MARKER='# Managed by Zedair Download Desk\n'
+MARKER='# Managed by ZDL\n'
+LEGACY_MARKERS=('# Managed by ZDL\n','# Managed by Zedair Download Desk\n')
 AVAHI=Path('/etc/avahi/avahi-daemon.conf')
 SYSTEMD=Path('/etc/systemd/system')
 
@@ -43,7 +44,7 @@ def units(binary, host, port):
     address=f'[{host}]:{port}' if ':' in host else f'{host}:{port}'
     return {
         'zedair-local.socket':MARKER+'''[Unit]
-Description=Zedair local HTTP port
+Description=ZDL local HTTP port
 [Socket]
 ListenStream=80
 BindIPv6Only=both
@@ -52,7 +53,7 @@ NoDelay=true
 WantedBy=sockets.target
 ''',
         'zedair-local.service':MARKER+f'''[Unit]
-Description=Zedair local HTTP forwarder
+Description=ZDL local HTTP forwarder
 Requires=zedair.service
 After=zedair.service
 [Service]
@@ -110,13 +111,13 @@ def main():
     if config.get('tls_cert'):raise SystemExit('This helper is for HTTP installations. Keep your configured HTTPS endpoint and use the README manual DNS guidance.')
     host=config.get('host','0.0.0.0');port=config.get('port',8787)
     if host not in ('0.0.0.0','127.0.0.1','::','::1') or type(port) is not int or not 1024<=port<=65535:
-        raise SystemExit('This helper expects the default local Zedair listener on an unprivileged port. See README.')
+        raise SystemExit('This helper expects the default local ZDL listener on an unprivileged port. See README.')
     host={'0.0.0.0':'127.0.0.1','::':'::1'}.get(host,host)
     binary=next((p for p in ('/usr/lib/systemd/systemd-socket-proxyd','/lib/systemd/systemd-socket-proxyd') if Path(p).exists()),None)
     if not binary:raise SystemExit('systemd-socket-proxyd is missing from this Ubuntu installation.')
     for name in units(binary,host,port):
         path=SYSTEMD/name
-        if path.exists() and not path.read_text().startswith(MARKER):raise SystemExit('Refusing to replace an unmanaged service: '+str(path))
+        if path.exists() and not path.read_text().startswith(LEGACY_MARKERS):raise SystemExit('Refusing to replace an unmanaged service: '+str(path))
     if (SYSTEMD/'zedair-local.socket').exists():
         subprocess.run(['systemctl','stop','zedair-local.socket','zedair-local.service'],check=False)
     with socket.socket(socket.AF_INET,socket.SOCK_STREAM) as probe:

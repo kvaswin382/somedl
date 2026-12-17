@@ -12,11 +12,11 @@ sudo ls /var/backups/zedair
 sudo bash upgrade.sh --rollback /var/backups/zedair/REPLACE_WITH_TIMESTAMP
 ```
 
-Rollback first saves a fresh backup, then restores the selected app, cookies, configuration and queue database. **Queue/history/settings changes since that backup are rolled back too.** SSD files stay as they are, so a restored queue can require verification. The updater does not back up the SSD payload or Python virtual environment. Do not use it to undo separate engine updates.
+Rollback first saves a fresh backup, then restores the selected app, cookies, configuration and queue database. **Queue/history/settings changes since that backup are rolled back too.** Files stay as they are, so a restored queue can require verification. The updater does not back up External Storage payload or Python virtual environment. Do not use it to undo separate engine updates.
 
 Backups contain private account sessions. Keep them private and keep at least the most recent known-good backup. They use internal storage; check `df -h /` and `sudo du -sh /var/backups/zedair` periodically. Delete older backups only after checking their exact names and confirming the current app works.
 
-## Take the SSD to Windows safely
+## Take External Storage to Windows safely
 
 1. In **Settings → Storage**, click **Prepare to disconnect**.
 2. On Ubuntu, run:
@@ -26,7 +26,7 @@ sudo systemctl stop zedair zedair-transmission
 sudo umount /srv/zedair-ssd
 ```
 
-3. Unplug only after unmount succeeds. If it says busy, close processes using the SSD; do not force-unmount it as a routine workaround.
+3. Unplug only after unmount succeeds. If it says busy, close processes using External Storage; do not force-unmount it as a routine workaround.
 4. Use the drive in Windows, then safely eject it there.
 5. Reconnect to Ubuntu:
 
@@ -37,7 +37,7 @@ sudo systemctl start zedair-transmission zedair
 
 6. Open the webpage and **Resume queue**. If `mount` says already mounted, continue with service startup. Verify torrents if Windows moved their files.
 
-The app checks the SSD UUID/mount before writing and during transfers. The unmounted mount-point directory is not writable by the service account, preventing fallback downloads onto the eMMC. Keep the reserve enabled: free-space monitoring has a delay and cannot reserve bytes against other programs.
+The app checks External Storage UUID/mount before writing and during transfers. The unmounted mount-point directory is not writable by the service account, preventing fallback downloads onto the eMMC. Keep the reserve enabled: free-space monitoring has a delay and cannot reserve bytes against other programs.
 
 ## Update download engines separately
 
@@ -86,8 +86,8 @@ df -h /srv/zedair-ssd
 | --- | --- |
 | Old webpage after a pull | Run `sudo bash upgrade.sh` from the updated checkout, then Ctrl+F5. Pulling source alone does not deploy it. |
 | Webpage cannot connect | Laptop IP, port 8787, service status, firewall and guest-network isolation. |
-| SSD offline | USB power/cable, mount UUID and `findmnt`. Reconnect with the Windows/SSD steps. Never disable `require_mount` to hide the error. |
-| Free-space reserve reached | Delete unwanted files through SSD files, or free space in Windows. Browsing/deletion work below the reserve. |
+| External Storage offline | USB power/cable, mount UUID and `findmnt`. Reconnect with the unmount/remount steps. Never disable `require_mount` to hide the error. |
+| Free-space reserve reached | Delete unwanted files through Files, or free space in Windows. Browsing/deletion work below the reserve. |
 | Instagram profile shows a count but no files | Upgrade to v2.1.2, then retry the same profile job; see [collection recovery](#instagram-collection-recovery). Existing working cookies need no replacement for this bug. |
 | Website DNS lookup fails | Run the [hostname checks](#website-dns-checks) on the laptop; other sites working does not establish that this domain resolves. |
 | Browser engine unavailable | Rerun `install-browser.sh`, check its sandbox test, restart the app. |
@@ -99,16 +99,16 @@ df -h /srv/zedair-ssd
 | X video fails | Confirm it is a video status URL; check your session and update engines. Private/deleted/restricted posts can remain unavailable. |
 | YouTube fails | Update engines, check Deno, inspect Details, and add YouTube cookies when required. |
 | Threads finds no media | Embedded exact-post media is unavailable or changed. Experimental extraction cannot handle every login wall/page format. |
-| Torrent offline after reconnect | Mount the SSD, then `sudo systemctl start zedair-transmission`. |
+| Torrent offline after reconnect | Mount External Storage, then `sudo systemctl start zedair-transmission`. |
 | File deletion blocked | Remove the owning torrent first, cancel the unfinished legacy job, or refresh if the file changed. |
 | Speed test fails | Check laptop internet/DNS and endpoint reachability. Proxy/firewall restrictions or endpoint errors can prevent a test. No result is fabricated. |
 | RAM limit reached | Pause torrents during Facebook collection; reduce playlist size. One media worker and one torrent still share the 2 GB RAM. |
 
 ### Storage and partial-file cleanup
 
-Media lives on the SSD. Account/queue state is on eMMC. History is limited to 1,000 jobs; clear finished history periodically. Keep only a few torrents loaded. Logs are bounded per job. Profile manifests/archives grow with the collection on the SSD; partials, engine caches and backups can accumulate.
+Media lives on External Storage. Account/queue state is on eMMC. History is limited to 1,000 jobs; clear finished history periodically. Keep only a few torrents loaded. Logs are bounded per job. Profile manifests/archives grow with the collection on External Storage; partials, engine caches and backups can accumulate.
 
-New jobs use `.incomplete/JOB_ID` on the SSD. Completed-job metadata is cleaned after publication. Cancelled/failed partials are retained. To reclaim them manually, stop **zedair**, inspect the exact job ID/path, and remove only that job’s working folder when you no longer need to resume it. Never delete all working folders while jobs are active. Old releases placed partials in visible per-job folders; finish or cancel those jobs before managing their files.
+New jobs use `.incomplete/JOB_ID` on External Storage. Completed-job metadata is cleaned after publication. Cancelled/failed partials are retained. To reclaim them manually, stop **zedair**, inspect the exact job ID/path, and remove only that job’s working folder when you no longer need to resume it. Never delete all working folders while jobs are active. Old releases placed partials in visible per-job folders; finish or cancel those jobs before managing their files.
 
 ### Forgotten administrator password
 
@@ -137,7 +137,7 @@ sudo systemctl disable --now zedair-local.socket
 sudo systemctl stop zedair-local.service
 ```
 
-This keeps files and configuration. To re-enable: `sudo systemctl enable --now zedair-transmission zedair` with the SSD connected.
+This keeps files and configuration. To re-enable: `sudo systemctl enable --now zedair-transmission zedair` with External Storage connected.
 
 ## Where things live
 
@@ -149,14 +149,14 @@ This keeps files and configuration. To re-enable: `sudo systemctl enable --now z
 | `/etc/systemd/system/zedair-local.socket` and `.service` | Optional port-80 local address proxy |
 | `/etc/zedair` | Private service configuration and setup key |
 | `/var/lib/zedair` | Account, login sessions, queue, preferences, cookies and torrent state |
-| `/srv/zedair-ssd/Zedair` | Downloads on the USB SSD |
+| `/srv/zedair-ssd/Zedair` | Downloads on External Storage |
 | `/var/backups/zedair` | Private backups made by the app upgrader |
 
 The implementation uses Python’s standard library for the server, plain HTML/CSS/JS, yt-dlp, gallery-dl, FFmpeg, Deno and a private Transmission daemon. No Docker, Redis or Node server is required. The optional Facebook profile tool launches one sandboxed Playwright Chromium browser only during collection, then closes it before video downloads. Direct Facebook videos do not need that browser. The service has CPU/memory limits; these are safeguards, not a measured performance guarantee on your hardware.
 
 ## Instagram collection recovery
 
-Retry the existing profile job after upgrading to preserve its media-ID archive and partial files. Old v1.3 false-completion counters are repaired automatically. Do not delete working cookies or SSD folders for that historical counter bug. Inspect Details for actual authentication, verification, rate-limit or pagination errors before retrying.
+Retry the existing profile job after upgrading to preserve its media-ID archive and partial files. Old v1.3 false-completion counters are repaired automatically. Do not delete working cookies or External Storage folders for that historical counter bug. Inspect Details for actual authentication, verification, rate-limit or pagination errors before retrying.
 
 ## Website DNS checks
 

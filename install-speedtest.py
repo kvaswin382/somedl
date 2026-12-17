@@ -14,8 +14,8 @@ SHA256='35e084567a6388631fb10cf01e5e0d6b57a67d34ede2b72ba111b3d9164c8b94'
 
 def main():
     if os.geteuid()!=0:raise SystemExit('Run: sudo bash install-speedtest.sh')
-    if platform.machine()!='x86_64':raise SystemExit('This installer targets your x86_64 Zedair.')
-    if not Path('/opt/zedair').is_dir():raise SystemExit('Install Zedair first.')
+    if platform.machine()!='x86_64':raise SystemExit('This installer targets x86_64 hosts.')
+    if not Path('/opt/zedair').is_dir():raise SystemExit('Install ZDL first.')
     if not shutil.which('dpkg-deb'):raise SystemExit('dpkg-deb is required (included with Ubuntu).')
     with tempfile.TemporaryDirectory(prefix='zedair-speedtest-') as temp:
         base=Path(temp);package=base/'speedtest.deb'

@@ -4,7 +4,7 @@
 
 ## First installation
 
-Skip this section if Zedair is already installed; use the [upgrade instructions](../README.md#upgrade-an-existing-installation).
+Skip this section if ZDL is already installed; use the [upgrade instructions](../README.md#upgrade-an-existing-installation).
 
 ### 1. Get the source onto Ubuntu
 
@@ -36,23 +36,23 @@ cd Zedair-Download-Desk
 
 Find your Ubuntu username with `whoami` and the laptop IP with `hostname -I`. WinSCP/SFTP is also suitable for copying the ZIP. Extract into a clean folder so old files do not get mixed into a new release.
 
-### 2. Connect the SSD and install
+### 2. Connect External Storage and install
 
 ```bash
 lsblk -o NAME,SIZE,FSTYPE,MOUNTPOINTS
 sudo bash install.sh
 ```
 
-1. Select your roughly 476.9 GiB exFAT SSD from the numbered list. Device names can change; check its size and filesystem.
+1. Select your roughly 476.9 GiB exFAT External Storage from the numbered list. Device names can change; check its size and filesystem.
 2. Review the selected disk, then type `INSTALL`.
 3. Wait for Ubuntu packages, Python packages and the Deno runtime to install. Internet access to Ubuntu mirrors, PyPI and GitHub is needed. Keep at least 2 GiB free on the eMMC.
 4. Note the printed LAN URL and setup key.
 5. Open `http://LAPTOP_IP:8787` from another device on your home network.
 6. Enter the setup key and create your superuser with a password of at least 12 characters.
 
-The installer never formats or repartitions a drive. It mounts the SSD by UUID at `/srv/zedair-ssd` and uses its `Zedair` folder. Files elsewhere on the SSD are not exposed by the app. exFAT stays compatible with Windows.
+The installer never formats or repartitions a drive. It mounts External Storage by UUID at `/srv/zedair-ssd` and uses its `Zedair` directory. Files elsewhere on External Storage are not exposed by the app. exFAT stays compatible with Windows.
 
-If the selected SSD is already mounted or has an existing conflicting fstab entry, the installer stops for you to review it. Do not blindly remove mount entries. Fix dependency/network errors and rerun the installer if the initial installation stops.
+If the selected External Storage is already mounted or has an existing conflicting fstab entry, the installer stops for you to review it. Do not blindly remove mount entries. Fix dependency/network errors and rerun the installer if the initial installation stops.
 
 For speed testing, also follow **Test the laptop’s internet speed → One-time engine installation** in the linked guides. Other downloads do not require that optional engine.
 
@@ -64,7 +64,7 @@ findmnt /srv/zedair-ssd
 hostname -I
 ```
 
-Both services normally show `active` with the SSD connected. Recover the first-run key with:
+Both services normally show `active` with External Storage connected. Recover the first-run key with:
 
 ```bash
 sudo cat /etc/zedair/setup-key
@@ -97,8 +97,8 @@ If the IP:8787 URL works but `zed.local` does not, check mDNS/client support and
 If UFW is active, find your real LAN subnet using `ip -4 route`. Replace this **example** subnet with yours:
 
 ```bash
-sudo ufw allow from 192.168.1.0/24 to any port 80 proto tcp comment 'Zedair home LAN web'
-sudo ufw allow from 192.168.1.0/24 to any port 5353 proto udp comment 'Zedair home LAN mDNS'
+sudo ufw allow from 192.168.1.0/24 to any port 80 proto tcp comment 'ZDL home LAN web'
+sudo ufw allow from 192.168.1.0/24 to any port 5353 proto udp comment 'ZDL home LAN mDNS'
 ```
 
 Do not enable UFW over SSH without preserving SSH access. No WAN port forwarding is needed. HTTP does not encrypt credentials; the HTTPS section explains the separate TLS option.
@@ -147,7 +147,7 @@ Preserve valid JSON, including commas. Restart `sudo systemctl restart zedair` a
 If UFW blocks access, find your actual subnet with `ip -4 route`. For **192.168.1.0/24 only as an example**:
 
 ```bash
-sudo ufw allow from 192.168.1.0/24 to any port 8787 proto tcp comment 'Zedair home LAN'
+sudo ufw allow from 192.168.1.0/24 to any port 8787 proto tcp comment 'ZDL home LAN'
 ```
 
 Replace that subnet with yours. Do not enable UFW over SSH without preserving your SSH access. The installer makes no firewall changes.

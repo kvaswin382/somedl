@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Interactive Ubuntu installer. Never formats or partitions a drive."""
+"""Interactive Ubuntu/Debian installer for ZDL. Never formats or partitions a drive."""
+import argparse
 import datetime
 import engine_settings
 import hashlib
@@ -67,26 +68,38 @@ def setup_deno():
 def main():
     if os.geteuid() != 0:
         raise SystemExit('Run: sudo bash install.sh')
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--disk', help='External exFAT UUID or device path (e.g. /dev/sdb1)')
+    parser.add_argument('--yes', '-y', action='store_true', help='Skip INSTALL confirmation prompt')
+    args = parser.parse_args()
     if platform.machine() != 'x86_64':
         raise SystemExit('This installer supports x86_64 Ubuntu and Debian.')
     release = Path('/etc/os-release').read_text()
     os_id=dict(line.split('=',1) for line in release.splitlines() if '=' in line).get('ID','').strip(chr(34))
     if os_id not in ('ubuntu','debian') or sys.version_info < (3,11):
         raise SystemExit('Use Ubuntu 24.04+ or Debian 12+ with Python 3.11 or newer.')
-    print('\nZEDAIR DOWNLOAD DESK\nNo formatting. No repartitioning. Existing files stay in place.\n')
+    print('\nZDL (Self-Hosted Downloader)\nNo formatting. No repartitioning. Existing files stay in place.\n')
     previous = json.loads(CONFIG.read_text()) if CONFIG.exists() else None
     device = None
     if not previous:
         disks = json.loads(run('lsblk', '-J', '-p', '-o', 'NAME,SIZE,FSTYPE,MOUNTPOINTS,UUID', capture=True))['blockdevices']
         candidates = [d for d in walk_disks(disks) if d.get('fstype') == 'exfat' and d.get('uuid')]
         if not candidates:
-            raise SystemExit('No exFAT SSD found. Connect your SSD, then run this installer again.')
+            raise SystemExit('No exFAT External Storage found. Connect your drive, then run this installer again.')
         for i, disk in enumerate(candidates, 1):
             print(f"{i}. {disk['name']}  {disk['size']}  exFAT  UUID={disk['uuid']}  mounted={disk.get('mountpoints')}")
-        choice = input('\nSSD number [1]: ').strip() or '1'
-        if not choice.isdigit() or not 1 <= int(choice) <= len(candidates):
-            raise SystemExit('Invalid choice. Nothing was changed.')
-        disk = candidates[int(choice)-1]
+        if args.disk:
+            matches = [d for d in candidates if args.disk in (d['name'], d['uuid'])]
+            if len(matches) != 1:
+                raise SystemExit(f'Could not uniquely match --disk {args.disk}')
+            disk = matches[0]
+        elif len(candidates) == 1 and args.yes:
+            disk = candidates[0]
+        else:
+            choice = input('\nExternal Storage number [1]: ').strip() or '1'
+            if not choice.isdigit() or not 1 <= int(choice) <= len(candidates):
+                raise SystemExit('Invalid choice. Nothing was changed.')
+            disk = candidates[int(choice)-1]
         device, uuid = disk['name'], disk['uuid']
         if not re.fullmatch(r'[A-Fa-f0-9-]+', uuid):
             raise SystemExit('Unexpected drive UUID')
@@ -97,16 +110,16 @@ def main():
         for line in fstab.splitlines():
             fields = line.split()
             if fields and not fields[0].startswith('#') and (uuid.lower() in fields[0].lower() or (len(fields)>1 and fields[1]==str(MOUNT))):
-                raise SystemExit('An existing fstab entry uses this SSD or mount point. Review it before installing; it has not been changed.')
+                raise SystemExit('An existing fstab entry uses this External Storage or mount point. Review it before installing; it has not been changed.')
         if MOUNT.exists() and any(MOUNT.iterdir()):
             raise SystemExit(f'{MOUNT} is not empty. Choose a clean mount location before continuing.')
         print(f'\nWill mount {device} by UUID at {MOUNT}, and use ONLY its Zedair folder.')
         print('Installs Python download tools, FFmpeg, Deno and a private Transmission service. Web port: 8787.')
-        if input('Type INSTALL to continue: ').strip() != 'INSTALL':
+        if not args.yes and input('Type INSTALL to continue: ').strip() != 'INSTALL':
             raise SystemExit('Cancelled. Nothing was changed.')
     else:
         uuid = previous['ssd_uuid']
-        print('Existing Zedair installation found. Updating application files; keeping account, queue and configuration.')
+        print('Existing ZDL installation found. Updating application files; keeping account, queue and configuration.')
     # Avoid adding unbounded pip caches to the 32 GB eMMC.
     if shutil.disk_usage('/').free < 2*1024**3:
         raise SystemExit('Keep at least 2 GiB free on the internal drive before installation.')
@@ -143,7 +156,7 @@ def main():
         shutil.copy2('/etc/fstab', '/etc/fstab.zedair-backup-'+stamp)
         fstab = Path('/etc/fstab').read_text()
         entry = f'UUID={uuid} {MOUNT} exfat defaults,nofail,x-systemd.device-timeout=10,uid={user.pw_uid},gid={user.pw_gid},fmask=0177,dmask=0077,noexec,nodev,nosuid 0 0'
-        save(Path('/etc/fstab'), fstab.rstrip()+'\n\n# Zedair external SSD — existing exFAT; never format\n'+entry+'\n')
+        save(Path('/etc/fstab'), fstab.rstrip()+'\n\n# ZDL External Storage — existing exFAT; never format\n'+entry+'\n')
         save(CONFIG, json.dumps(config, indent=2)+'\n', 0o640)
         os.chown(CONFIG, 0, user.pw_gid)
         run('systemctl', 'daemon-reload')
@@ -152,16 +165,16 @@ def main():
         run('mount', MOUNT)
     actual = os.stat('/dev/disk/by-uuid/'+uuid).st_rdev
     if not os.path.ismount(MOUNT) or os.stat(MOUNT).st_dev != actual:
-        raise SystemExit('SSD mount verification failed. Services were not installed.')
+        raise SystemExit('External Storage mount verification failed. Services were not installed.')
     root = MOUNT/'Zedair'
     if root.is_symlink():
-        raise SystemExit('Zedair must be a real directory, not a link.')
+        raise SystemExit('Media folder must be a real directory, not a link.')
     root.mkdir(exist_ok=True)
     for folder in ('YouTube', 'Instagram', 'X', 'Threads', 'Torrents'):
         (root/folder).mkdir(exist_ok=True)
     if previous and Path('/etc/systemd/system/zedair.service').exists():
         run('systemctl', 'stop', 'zedair.service')
-    for name in ('instagram_browser.py','instagram_fallback.py','instagram_rapidapi.py','rapidapi_config.py','remote_serve.py','remote_ftp.py','app_time.py','gallery_meter.py','torrent_add.py','activities.py','job_logs.py','storage_tools.py','remotes.py','remote_download.py','schedules.py','backups.py','system_control.py','reddit_media.py','url_input.py','download_http.py','engine_settings.py','web_session.py','notifications.py','health_alerts.py','browser_capture.py','download_engine.py','instagram_story.py','maintenance.py','server.py', 'media.py', 'platforms.py', 'publishing.py', 'speedcheck.py','systemstats.py', 'profiles.py', 'facebook_profile.py', 'instagram_profile.py', 'browser_video.py', 'page_media.py', 'fileops.py','torrent_ownership.py','worker_activity.py','instagram_policy.py','ytdlp_plugins.py','cleaner.py', 'setup-local.py', 'setup-local.sh', 'install-facebook.sh', 'install-browser.sh', 'install-speedtest.py', 'install-speedtest.sh', 'README.md',  'LICENSE', 'requirements.txt', 'update.sh', 'upgrade.sh', 'upgrade.py'):
+    for name in ('instagram_browser.py','instagram_fallback.py','instagram_rapidapi.py','rapidapi_config.py','remote_serve.py','remote_ftp.py','app_time.py','gallery_meter.py','torrent_add.py','activities.py','job_logs.py','storage_tools.py','remotes.py','remote_download.py','schedules.py','backups.py','system_control.py','reddit_media.py','url_input.py','download_http.py','engine_settings.py','web_session.py','notifications.py','health_alerts.py','browser_capture.py','download_engine.py','instagram_story.py','maintenance.py','server.py', 'media.py', 'platforms.py', 'publishing.py', 'speedcheck.py','systemstats.py', 'profiles.py', 'facebook_profile.py', 'instagram_profile.py', 'browser_video.py', 'page_media.py', 'fileops.py','torrent_ownership.py','worker_activity.py','instagram_policy.py','ytdlp_plugins.py','cleaner.py', 'setup-local.py', 'setup-local.sh', 'install-facebook.sh', 'install-browser.sh', 'install-speedtest.py', 'install-speedtest.sh', 'README.md', 'MIGRATION.md', 'AGENT.md', 'LICENSE', 'requirements.txt', 'update.sh', 'upgrade.sh', 'upgrade.py'):
         shutil.copy2(BASE/name, APP/name)
     shutil.copytree(BASE/'static', APP/'static', dirs_exist_ok=True)
     run('python3', '-m', 'venv', APP/'venv')
@@ -169,7 +182,7 @@ def main():
     try:
         setup_deno()
     except Exception as exc:
-        raise SystemExit('Deno installation failed: '+str(exc)+'. Rerun install.sh after fixing connectivity/runtime compatibility. SSD files are safe.')
+        raise SystemExit('Deno installation failed: '+str(exc)+'. Rerun install.sh after fixing connectivity/runtime compatibility. External Storage files are safe.')
     save(CONFIG, json.dumps(config, indent=2)+'\n', 0o640)
     os.chown(CONFIG, 0, user.pw_gid)
     transmission = STATE/'transmission'
@@ -196,7 +209,7 @@ def main():
     install_system_control()
     mount_unit = run('systemd-escape', '--path', '--suffix=mount', MOUNT, capture=True).strip()
     save(Path('/etc/systemd/system/zedair-transmission.service'), f'''[Unit]
-Description=Zedair private torrent engine
+Description=ZDL private torrent engine
 After=network-online.target {mount_unit}
 Wants=network-online.target
 RequiresMountsFor={MOUNT}
@@ -229,7 +242,7 @@ LogRateLimitBurst=20
 WantedBy=multi-user.target
 ''')
     save(Path('/etc/systemd/system/zedair.service'), f'''[Unit]
-Description=Zedair Download Desk
+Description=ZDL Media Server
 After=network-online.target zedair-transmission.service
 Wants=network-online.target zedair-transmission.service
 
