@@ -45,6 +45,8 @@ const selectedFiles = new Set();
 const fileHistory = [''];
 let fileHistoryPos = 0;
 let currentEntries = [];
+let lastFilesData = null;
+let filesSeq = 0;
 let previewList = [];
 let previewIndex = -1;
 
@@ -1212,6 +1214,7 @@ function entryIcon(e) {
 }
 
 function renderFiles(data) {
+  lastFilesData = data;
   currentEntries = data.entries || [];
   $$('[data-file-view]').forEach(x => x.classList.toggle('selected', x.dataset.fileView === fileView));
   renderBreadcrumbs();
@@ -1231,9 +1234,8 @@ function renderFiles(data) {
       return `
         <div class="file-row">
           ${e.directory ? '<span></span>' : `<input type="checkbox" data-select-file="${E(e.name)}" ${selectedFiles.has(e.name) ? 'checked' : ''}>`}
-          <div class="file-row-thumb">${thumbSrc ? `<img src="${E(thumbSrc)}" alt="" loading="lazy">` : entryIcon(e)}</div>
           <button type="button" class="file-row-main" ${e.directory ? `data-file-folder="${E(rel)}"` : `data-preview-file="${E(e.name)}"`}>
-            <span>${svgIcon(e.directory ? 'folder' : e.preview === 'video' ? 'video' : 'file', 16)}</span>
+            <span class="file-row-thumb">${thumbSrc ? `<img src="${E(thumbSrc)}" alt="" loading="lazy">` : entryIcon(e)}</span>
             <span class="file-row-name">${E(e.name)}</span>
           </button>
           <span class="file-row-size">${e.directory ? (e.size_scanned ? bytes(e.size) : 'Folder') : bytes(e.size)}</span>
@@ -1257,10 +1259,10 @@ function renderFiles(data) {
       return `
         <article class="file-card">
           ${e.directory ? '' : `<input type="checkbox" class="file-card-check" data-select-file="${E(e.name)}" ${selectedFiles.has(e.name) ? 'checked' : ''}>`}
-          <button type="button" class="file-thumb ${thumbSrc ? '' : 'placeholder'}" ${e.directory ? `data-file-folder="${E(rel)}"` : `data-preview-file="${E(e.name)}"`}>
-            ${thumbSrc ? `<img src="${E(thumbSrc)}" alt="" loading="lazy">` : `<span>${entryIcon(e)}</span>`}
-          </button>
-          <button type="button" class="file-card-btn" ${e.directory ? `data-file-folder="${E(rel)}"` : `data-preview-file="${E(e.name)}"`}>
+          <button type="button" class="file-card-open" ${e.directory ? `data-file-folder="${E(rel)}"` : `data-preview-file="${E(e.name)}"`}>
+            <div class="file-thumb ${thumbSrc ? '' : 'placeholder'}">
+              ${thumbSrc ? `<img src="${E(thumbSrc)}" alt="" loading="lazy">` : `<span>${entryIcon(e)}</span>`}
+            </div>
             <span class="file-name">${E(e.name)}</span>
             <span class="file-meta">${e.directory ? (e.size_scanned ? bytes(e.size) : 'Folder') : `${bytes(e.size)} · ${appDateShort(e.date)}`}</span>
           </button>
@@ -1316,13 +1318,15 @@ async function pollVideoThumbnails(names) {
 
 async function loadFiles() {
   if (!state.authenticated) return;
+  const seq = ++filesSeq;
   const [sort, order] = fileSort.split('-');
   const offset = (filePage - 1) * filePageSize;
   try {
     const res = await api(`folders?path=${encodeURIComponent(currentFolder)}&offset=${offset}&limit=${filePageSize}&sort=${sort}&order=${order}&search=${encodeURIComponent(fileSearch)}`);
+    if (seq !== filesSeq) return;
     renderFiles(res);
   } catch (err) {
-    $('#fileList').innerHTML = `<div class="inline-alert error">${E(err.message)}</div>`;
+    if (seq === filesSeq) $('#fileList').innerHTML = `<div class="inline-alert error">${E(err.message)}</div>`;
   }
 }
 
@@ -1344,6 +1348,7 @@ $$('[data-file-view]').forEach(b => b.onclick = () => {
   fileView = b.dataset.fileView;
   localStorage.setItem('zdl_file_view', fileView);
   $$('[data-file-view]').forEach(x => x.classList.toggle('selected', x === b));
+  if (lastFilesData) renderFiles(lastFilesData);
   loadFiles();
 });
 
