@@ -1,8 +1,8 @@
-name: Verify downloader
+name: Verify ZDL
 on:
   push:
-    branches: [main, 'improve/**', 'fix/**']
   pull_request:
+  workflow_dispatch:
 permissions:
   contents: read
 jobs:

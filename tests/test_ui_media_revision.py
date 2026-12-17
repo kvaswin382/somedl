@@ -68,7 +68,7 @@ class AlertsTests(unittest.TestCase):
         self.assertIn('RAM usage',self.monitor.sample(self.readings,self.settings,130)[0])
     def test_ssd_alert_identifies_free_space(self):
         self.readings['ssd']['available']=2*1024**3
-        self.assertIn('External SSD free space: 2.0 GiB',self.monitor.sample(self.readings,self.settings,0)[0])
+        self.assertIn('External Storage free space: 2.0 GiB',self.monitor.sample(self.readings,self.settings,0)[0])
     def test_actual_disk_snapshot_does_not_report_zero_free_space(self):
         from systemstats import disk_stats
         from collections import namedtuple

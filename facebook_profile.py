@@ -137,7 +137,16 @@ def facebook_photos(documents, url):
                     best = max(_photo_candidates(node), default=(0, None))[1]
                     if best and best not in photos:
                         photos.append(best)
-            stack.extend(v for v in node.values() if isinstance(v, (dict, list)))
+            stack.extend(v for v in node.values() if isinstance(v, (dict, list, str)))
+        elif isinstance(node, str) and len(node) < 2 * 1024 * 1024:
+            stripped = node.lstrip()
+            if stripped.startswith('for (;;);'):
+                stripped = stripped[9:].lstrip()
+            if stripped.startswith(('{', '[')):
+                try:
+                    stack.append(json.loads(stripped))
+                except ValueError:
+                    pass
     return photos
 
 
