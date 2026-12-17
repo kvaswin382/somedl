@@ -769,7 +769,7 @@ function renderJobs(fastOnly = false) {
   if (typeof renderQueuePolicies === 'function') renderQueuePolicies();
 }
 
-$('#searchJobs').addEventListener('input', () => { queuePage = 1; renderJobs(); });
+$('#searchJobs').addEventListener('input', () => { queuePage = 1; selectedJobs.clear(); renderJobs(); });
 $('#queuePageSize').onchange = e => { queuePageSize = Number(e.target.value) || 20; queuePage = 1; renderJobs(); };
 $('#queuePrev').onclick = () => { if (queuePage > 1) { queuePage--; renderJobs(); } };
 $('#queueNext').onclick = () => { queuePage++; renderJobs(); };
