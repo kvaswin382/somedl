@@ -607,6 +607,7 @@ with sync_playwright() as pw:
             expect(page.locator('#backupTasks strong')).to_have_text('Backup · Running')
             no_overflow(page);screenshot(page,'backup-progress-mobile')
             page.unroute('**/api/tasks')
+            page.locator('[data-cloud-tab=remotes]').click()
             page.locator('#newCryptRemote').click()
             expect(page.locator('#remoteConfigDialog')).to_be_visible()
             expect(page.locator('#remoteConfigForm [name=provider]')).to_have_value('crypt')
