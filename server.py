@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Zedair Download Desk — a small, single-user LAN download server."""
+"""ZDL — Self-hosted media downloader & LAN storage server."""
 import argparse
 import importlib.metadata
 import base64
@@ -170,7 +170,7 @@ class Transmission:
                         continue
                     raise APIError('Torrent engine rejected the request. Check its service and credentials.', 503)
                 except (OSError, ValueError):
-                    raise APIError('Torrent engine is offline. Check zedair-transmission on the laptop.', 503)
+                    raise APIError('Torrent engine is offline. Check zedair-transmission on the host.', 503)
             raise APIError('Torrent engine session handshake failed', 503)
 
 
@@ -327,21 +327,21 @@ class Desk:
         try:
             if self.config.get('require_mount', True):
                 if not os.path.ismount(self.mount):
-                    raise APIError('SSD is not mounted. Downloads are waiting safely.')
+                    raise APIError('External Storage is not mounted. Downloads are waiting safely.')
                 uuid = self.config.get('ssd_uuid')
                 if not uuid:
-                    raise APIError('SSD identity is not configured')
+                    raise APIError('External Storage identity is not configured')
                 device = Path('/dev/disk/by-uuid') / uuid
                 if not device.exists() or device.stat().st_rdev != self.mount.stat().st_dev:
-                    raise APIError('The mounted drive does not match your configured SSD')
+                    raise APIError('The mounted drive does not match your configured External Storage')
             if not self.root.is_dir() or self.root.is_symlink():
-                raise APIError('The Zedair folder is missing or is a symbolic link')
+                raise APIError('The External Storage media folder is missing or is a symbolic link')
             disk = shutil.disk_usage(self.root)
             status.update(free=disk.free, total=disk.total)
             if reserve and disk.free < self.get_setting('reserve_gib', 5) * 1024**3:
-                raise APIError('SSD free space is below the configured reserve')
+                raise APIError('External Storage free space is below the configured reserve')
             if not os.access(self.root, os.W_OK):
-                raise APIError('Zedair folder is not writable by the service user')
+                raise APIError('External Storage folder is not writable by the service user')
             status['ready'] = True
         except (OSError, APIError) as exc:
             status['reason'] = str(exc)
@@ -356,7 +356,7 @@ class Desk:
         path = self.root / relative
         resolved = path.resolve()
         if not resolved.is_relative_to(self.root.resolve()):
-            raise APIError('Folder is outside Zedair', 403)
+            raise APIError('Folder is outside External Storage', 403)
         current = self.root
         for part in relative.split('/') if relative else []:
             current /= part
@@ -375,7 +375,18 @@ class Desk:
     def update_job(self, jid, **fields):
         if 'status' in fields:
             import activities
-            activities.record(self,'download '+fields['status'],jid+' '+str(fields.get('detail',''))+'\n'+str(fields.get('last_error','')),job=jid)
+            with self.lock:
+                row = self.db.execute('SELECT name,url,folder,subdir FROM jobs WHERE id=?', (jid,)).fetchone()
+            title = (row['name'] or row['url']) if row else jid
+            url = row['url'] if row else ''
+            dest = '/'.join(p for p in ((row['folder'] if row else ''), (row['subdir'] if row else '')) if p) or 'Root'
+            head = ' · '.join(p for p in (title, f'Folder: {dest}' if row else '', str(fields.get('detail') or '')) if p)
+            parts = [head]
+            if fields.get('last_error'):
+                parts.append(str(fields['last_error'])[:900])
+            if url:
+                parts.append('URL: ' + url)
+            activities.record(self, 'download ' + fields['status'], '\n'.join(parts), job=jid, category='errors' if fields['status'] == 'error' else 'downloads')
         fields['updated'] = now()
         with self.lock:
             self.db.execute('UPDATE jobs SET ' + ','.join(k + '=?' for k in fields) + ' WHERE id=?', (*fields.values(), jid))
@@ -467,7 +478,7 @@ class Desk:
         if type(limit) is not int or not 10<=limit<=10000:raise APIError('Scroll limit must be between 10 and 10,000')
         if not self.platform_settings()[platform]['enabled']:raise APIError('Enable this platform in Settings first')
         if not platforms.cookie_status(self.state,platform)['usable']:raise APIError('Add a usable '+platform+' session in Settings → Platforms first')
-        if platform=='facebook' and not profiles.browser_ready():raise APIError('Install the optional collector on the laptop: sudo bash /opt/zedair/install-facebook.sh')
+        if platform=='facebook' and not profiles.browser_ready():raise APIError('Install the optional collector on the host: sudo bash /opt/zedair/install-facebook.sh')
         folder=safe_relative(data.get('folder',''))
         subdir='' if folder else safe_relative(('Instagram' if platform=='instagram' else 'Facebook')+'/'+username)
         with self.lock:
@@ -479,7 +490,7 @@ class Desk:
                 VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,2,?,?,?)""",(jid,url,engine_for(url),folder,platform.title()+' / '+username,subdir,'best',0,0,platform,'queued',now(),now(),self.next_position(),mode,username,limit))
             self.db.execute('UPDATE jobs SET images_only=?,queue_lane=? WHERE id=?',(int(images_only),'instagram' if platform=='instagram' else 'base',jid))
             self.db.commit()
-        return {'id':jid,'destination':'/'.join(x for x in ('Zedair',folder,subdir) if x)}
+        return {'id':jid,'destination':'/'.join(x for x in ('External Storage',folder,subdir) if x)}
 
     def cookie_for(self, job):
         slot = job['cookie_profile']
@@ -883,7 +894,8 @@ class Desk:
                 saved=self.rows('SELECT status FROM jobs WHERE id=?',(jid,))
                 if saved and saved[0]['status']=='done':
                     from storage_tools import queue_thumbnails
-                    paths=[self.root/self.job(jid)['folder']/self.job(jid)['subdir']/r['target'] for r in self.rows('SELECT target FROM published WHERE job=? AND complete=1',(jid,))]
+                    done_job=self.job(jid)
+                    paths=[self.root/done_job['folder']/done_job['subdir']/r['target'] for r in self.rows('SELECT target FROM published WHERE job=? AND complete=1',(jid,))]
                     queue_thumbnails(self,paths,embed=True)
             (self.state / ('video-' + jid + '.json')).unlink(missing_ok=True)
             (self.state / ('instagram-' + jid + '.json')).unlink(missing_ok=True)
@@ -1056,7 +1068,7 @@ class Desk:
                 'torrent_error': self.torrent_error, 'telegram_result':self.get_setting('telegram_last_result',{}), 'settings_schema':engine_settings.schema(), 'settings': {**self.settings(),'instagram_rapidapi_saved_keys':['••••'+k[-4:] if len(k)>4 else '••••' for k in self.get_setting('instagram_rapidapi_keys','').split()],'instagram_rapidapi_keys':'','instagram_rapidapi_key_count':len(self.get_setting('instagram_rapidapi_keys','').split()),'telegram_bot_token':'','telegram_token_set':bool(self.get_setting('telegram_bot_token',''))}, 'speedtest': self.speedtest.snapshot(),
                 'cookies': {s: (self.state / ('cookies-' + s + '.txt')).exists() for s in COOKIE_SLOTS},
                 'platforms': self.platform_settings(), 'cookie_status': {s: platforms.cookie_status(self.state,s) for s in COOKIE_SLOTS},
-                'engine_versions':self.engine_versions,'uptime': int(now()-self.started), 'version': '2.4.16', 'tools': {'facebook_browser': profiles.browser_ready(), 'local_url': 'http://zed.local', 'local_enabled': Path('/etc/zedair/local-address-enabled').exists()}, 'session_days': DAYS}
+                'engine_versions':self.engine_versions,'uptime': int(now()-self.started), 'version': '3.0.0', 'about': {'name': 'ZDL', 'version': '3.0.0', 'semver': {'major': 3, 'minor': 0, 'patch': 0}, 'python': f'{sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}', 'app_dir': str(HERE), 'state_dir': str(self.state), 'storage_root': str(self.root)}, 'tools': {'facebook_browser': profiles.browser_ready(), 'local_url': 'http://zed.local', 'local_enabled': Path('/etc/zedair/local-address-enabled').exists()}, 'session_days': DAYS}
 
     def add_stories(self,data):
         from instagram_story import target
@@ -1065,13 +1077,13 @@ class Desk:
         if not platforms.cookie_status(self.state,'instagram')['usable']:raise APIError('Add a usable Instagram session in Settings first')
         folder=safe_relative(data.get('folder',''))
         with self.lock:
-            if self.rows("SELECT id FROM jobs WHERE url=? AND status IN ('queued','running','paused','retry','blocked')",(url,)):raise APIError('This story/highlight collection is already queued')
+            if self.rows("SELECT id FROM jobs WHERE url=? AND remove_requested=0 AND status IN ('queued','running','paused','retry','blocked')",(url,)):raise APIError('This story/highlight collection is already queued')
             if len(self.rows('SELECT id FROM jobs'))>=10000:raise APIError('History is full; clear finished history')
             jid=secrets.token_hex(6);subdir='' if folder else ('Instagram/'+owner if owner else 'Instagram')
             self.db.execute("""INSERT INTO jobs(id,url,kind,folder,name,subdir,quality,playlist,subtitles,cookie_profile,status,created,updated,position,layout,profile_mode,profile_username)
                 VALUES(?,?,?,?,?,?,'best',0,0,'instagram','queued',?,?,?,2,?,?)""",(jid,url,'instagram',folder,'Instagram '+mode,subdir,now(),now(),self.next_position(),mode,owner))
             self.db.execute("UPDATE jobs SET queue_lane='instagram' WHERE id=?",(jid,));self.db.commit()
-        return {'id':jid,'destination':'Zedair/'+(folder or ('Instagram/'+(owner or '<resolved owner>')))}
+        return {'id':jid,'destination':'External Storage/'+(folder or ('Instagram/'+(owner or '<resolved owner>')))}
 
     def record_usage(self,jid,count):
         if count<=0:return
@@ -1147,8 +1159,8 @@ class Desk:
             if path.stat().st_size<=1024*1024:photo=path.read_bytes()
             path.unlink(missing_ok=True)
         if not settings.get('telegram_errors') and not photo:return
-        from notifications import sanitized
-        message='Download failed: '+job['name']+'\n'+sanitized(job['url'])+'\n'+sanitized(error)
+        from notifications import format_download_failure
+        message=format_download_failure(job,error)
         try:self.notices.put_nowait((message,photo))
         except queue.Full:pass
 
@@ -1167,7 +1179,7 @@ class Desk:
             self.stop.wait(5)
 
     def notification_loop(self):
-        from notifications import send,test_delivery
+        from notifications import send,test_delivery,format_test_message,HTML_PREFIXES
         while not self.stop.is_set():
             critical=True
             try:message,photo=self.critical_notices.get_nowait()
@@ -1176,7 +1188,9 @@ class Desk:
                 try:message,photo=self.notices.get(timeout=1)
                 except queue.Empty:continue
             settings=self.settings()
-            result=test_delivery(settings) if message=='Zedair test notification' and not critical else send(settings,message,photo,critical=critical)
+            is_test=(not critical and message in (format_test_message(),'ZDL test notification','Zedair test notification'))
+            use_html=critical or str(message).startswith(HTML_PREFIXES)
+            result=test_delivery(settings) if is_test else send(settings,message,photo,critical=critical,html=use_html)
             # Persist only Telegram-confirmed group migrations; never overwrite a newer edit.
             with self.lock:
                 for old,new in result.get('migrations',{}).items():
@@ -1216,7 +1230,7 @@ class Desk:
 
 
 class Handler(BaseHTTPRequestHandler):
-    server_version = 'Zedair'
+    server_version = 'ZDL'
     protocol_version = 'HTTP/1.1'
 
     @property
@@ -1256,9 +1270,14 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header('Content-Security-Policy', "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
 
     def reply(self, data, status=200, cookie=None):
-        if self.command=='POST' and not (urllib.parse.urlsplit(self.path).path=='/api/files/upload' and isinstance(data,dict) and 'offset' in data):
+        req_path=urllib.parse.urlsplit(self.path).path
+        is_upload_chunk=(req_path=='/api/files/upload' and isinstance(data,dict) and 'offset' in data)
+        if self.command=='POST' and not is_upload_chunk and not (status<400 and getattr(self,'_audit_skip',False)):
             import activities
-            activities.record(self.desk,'web '+urllib.parse.urlsplit(self.path).path,'success' if status<400 else 'failed ('+str(status)+')')
+            err=data.get('error','') if isinstance(data,dict) else ''
+            summary=getattr(self,'_audit_detail',None) or 'Completed'
+            detail=(f'Failed ({status}): {err}' if status>=400 and err else f'Failed ({status})' if status>=400 else summary)
+            activities.record(self.desk,'web '+req_path,detail,category='errors' if status>=400 else getattr(self,'_audit_category',None))
         raw = json.dumps(data, ensure_ascii=False).encode()
         self.send_response(status)
         self.headers_common()
@@ -1337,7 +1356,18 @@ class Handler(BaseHTTPRequestHandler):
         elif p.path == '/api/activity':
             before=int(query.get('before',['9223372036854775807'])[0])
             term=query.get('q',[''])[0][:120]
-            self.reply({'entries':d.rows('SELECT * FROM activity WHERE id<? AND (event LIKE ? OR detail LIKE ?) ORDER BY id DESC LIMIT 30',(before,'%'+term+'%','%'+term+'%'))})
+            cat=query.get('category',['all'])[0]
+            clauses=['id<?','(event LIKE ? OR detail LIKE ?)']
+            params=[before,'%'+term+'%','%'+term+'%']
+            if cat=='errors':
+                clauses.append("(category='errors' OR event LIKE '%error%' OR event LIKE '%failed%' OR event LIKE '%did not occur%' OR event LIKE '%skipped%')")
+            elif cat in ('downloads','storage','backups','system'):
+                clauses.append('category=?')
+                params.append(cat)
+            elif cat!='all':
+                raise APIError('Invalid activity category')
+            sql='SELECT * FROM activity WHERE '+' AND '.join(clauses)+' ORDER BY id DESC LIMIT 30'
+            self.reply({'entries':d.rows(sql,tuple(params))})
         elif p.path == '/api/processes':
             from activities import processes
             self.reply({'processes':processes(d)})
@@ -1493,7 +1523,7 @@ class Handler(BaseHTTPRequestHandler):
             raw=history_csv(d.speedtest.history(),d.get_setting('timezone','Asia/Kolkata'))
             self.send_response(200);self.headers_common()
             self.send_header('Content-Type','text/csv; charset=utf-8')
-            self.send_header('Content-Disposition','attachment; filename="zedair-speed-tests.csv"')
+            self.send_header('Content-Disposition','attachment; filename="zdl-speed-tests.csv"')
             self.send_header('Content-Length',str(len(raw)));self.end_headers()
             if self.command!='HEAD':self.wfile.write(raw)
         elif p.path in ('/api/file','/api/preview'):
@@ -1531,7 +1561,25 @@ class Handler(BaseHTTPRequestHandler):
                     self.wfile.write(block);remaining-=len(block)
         elif p.path == '/api/cleaner':
             import cleaner
-            self.reply(cleaner.result(d,query.get('id',[''])[0],int(query.get('threshold',['100'])[0]),int(query.get('offset',['0'])[0])))
+            self.reply(cleaner.result(
+                d,
+                query.get('id',[''])[0],
+                int(query.get('threshold',['100'])[0]),
+                int(query.get('offset',['0'])[0]),
+                sort=query.get('sort',['size'])[0],
+                q=query.get('q',[''])[0][:120],
+            ))
+        elif p.path == '/api/cache/inspect':
+            from maintenance import inspect_cache
+            self.reply(inspect_cache(d))
+        elif p.path == '/api/cache/preview':
+            from maintenance import preview_cache_file
+            raw,mime,fname=preview_cache_file(d,query.get('scope',[''])[0],query.get('path',[''])[0],query.get('stage',[''])[0])
+            self.send_response(200);self.headers_common()
+            self.send_header('Content-Type',mime)
+            self.send_header('Content-Disposition',"inline; filename*=UTF-8''"+urllib.parse.quote(fname))
+            self.send_header('Content-Length',str(len(raw)));self.end_headers()
+            if self.command!='HEAD':self.wfile.write(raw)
         elif p.path == '/api/job/log':
             job = d.job(query.get('id', [''])[0])
             import job_logs
@@ -1559,6 +1607,7 @@ class Handler(BaseHTTPRequestHandler):
             raise APIError('Not found', 404)
 
     def do_POST(self):
+        self._audit_skip=False;self._audit_detail=None;self._audit_category=None
         try:
             self.post()
         except (BrokenPipeError, ConnectionResetError):
@@ -1614,15 +1663,21 @@ class Handler(BaseHTTPRequestHandler):
                 elif not admin or username != admin[0]['username'] or not password_ok(password, admin[0]['password']):
                     raise APIError('Incorrect username or password', 401)
             token, csrf = d.new_session()
+            self._audit_detail='Initial administrator account created' if path.endswith('setup') else 'Web session signed in'
+            self._audit_category='system'
             self.reply({'ok': True, 'csrf': csrf}, cookie=token)
             return
         session = self.require_session(mutation=True)
         if path == '/api/logout':
             d.write('DELETE FROM sessions WHERE token=?', (session['token'],))
+            self._audit_detail='Web session signed out';self._audit_category='system'
             self.reply({'ok': True}, cookie='')
             return
         if path == '/api/password':
-            admin = d.rows('SELECT * FROM admin')[0]
+            admin_rows = d.rows('SELECT * FROM admin')
+            if not admin_rows:
+                raise APIError('Complete initial administrator setup first', 400)
+            admin = admin_rows[0]
             if not password_ok(data.get('old', ''), admin['password']):
                 raise APIError('Current password is incorrect', 403)
             password = data.get('password', '')
@@ -1630,11 +1685,15 @@ class Handler(BaseHTTPRequestHandler):
                 raise APIError('Password must contain 12–512 characters')
             d.write('UPDATE admin SET password=?', (password_hash(password),))
             d.write('DELETE FROM sessions')
+            self._audit_detail='Administrator password updated';self._audit_category='system'
             self.reply({'ok': True}, cookie='')
             return
         if d.get_setting('reboot_requested_at') and path not in ('/api/logout',):raise APIError('Scheduled reboot in progress; retry after reconnecting',409)
         if path == '/api/plugins':
             import ytdlp_plugins
+            act=data.get('action','list')
+            if act in ('list','inspect','match'):self._audit_skip=True
+            else:self._audit_detail=f"Plugin {act}: {data.get('name') or data.get('id','')}";self._audit_category='system'
             self.reply(ytdlp_plugins.manage(d.state,data));return
         if path == '/api/remotes/serve':
             if data.get('action')=='stop':d.remote_servers.close();self.reply(d.remote_servers.public())
@@ -1653,7 +1712,10 @@ class Handler(BaseHTTPRequestHandler):
             self.reply(d.remotes.configure(data));return
         if path == '/api/schedules':
             from schedules import save
-            self.reply(save(d,data));return
+            res=save(d,data)
+            self._audit_detail=f"Saved {data.get('kind','')} schedule ({'enabled' if data.get('enabled') else 'disabled'})"
+            self._audit_category='backups' if data.get('kind')=='backup' else 'system'
+            self.reply(res);return
         if path == '/api/backups/start':
             from schedules import backup_options
             from backups import backup
@@ -1662,6 +1724,8 @@ class Handler(BaseHTTPRequestHandler):
                 if any(j['kind']=='backup' and j['status'] in ('queued','running') for j in d.tasks.jobs.values()):
                     raise APIError('A backup is already queued or running',409)
                 result=d.tasks.submit('backup',lambda job:backup(d,job,options))
+            self._audit_detail=f"Queued backup → {options['remote']}:{options.get('path','') or '/'} ({options['scope']}, {options['archive_format']})"
+            self._audit_category='backups'
             self.reply(result);return
         if path == '/api/tasks/stop':
             if data.get('kind')=='download':d.job_action(data.get('id'),'pause')
@@ -1684,7 +1748,7 @@ class Handler(BaseHTTPRequestHandler):
             self.reply(start_duplicate_delete(d,data));return
         if path == '/api/files/delete':
             from storage_tools import delete_batch
-            self.reply(delete_batch(d,data));return
+            res=delete_batch(d,data);self._audit_skip=True;self.reply(res);return
         if path == '/api/files/upload':
             from storage_tools import upload
             self.reply(upload(d,data));return
@@ -1697,7 +1761,10 @@ class Handler(BaseHTTPRequestHandler):
         if path == '/api/profiles':
             self.reply(d.add_profile(data));return
         if path == '/api/jobs':
-            self.reply(d.add_jobs(data))
+            res=d.add_jobs(data)
+            self._audit_detail=f"Queued {len(res['ids'])} download(s) → {res['destination']}"
+            self._audit_category='downloads'
+            self.reply(res)
             return
         if path == '/api/profiles/retry':
             job=d.job(data.get('id'));limit=data.get('scroll_limit')
@@ -1719,7 +1786,7 @@ class Handler(BaseHTTPRequestHandler):
             self.reply(manage_batch(d,data));return
         elif path == '/api/folders/rename':
             from fileops import rename_folder
-            self.reply(rename_folder(d,data));return
+            res=rename_folder(d,data);self._audit_skip=True;self.reply(res);return
         elif path == '/api/folders/inspect':
             from fileops import inspect_folder
             self.reply(inspect_folder(d,data));return
@@ -1731,8 +1798,13 @@ class Handler(BaseHTTPRequestHandler):
             delete_folder(d,data)
         elif path == '/api/folders':
             d.destination(data.get('path', ''), create=True)
+            self._audit_detail='Created folder: '+(data.get('path','') or 'Root')
+            self._audit_category='storage'
         elif path == '/api/hold':
-            d.set_setting('hold', bool(data.get('hold')))
+            held=bool(data.get('hold'))
+            d.set_setting('hold', held)
+            self._audit_detail='Queue hold enabled' if held else 'Queue resumed'
+            self._audit_category='downloads'
         elif path == '/api/settings':
             prior_memory=d.get_setting('torrent_memory_mib',1024)
             values=engine_settings.checked(data)
@@ -1747,13 +1819,19 @@ class Handler(BaseHTTPRequestHandler):
             if data.get('clear_rapidapi_keys') is True:values['instagram_rapidapi_keys']=''
             if data.get('clear_telegram_token') is True:values['telegram_bot_token']=''
             for key,value in values.items():d.set_setting(key,value)
+            if values:
+                self._audit_detail='Updated settings: '+', '.join(sorted(values))
+                self._audit_category='system'
             if 'instagram_cooldown_minutes' in values:instagram_policy.reconcile_instagram_cooldown(d)
             if 'simultaneous_downloads' in values:d.enforce_media_limit()
             if values.keys() & {'torrent_down_kib','torrent_up_kib','seed_ratio','torrent_concurrency','torrent_memory_mib','torrent_peers_global','torrent_peers_per_torrent'}:
                 d.torrent_settings_dirty=True
             if 'torrent_memory_mib' in values and values['torrent_memory_mib']!=prior_memory:
-                result=subprocess.run(['/usr/bin/systemctl','--no-ask-password','start','--no-block','zedair-memory.service'],capture_output=True,text=True,timeout=10)
-                if result.returncode:raise APIError('Setting saved but systemd limit could not be applied. Run upgrade.sh to install memory controls.')
+                try:
+                    result=subprocess.run(['/usr/bin/systemctl','--no-ask-password','start','--no-block','zedair-memory.service'],capture_output=True,text=True,timeout=10)
+                    if result.returncode:raise APIError('Setting saved but systemd limit could not be applied. Run upgrade.sh to install memory controls.')
+                except FileNotFoundError:
+                    pass
         elif path=='/api/jobs/tab-action':
             tab=data.get('tab');op=data.get('action')
             predicates={'retrying':"(status='retry' OR (status IN ('queued','blocked') AND attempts>0))",'paused':"status='paused'",'error':"status='error'",'done':"status IN ('done','cancelled')"}
@@ -1790,16 +1868,20 @@ class Handler(BaseHTTPRequestHandler):
             self.reply(d.add_stories(data));return
         elif path == '/api/telegram/test':
             if not d.get_setting('telegram_bot_token','') or not d.get_setting('telegram_chat_id',''):raise APIError('Save a Telegram bot token and group chat ID first')
+            from notifications import format_test_message
             try:
                 with d.lock:
-                    d.notices.put_nowait(('Zedair test notification',None))
+                    d.notices.put_nowait((format_test_message(),None))
                     d.set_setting('telegram_last_result',{'pending':True})
             except queue.Full:raise APIError('Notification queue is full; try later')
+            self._audit_detail='Queued Telegram test delivery';self._audit_category='system'
         elif path == '/api/cache/clear':
             from maintenance import clear_cache
-            self.reply(clear_cache(d,data));return
+            res=clear_cache(d,data)
+            if res.get('removed'):self._audit_skip=True
+            self.reply(res);return
         elif path == '/api/engines/update':
-            raise APIError('GUI engine updates were removed. Use the terminal commands in Settings → Download engines.',410)
+            raise APIError('GUI engine updates were removed. Use the terminal commands in Settings → Engines.',410)
         elif path == '/api/speedtest':
             if data.get('action')=='start':
                 d.speedtest.start(accept_terms=data.get('accept_terms',False))
@@ -1815,6 +1897,7 @@ class Handler(BaseHTTPRequestHandler):
             saved = d.platform_settings()
             saved[key] = values
             d.set_setting('platforms',saved)
+            self._audit_detail=f'Updated platform settings: {key}';self._audit_category='system'
         elif path == '/api/cookies':
             with d.lock:
                 platforms.save_cookies(d.state,data.get('slot'),data)
@@ -1822,9 +1905,13 @@ class Handler(BaseHTTPRequestHandler):
                 forget(d.state,data.get('slot'))
                 if data.get('delete') is not True:
                     instagram_policy.session_replaced(d,data.get('slot'))
+            self._audit_detail=('Deleted ' if data.get('delete') is True else 'Updated ')+'cookies: '+str(data.get('slot',''))
+            self._audit_category='system'
         elif path == '/api/torrents':
             from torrent_add import add
-            self.reply(add(d,data));return
+            res=add(d,data)
+            self._audit_detail='Added torrent to queue';self._audit_category='downloads'
+            self.reply(res);return
         elif path == '/api/torrents/duplicate-dismiss':
             from torrent_add import dismiss
             self.reply(dismiss(d,data));return
@@ -1842,7 +1929,7 @@ class Handler(BaseHTTPRequestHandler):
                 action = data.get('action')
                 if action == 'resume':
                     if d.get_setting('hold', False) or not d.storage()['ready']:
-                        raise APIError('Resume the queue and connect the SSD first', 409)
+                        raise APIError('Resume the queue and connect External Storage first', 409)
                     d.rpc.call('torrent-start', {'ids': [tid]})
                 elif action == 'pause':
                     d.rpc.call('torrent-stop', {'ids': [tid]})
@@ -1878,10 +1965,11 @@ class Handler(BaseHTTPRequestHandler):
                     d.rpc.call('torrent-reannounce',{'ids':[tid]})
                 elif action == 'verify':
                     if not d.storage()['ready'] or d.get_setting('hold', False):
-                        raise APIError('Connect the SSD and resume the queue first', 409)
+                        raise APIError('Connect External Storage and resume the queue first', 409)
                     d.rpc.call('torrent-verify', {'ids': [tid]})
                 else:
                     raise APIError('Unknown torrent action')
+                self._audit_detail=f"Torrent {action}: {str(tid)[:12]}";self._audit_category='downloads'
         else:
             raise APIError('Not found', 404)
         self.reply({'ok': True})
@@ -1944,7 +2032,7 @@ def main():
         threading.Thread(target=server.shutdown, daemon=True).start()
     signal.signal(signal.SIGTERM, shutdown)
     signal.signal(signal.SIGINT, shutdown)
-    print(f'Zedair listening on port {server.server_port}', flush=True)
+    print(f'ZDL listening on port {server.server_port}', flush=True)
     try:
         server.serve_forever()
     finally:

@@ -98,6 +98,17 @@ def busy(desk):
     return any(t.get('status') in (1,2,3,4,5,6) for t in desk.torrents)
 
 
+def _notify(desk, status, detail, *, critical=False):
+    target = getattr(desk, 'critical_notices' if critical else 'notices', None)
+    if not target:
+        return
+    from notifications import format_reboot_alert
+    try:
+        target.put_nowait((format_reboot_alert(status, detail), None))
+    except Exception:
+        pass
+
+
 def loop(desk):
     from activities import record
     from backups import backup
@@ -106,6 +117,7 @@ def loop(desk):
     while not desk.stop.wait(15):
         if desk.get_setting('reboot_requested_at') and __import__('time').time()-desk.get_setting('reboot_requested_at')>60:
             desk.set_setting('hold',desk.get_setting('reboot_restore_hold',False));desk.write("DELETE FROM settings WHERE key IN ('reboot_restore_hold','reboot_requested_at')");record(desk,'reboot did not occur','Queue state restored; inspect system control status')
+            _notify(desk,'failed','Scheduled reboot did not occur within 60s; queue hold state was restored.',critical=True)
         from app_time import zone
         tz=zone(desk);when=datetime.datetime.now(tz);key=when.strftime('%Y-%m-%dT%H:%M')
         for kind in ('backup','reboot'):
@@ -119,18 +131,25 @@ def loop(desk):
                     desk.tasks.submit('backup',lambda job,s=s:backup(desk,job,s))
                 else:
                     with desk.lock:
-                        if busy(desk):record(desk,'reboot skipped','Downloads, uploads, backups or torrents active, or torrent state unavailable');continue
+                        if busy(desk):
+                            msg='Downloads, uploads, backups or torrents active, or torrent state unavailable'
+                            record(desk,'reboot skipped',msg)
+                            _notify(desk,'skipped',msg)
+                            continue
                         old=desk.get_setting('hold',False);desk.set_setting('hold',True)
                         try:
                             desk.set_setting('reboot_restore_hold',old);desk.set_setting('reboot_requested_at',when.timestamp())
                             record(desk,'scheduled reboot',str(tz)+' '+key)
+                            _notify(desk,'requested',f'Host reboot initiated at {key} ({tz}).')
                             p=subprocess.run(['/usr/bin/systemctl','--no-ask-password','start','--no-block','zedair-reboot.service'],capture_output=True,text=True,timeout=10)
                             if p.returncode:raise ValueError('Reboot integration unavailable; run upgrade.sh')
                             # Hold is restored by startup, after the OS has restarted.
                             desk.set_setting('reboot_restore_hold',old)
                         except Exception:
                             desk.set_setting('hold',old);desk.write("DELETE FROM settings WHERE key IN ('reboot_restore_hold','reboot_requested_at')");raise
-            except Exception as exc:record(desk,kind+' schedule failed',str(exc))
+            except Exception as exc:
+                record(desk,kind+' schedule failed',str(exc))
+                _notify(desk,'failed',f'{kind.title()} schedule failed: {exc}',critical=True)
         # Existing/uploaded/newly downloaded videos are discovered without a
         # large permanent queue or one FFmpeg process per request.
         if when.timestamp()-last_thumb>900 and desk.storage(reserve=False)['ready'] and not desk.tasks.busy():

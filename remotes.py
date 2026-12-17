@@ -209,7 +209,7 @@ class Remotes:
                         self.run('config','password',name,key,answer,json_output=False)
             self.questions[name]=response.get('State','')
             option=response.get('Option') or {}
-            # Keep headless authorization headless; never launch localhost OAuth on the laptop.
+            # Keep headless authorization headless; never launch localhost OAuth on the host.
             if option.get('Name')=='config_is_local':
                 response=self.run('config','update',name,'--continue','--non-interactive','--all','--state',response['State'],'--result','false')
                 self.questions[name]=response.get('State','');option=response.get('Option') or {}

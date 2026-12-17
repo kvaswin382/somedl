@@ -1,5 +1,6 @@
-"""SSD duplicate inspection, upload publication and bounded thumbnail work."""
+"""External Storage duplicate inspection, upload publication and bounded thumbnail work."""
 import base64
+import datetime
 import hashlib
 import json
 import os
@@ -8,6 +9,7 @@ import sqlite3
 import subprocess
 import time
 from pathlib import Path
+from zoneinfo import ZoneInfo
 from fileops import guard,protection,check_file
 from publishing import filename
 from activities import record
@@ -37,24 +39,98 @@ def identical(a,b,check=lambda:None):
             if not left:return True
 
 
+def _zone(tz_name):
+    try:
+        return ZoneInfo(str(tz_name or 'UTC'))
+    except Exception:
+        return datetime.timezone.utc
+
+
+def format_dd_mon_yy(ts, tz_name='UTC'):
+    try:
+        return datetime.datetime.fromtimestamp(float(ts), _zone(tz_name)).strftime('%d %b %y')
+    except Exception:
+        return ''
+
+
+def created_timestamp_map(desk):
+    if not hasattr(desk, 'rows'):
+        return {}
+    try:
+        rows = desk.rows('SELECT folder, name, size, mtime_ns, downloaded FROM file_dates')
+        return {(r['folder'], r['name']): r for r in rows}
+    except Exception:
+        return {}
+
+
+def resolve_created(p, st, dates_map, root):
+    parent = p.parent.relative_to(root).as_posix()
+    folder = '' if parent == '.' else parent
+    saved = dates_map.get((folder, p.name))
+    if saved and saved['size'] == st.st_size and saved['mtime_ns'] == st.st_mtime_ns and saved['downloaded']:
+        return float(saved['downloaded'])
+    birth = getattr(st, 'st_birthtime', None)
+    if birth and birth > 0:
+        return float(birth)
+    return float(st.st_mtime)
+
+
+def _quick_signature(p, size, check=lambda: None):
+    chunk = 65536
+    h = hashlib.sha256()
+    with p.open('rb') as f:
+        h.update(f.read(chunk))
+        check()
+        if size > chunk * 2:
+            f.seek(size - chunk)
+            h.update(f.read(chunk))
+        elif size > chunk:
+            h.update(f.read(chunk))
+    return h.hexdigest()
+
+
 def duplicates(desk,job):
     desk.destination('',reserve=False);sizes={};groups=[];count=0
+    dates_map=created_timestamp_map(desk)
+    tz_name=desk.get_setting('timezone','Asia/Kolkata') if hasattr(desk,'get_setting') else 'UTC'
     for p in visible_files(desk.root):
         desk.tasks.check(job);count+=1
         if count>100000:raise ValueError('Scan exceeds 100,000 files; no files were deleted')
-        sizes.setdefault(p.stat().st_size,[]).append((p,stamp(p)))
+        st=p.stat()
+        sizes.setdefault(st.st_size,[]).append((p,f'{st.st_size}:{st.st_mtime_ns}',st))
     for size,items in sizes.items():
         if len(items)<2:continue
-        hashes={}
-        for p,before in items:
-            h=hashlib.sha256()
-            with p.open('rb') as f:
-                while block:=f.read(1024*1024):
-                    desk.tasks.check(job);h.update(block);job['bytes']+=len(block)
-            if stamp(p)!=before:continue
-            hashes.setdefault(h.hexdigest(),[]).append({'path':p.relative_to(desk.root).as_posix(),'stamp':before,'mtime':p.stat().st_mtime})
-        for digest,files in hashes.items():
-            if len(files)>1:groups.append({'hash':digest,'size':size,'files':files})
+        if size>131072:
+            quick_groups={}
+            for p,before,st in items:
+                desk.tasks.check(job)
+                sig=_quick_signature(p,size,lambda:desk.tasks.check(job))
+                quick_groups.setdefault(sig,[]).append((p,before,st))
+            candidates=[bucket for bucket in quick_groups.values() if len(bucket)>1]
+        else:
+            candidates=[items]
+        for bucket in candidates:
+            hashes={}
+            for p,before,st in bucket:
+                h=hashlib.sha256()
+                with p.open('rb') as f:
+                    while block:=f.read(1024*1024):
+                        desk.tasks.check(job);h.update(block);job['bytes']+=len(block)
+                if stamp(p)!=before:continue
+                created=resolve_created(p,st,dates_map,desk.root)
+                rel=p.relative_to(desk.root).as_posix()
+                folder=p.parent.relative_to(desk.root).as_posix()
+                hashes.setdefault(h.hexdigest(),[]).append({
+                    'path':rel,
+                    'name':p.name,
+                    'folder':'' if folder=='.' else folder,
+                    'stamp':before,
+                    'mtime':st.st_mtime,
+                    'created':created,
+                    'created_label':format_dd_mon_yy(created,tz_name),
+                })
+            for digest,files in hashes.items():
+                if len(files)>1:groups.append({'hash':digest,'size':size,'files':files})
         job['detail']=f'Scanning {count} files · {len(groups)} duplicate groups'
     return {'groups':groups,'files':count,'recoverable':sum(g['size']*(len(g['files'])-1) for g in groups)}
 
@@ -91,7 +167,7 @@ def delete_duplicates(desk,data,job=None):
                 job['bytes']+=len(x)+len(y)
                 job['progress']=min(99,100*job['bytes']/max(1,total_bytes))
                 if not x:return
-                time.sleep(.001)  # Yield SSD bandwidth to foreground transfers and folder navigation.
+                time.sleep(.001)  # Yield External Storage bandwidth to foreground transfers and folder navigation.
     plans=[]
     with desk.file_lock:
         ownership=protection(desk)
@@ -161,7 +237,7 @@ def upload(desk,data,block=None):
             if not isinstance(name,str) or not name or name.startswith('.') or '/' in name or '\\' in name or len(name.encode())>200:raise ValueError('Invalid filename')
             from server import safe_relative
             safe_relative(name)
-            if type(size) is not int or size<0 or size>desk.storage()['free']-desk.get_setting('reserve_gib',5)*1024**3:raise ValueError('Insufficient SSD space for upload and reserve')
+            if type(size) is not int or size<0 or size>desk.storage()['free']-desk.get_setting('reserve_gib',5)*1024**3:raise ValueError('Insufficient External Storage space for upload and reserve')
             if len(desk.tasks.uploads)>=20:raise ValueError('Finish or cancel existing uploads first')
             key=secrets.token_hex(16);temp=folder/('.zedair-upload-'+key)
             with temp.open('xb'):pass

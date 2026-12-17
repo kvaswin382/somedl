@@ -66,7 +66,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def reply(self,code,message='',authenticate=False):
         raw=message.encode();self.send_response(code)
         self.send_header('Content-Length',str(len(raw)));self.send_header('Connection','close')
-        if authenticate:self.send_header('WWW-Authenticate','Basic realm="Zedair streaming"')
+        if authenticate:self.send_header('WWW-Authenticate','Basic realm="ZDL streaming"')
         self.end_headers();self.close_connection=True
         if self.command!='HEAD':self.wfile.write(raw)
     def handle_stream(self):
@@ -158,7 +158,7 @@ class RemoteServers:
             if self.active():raise ValueError('Stop streaming before changing its settings')
             remote=data.get('remote');path=data.get('path','');target=self.desk.remotes.read_target(remote,path)
             address=data.get('address','0.0.0.0')
-            if address not in ['0.0.0.0',*addresses()]:raise ValueError('Select this laptop’s LAN address')
+            if address not in ['0.0.0.0',*addresses()]:raise ValueError('Select this host’s LAN address')
             selection=data.get('protocol','both')
             choices={'http':('http',),'webdav':('webdav',),'ftp':('ftp',),'both':('http','webdav'),'all':('http','webdav','ftp')}
             if selection not in choices:raise ValueError('Select HTTP, WebDAV, FTP or all protocols')

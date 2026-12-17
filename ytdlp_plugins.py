@@ -93,6 +93,29 @@ def manage(state, data):
                 if 'domains' in data:
                     item['domains'] = domains(data['domains'])
                 save(directory, item)
+        elif action == 'inspect':
+            item = next((i for i in items if i['id'] == data.get('id')), None)
+            if not item:
+                raise ValueError('Plugin does not exist')
+            source_path = directory / (item['id'] + '.py')
+            source = source_path.read_text(encoding='utf-8') if source_path.is_file() else ''
+            return {'plugin': item, 'source': source, 'bytes': len(source.encode('utf-8'))}
+        elif action == 'match':
+            raw_url = str(data.get('url', '')).strip()
+            if not raw_url:
+                raise ValueError('Enter a sample URL to test domain rules')
+            if '://' not in raw_url:
+                raw_url = 'https://' + raw_url
+            host = (urlsplit(raw_url).hostname or '').lower().rstrip('.')
+            if not host:
+                raise ValueError('Enter a valid URL or hostname')
+            matched = []
+            for item in items:
+                rules = item.get('domains') or []
+                hits = not rules or any(host == d or host.endswith('.' + d) for d in rules)
+                if hits:
+                    matched.append({**item, 'all_hosts': not rules})
+            return {'host': host, 'matched': matched}
         elif action != 'list':
             raise ValueError('Unknown plugin action')
         return {'plugins': records(state)}

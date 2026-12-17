@@ -129,7 +129,7 @@ class FTPHandler(socketserver.StreamRequestHandler):
         from server import password_ok
         owner=self.server.owner;failures=0
         try:
-            self.reply(220,'Zedair read-only FTP; passive mode; LAN only')
+            self.reply(220,'ZDL read-only FTP; passive mode; LAN only')
             while not owner.stopping.is_set():
                 line=self.rfile.readline(4097)
                 if not line or len(line)>4096:break

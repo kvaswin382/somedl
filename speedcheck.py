@@ -1,4 +1,4 @@
-"""Run official Ookla Speedtest on the laptop; never derive speeds from browser traffic."""
+"""Run official Ookla Speedtest on the host; never derive speeds from browser traffic."""
 import csv
 import io
 import json
@@ -87,7 +87,7 @@ class SpeedTest:
     def __init__(self,desk):
         self.desk=desk
         self.lock=threading.RLock()
-        self.result={'status':'idle','phase':'idle','detail':'Ready to test the laptop’s internet connection'}
+        self.result={'status':'idle','phase':'idle','detail':'Ready to test the host’s internet connection'}
         self.binary=cli_path()
         self.process=None
         self.thread=None
@@ -107,12 +107,12 @@ class SpeedTest:
     def start(self,accept_terms=False):
         with self.lock:
             if self.result['status']=='running':
-                raise ValueError('A speed test is already running on the laptop')
+                raise ValueError('A speed test is already running on the host')
             if time.monotonic()-self.last_start<30:
                 raise ValueError('Wait 30 seconds between speed tests')
             self.binary=self.binary or cli_path()
             if not self.binary:
-                raise ValueError('Install the official engine on the laptop: sudo bash /opt/zedair/install-speedtest.sh')
+                raise ValueError('Install the official engine on the host: sudo bash /opt/zedair/install-speedtest.sh')
             if not self.desk.get_setting('ookla_consent',False):
                 if accept_terms is not True:
                     raise ValueError('Read and accept Ookla’s license, terms and privacy notice before testing')
@@ -177,11 +177,11 @@ class SpeedTest:
                 elif code==0 and final:
                     self.result.update(final,status='done',phase='done',detail='Test complete',progress=100)
                 else:
-                    self.result.update(status='error',phase='error',detail='Speed test failed or timed out. Check the laptop’s connection and the installed Ookla CLI. No completed speeds were saved.')
+                    self.result.update(status='error',phase='error',detail='Speed test failed or timed out. Check the host’s connection and the installed Ookla CLI. No completed speeds were saved.')
                 self.save_report()
         except Exception:
             with self.lock:
-                self.result.update(status='error',phase='error',detail='Could not run the official speed-test engine. Check its installation on the laptop.')
+                self.result.update(status='error',phase='error',detail='Could not run the official speed-test engine. Check its installation on the host.')
                 self.save_report()
         finally:
             if timer:timer.cancel()

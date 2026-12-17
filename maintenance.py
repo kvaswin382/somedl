@@ -67,11 +67,151 @@ def newer(latest,installed):
     return left+(0,)*(n-len(left))>right+(0,)*(n-len(right))
 
 
+SAFE_CACHE_NAMES=('.browser-error.jpg','.gallery-config.json','.engine-cookies.txt','.browser-cookies.txt')
+PREVIEW_EXT={'.jpg':'image/jpeg','.jpeg':'image/jpeg','.png':'image/png','.webp':'image/webp','.ico':'image/x-icon'}
+TEXT_EXT={'.json':'application/json; charset=utf-8','.txt':'text/plain; charset=utf-8','.log':'text/plain; charset=utf-8','.conf':'text/plain; charset=utf-8'}
+
+
+def _safe_stage_name(stage):
+    return bool(isinstance(stage,str) and stage and '/' not in stage and '\\' not in stage and stage not in ('.','..') and not stage.startswith('.'))
+
+
+def _tz(desk):
+    return desk.get_setting('timezone','Asia/Kolkata') if hasattr(desk,'get_setting') else 'UTC'
+
+
+def inspect_cache(desk):
+    """Inventory safe caches, abandoned/partial download stages, and video thumbnails before cleanup."""
+    from storage_tools import format_dd_mon_yy
+    safe_cache=[];incomplete=[];thumb_count=0;thumb_bytes=0
+    tz_name=_tz(desk)
+    with desk.file_lock,desk.lock:
+        active=set(desk.workers)|set(desk.processes)
+        root=desk.root/'.incomplete'
+        if root.is_dir() and not root.is_symlink():
+            for stage in sorted(root.iterdir(),key=lambda p:p.name):
+                if not stage.is_dir() or stage.is_symlink() or stage.name in active:continue
+                jobs=desk.rows('SELECT status,name,url FROM jobs WHERE id=?',(stage.name,))
+                job_status=jobs[0]['status'] if jobs else 'orphan'
+                job_name=(jobs[0]['name'] or jobs[0]['url']) if jobs else 'Orphaned staging directory'
+                if job_status in ('queued','running','retry','blocked','paused'):continue
+                files=[];total_bytes=0;safe_in_stage=0
+                for p in sorted(stage.rglob('*'),key=lambda item:item.as_posix()):
+                    if not p.is_file() or p.is_symlink():continue
+                    rel=p.relative_to(stage).as_posix()
+                    st=p.stat();created=getattr(st,'st_birthtime',None) or st.st_mtime
+                    suffix=p.suffix.lower()
+                    preview_kind='image' if suffix in PREVIEW_EXT else 'text' if suffix in TEXT_EXT or p.name in SAFE_CACHE_NAMES else ''
+                    if p.name in SAFE_CACHE_NAMES and '/' not in rel:
+                        safe_cache.append({
+                            'category':'stage-cache',
+                            'label':p.name,
+                            'stage':stage.name,
+                            'relpath':rel,
+                            'job_name':job_name,
+                            'size':st.st_size,
+                            'mtime':st.st_mtime,
+                            'created':created,
+                            'created_label':format_dd_mon_yy(created,tz_name),
+                            'preview':preview_kind,
+                        })
+                        safe_in_stage+=1
+                        continue
+                    total_bytes+=st.st_size
+                    if len(files)<40:
+                        files.append({
+                            'name':p.name,
+                            'relpath':rel,
+                            'size':st.st_size,
+                            'mtime':st.st_mtime,
+                            'created':created,
+                            'created_label':format_dd_mon_yy(created,tz_name),
+                            'preview':preview_kind,
+                        })
+                if files or total_bytes>0 or safe_in_stage==0:
+                    incomplete.append({
+                        'stage':stage.name,
+                        'job_status':job_status,
+                        'job_name':job_name,
+                        'total_bytes':total_bytes,
+                        'file_count':len(files),
+                        'files':files,
+                        'abandoned':job_status in ('orphan','cancelled','done'),
+                        'removable':job_status not in ('queued','running','retry','blocked','paused'),
+                    })
+        cache=desk.state/'favicon-cache'
+        if cache.is_dir() and not cache.is_symlink():
+            for p in sorted(cache.iterdir(),key=lambda item:item.name):
+                if not p.is_file() or p.is_symlink():continue
+                st=p.stat();created=getattr(st,'st_birthtime',None) or st.st_mtime
+                safe_cache.append({
+                    'category':'favicon',
+                    'label':'Site favicon cache',
+                    'stage':'',
+                    'relpath':p.name,
+                    'job_name':p.name,
+                    'size':st.st_size,
+                    'mtime':st.st_mtime,
+                    'created':created,
+                    'created_label':format_dd_mon_yy(created,tz_name),
+                    'preview':'image' if st.st_size>0 else '',
+                })
+        thumbs=desk.root/'.thumbnails'
+        if thumbs.is_dir() and not thumbs.is_symlink():
+            for p in thumbs.iterdir():
+                if p.is_file() and not p.is_symlink():
+                    thumb_count+=1;thumb_bytes+=p.stat().st_size
+    safe_bytes=sum(i['size'] for i in safe_cache)
+    incomplete_bytes=sum(i['total_bytes'] for i in incomplete)
+    return {
+        'safe_cache':safe_cache[:120],
+        'safe_count':len(safe_cache),
+        'safe_bytes':safe_bytes,
+        'incomplete':incomplete[:80],
+        'incomplete_count':len(incomplete),
+        'incomplete_bytes':incomplete_bytes,
+        'thumbnails':{'count':thumb_count,'bytes':thumb_bytes},
+    }
+
+
+def preview_cache_file(desk,scope,relpath,stage=''):
+    """Read a bounded safe cache/staging file for in-UI preview before deletion."""
+    if not isinstance(relpath,str) or not relpath or relpath.startswith(('/','\\')) or '..' in Path(relpath).parts:
+        raise ValueError('Invalid cache file path')
+    with desk.file_lock:
+        if scope=='favicon':
+            root=(desk.state/'favicon-cache').resolve()
+            if '/' in relpath or '\\' in relpath:raise ValueError('Invalid favicon file')
+            target=(root/relpath).resolve()
+        elif scope=='incomplete':
+            if not _safe_stage_name(stage):raise ValueError('Invalid staging folder')
+            root=(desk.root/'.incomplete'/stage).resolve()
+            target=(root/relpath).resolve()
+        else:
+            raise ValueError('Invalid cache preview scope')
+        if not target.is_relative_to(root) or target.is_symlink() or not target.is_file():
+            raise ValueError('Cache file not found')
+        suffix=target.suffix.lower()
+        size=target.stat().st_size
+        if suffix in PREVIEW_EXT or target.name=='.browser-error.jpg':
+            if size>8*1024*1024:raise ValueError('Preview image exceeds 8 MiB limit')
+            raw=target.read_bytes()
+            if scope=='favicon' and not (raw.startswith(b'\x00\x00\x01\x00') or raw.startswith(b'\x89PNG') or raw.startswith(b'\xff\xd8')):
+                return b'Empty negative-cache placeholder (0 bytes)' if not raw else b'Cached non-image entry', 'text/plain; charset=utf-8', target.name
+            mime=PREVIEW_EXT.get(suffix,'image/jpeg')
+            return raw,mime,target.name
+        if suffix in TEXT_EXT or target.name in SAFE_CACHE_NAMES:
+            raw=target.read_bytes()[:262144]
+            mime=TEXT_EXT.get(suffix,'text/plain; charset=utf-8')
+            return raw,mime,target.name
+        raise ValueError('Binary partial media files cannot be previewed safely before completion.')
+
+
 def fetch_releases():
     result={}
     for package in sorted(UPDATES):
         try:
-            request=urllib.request.Request('https://pypi.org/pypi/'+package+'/json',headers={'User-Agent':'Zedair release checker'})
+            request=urllib.request.Request('https://pypi.org/pypi/'+package+'/json',headers={'User-Agent':'ZDL release checker'})
             with urllib.request.urlopen(request,timeout=4) as response:raw=response.read(4*1024*1024+1)
             if len(raw)>4*1024*1024:raise ValueError('Release metadata too large')
             value=json.loads(raw)['info']['version']
@@ -106,6 +246,8 @@ def check_releases(desk,force=False):
 
 def clear_cache(desk,data):
     removed=0;freed=0
+    requested_stages=data.get('stages') if data.get('confirm') is True and isinstance(data.get('stages'),list) else []
+    selected_stages={s for s in requested_stages if _safe_stage_name(s)}
     with desk.file_lock,desk.lock:
         active=set(desk.workers)|set(desk.processes)
         root=desk.root/'.incomplete'
@@ -113,20 +255,31 @@ def clear_cache(desk,data):
             for stage in root.iterdir():
                 if not stage.is_dir() or stage.is_symlink() or stage.name in active:continue
                 jobs=desk.rows('SELECT status FROM jobs WHERE id=?',(stage.name,))
-                # Partial files and archives are never ordinary cache.
-                if data.get('remove_abandoned') is True and data.get('confirm') is True and (not jobs or jobs[0]['status']=='cancelled'):
+                job_status=jobs[0]['status'] if jobs else 'orphan'
+                # Partial files and archives are never ordinary cache unless explicitly selected.
+                remove_abandoned=data.get('remove_abandoned') is True and data.get('confirm') is True and (not jobs or job_status=='cancelled')
+                remove_selected=stage.name in selected_stages and job_status not in ('queued','running','retry','blocked','paused')
+                if remove_abandoned or remove_selected:
                     for p in stage.rglob('*'):
                         if p.is_file() and not p.is_symlink():freed+=p.stat().st_size
                     shutil.rmtree(stage);removed+=1;continue
-                if jobs and jobs[0]['status'] in ('queued','running','retry','blocked','paused'):continue
-                for name in ('.browser-error.jpg','.gallery-config.json','.engine-cookies.txt','.browser-cookies.txt'):
+                if jobs and job_status in ('queued','running','retry','blocked','paused'):continue
+                for name in SAFE_CACHE_NAMES:
                     p=stage/name
                     if p.is_file() and not p.is_symlink():freed+=p.stat().st_size;p.unlink();removed+=1
         cache=desk.state/'favicon-cache'
         if cache.is_dir() and not cache.is_symlink():
             for p in cache.iterdir():
                 if p.is_file() and not p.is_symlink():freed+=p.stat().st_size;p.unlink();removed+=1
-    return {'removed':removed,'bytes':freed,'message':'Cleared safe caches. Cookies, downloaded files and resumable partials were preserved unless abandoned cleanup was explicitly selected.'}
+        if data.get('clear_thumbnails') is True and data.get('confirm') is True:
+            thumbs=desk.root/'.thumbnails'
+            if thumbs.is_dir() and not thumbs.is_symlink():
+                for p in thumbs.iterdir():
+                    if p.is_file() and not p.is_symlink():freed+=p.stat().st_size;p.unlink();removed+=1
+    if removed and hasattr(desk,'db'):
+        from activities import record
+        record(desk,'cache cleared',f'{removed} items · {freed} bytes freed')
+    return {'removed':removed,'bytes':freed,'message':'Cleared selected cache items. Active downloads and preserved media remain safe.'}
 
 
 def favicon(desk,jid):

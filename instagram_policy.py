@@ -21,7 +21,13 @@ def failure(desk,category,error,platform="instagram"):
     prefix=platform+"_";label=platform.title()
     text=error.lower()
     if category=='challenge' or explicit_challenge(text):
-        desk.set_setting(prefix+'review_required',True);return label+' · account verification required.'
+        already=bool(desk.get_setting(prefix+'review_required',False))
+        desk.set_setting(prefix+'review_required',True)
+        if not already and hasattr(desk,'critical_notices'):
+            from notifications import format_verification_alert
+            try:desk.critical_notices.put_nowait((format_verification_alert(label,error),None))
+            except Exception:pass
+        return label+' · account verification required.'
     if category=='rate_limit' or any(k in text for k in ('429','too many requests','please wait a few minutes','feedback_required')):
         delay=desk.get_setting(prefix+'cooldown_minutes',15)*60
         waits=re.findall(r'retry-after:\s*(\d+)',text)

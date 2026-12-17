@@ -9,18 +9,35 @@ from pathlib import Path
 from notifications import sanitized
 
 
+def _category_for(event, job=''):
+    e = str(event or '').lower()
+    if any(k in e for k in ('backup', 'remote')):
+        return 'backups'
+    if any(k in e for k in ('cleaner', 'duplicate', 'folder ', 'files deleted', 'thumbnail')):
+        return 'storage'
+    if job or e.startswith(('download ', 'upload ', 'torrent')):
+        return 'downloads'
+    return 'system'
+
+
 def initialize(desk):
     desk.write('CREATE TABLE IF NOT EXISTS activity(id INTEGER PRIMARY KEY, time REAL, event TEXT, detail TEXT)')
-
-    if 'job' not in [r['name'] for r in desk.rows('PRAGMA table_info(activity)')]:
+    cols = [r['name'] for r in desk.rows('PRAGMA table_info(activity)')]
+    if 'job' not in cols:
         desk.write("ALTER TABLE activity ADD COLUMN job TEXT NOT NULL DEFAULT ''")
+    if 'category' not in cols:
+        desk.write("ALTER TABLE activity ADD COLUMN category TEXT NOT NULL DEFAULT ''")
+        for row in desk.rows('SELECT id, event, job FROM activity'):
+            desk.write('UPDATE activity SET category=? WHERE id=?', (_category_for(row['event'], row['job']), row['id']))
 
-def record(desk,event,detail='',job=''):
+
+def record(desk,event,detail='',job='',category=None):
     # Call sites pass identifiers/outcomes, never request bodies, credentials or cookies.
     try:text=sanitized(str(detail))[:2000]
     except ValueError:text='Detail omitted: malformed URL'
+    cat=category or _category_for(event,job)
     with desk.lock:
-        desk.db.execute('INSERT INTO activity(time,event,detail,job) VALUES(?,?,?,?)',(time.time(),str(event)[:80],text,job))
+        desk.db.execute('INSERT INTO activity(time,event,detail,job,category) VALUES(?,?,?,?,?)',(time.time(),str(event)[:80],text,job,cat))
         desk.db.execute('DELETE FROM activity WHERE id <= (SELECT max(id)-10000 FROM activity)')
         desk.db.commit()
 
@@ -72,9 +89,10 @@ class Tasks:
                 self.check(j);j.update(status='running',detail='Starting')
                 result=work(j);self.check(j);j.update(status='done',detail=j['detail'] if j['kind']=='duplicate-delete' else 'Completed',result=result)
                 if j['kind'] in ('cleaner-duplicates','cleaner-large'):
-                    from notifications import send
-                    settings=dict(self.desk.settings());settings['telegram_pin_critical']=False
-                    try:delivery=send(settings,'<b>Cleaner scan completed</b>\n'+str(result['files'])+' files checked · '+str(len(result['entries']))+' matches. Open Settings → Cleaner to review.',critical=True)
+                    from notifications import send,format_cleaner_alert
+                    settings=dict(self.desk.settings())
+                    msg=format_cleaner_alert('duplicates' if j['kind']=='cleaner-duplicates' else 'large',result['files'],len(result['entries']))
+                    try:delivery=send(settings,msg,html=True)
                     except Exception:delivery={'ok':False,'errors':['Telegram delivery failed; scan results are available in Cleaner']}
                     j['notification']=delivery
                     if not delivery.get('ok'):record(self.desk,'Cleaner notification failed',str(delivery.get('errors',[])))

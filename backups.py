@@ -166,7 +166,17 @@ def backup(desk,job,options):
             remote.run('deletefile',remote.target(name,row['path']),json_output=False)
             desk.write('DELETE FROM backups WHERE remote=? AND path=?',(name,row['path']))
             record(desk,'backup expired',name+':'+row['path'])
+        if hasattr(desk,'notices'):
+            from notifications import format_backup_alert
+            try:desk.notices.put_nowait((format_backup_alert(True,remote=name,path=target,scope=scope,archive_format=archive_format,bytes_sent=job['bytes']),None))
+            except Exception:pass
         return {'remote':name,'path':target,'bytes':job['bytes']}
+    except Exception as exc:
+        if not isinstance(exc,InterruptedError) and hasattr(desk,'critical_notices'):
+            from notifications import format_backup_alert
+            try:desk.critical_notices.put_nowait((format_backup_alert(False,remote=name,path=target,error=str(exc)),None))
+            except Exception:pass
+        raise
     finally:
         done.set()
         if sink and sink.poll() is None:

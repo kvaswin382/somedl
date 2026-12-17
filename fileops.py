@@ -18,10 +18,10 @@ def finish_folder_rename(desk):
     if source.exists():
         if target.exists():raise ValueError('Folder rename recovery conflict; both names exist')
         journal.unlink();return
-    if not target.is_dir():raise ValueError('Folder rename recovery requires the original SSD folder')
+    if not target.is_dir():raise ValueError('Folder rename recovery requires the original External Storage folder')
     if [target.stat().st_dev,target.stat().st_ino]!=data['identity']:
         if not data.get('content_stamp') or folder_inventory(desk,target)['content_stamp']!=data['content_stamp']:
-            raise ValueError('Folder changed during rename recovery; inspect the SSD folder')
+            raise ValueError('Folder changed during rename recovery; inspect the External Storage folder')
     with desk.lock:
         try:
             for table in ('file_dates','covers'):
@@ -132,7 +132,7 @@ def manage(desk,data):
         reserved=False
         try:
             if action=='copy':
-                if desk.storage()['free']-st.st_size<desk.get_setting('reserve_gib',5)*1024**3:raise ValueError('Not enough SSD space for this copy and the free-space reserve')
+                if desk.storage()['free']-st.st_size<desk.get_setting('reserve_gib',5)*1024**3:raise ValueError('Not enough External Storage space for this copy and the free-space reserve')
                 with source.open('rb') as src,temporary.open('xb') as dst:
                     shutil.copyfileobj(src,dst,1024*1024);dst.flush();os.fsync(dst.fileno())
                 after=source.stat()
@@ -173,7 +173,7 @@ def manage_batch(desk,data):
             total+=guard(desk,source,item.get('stamp')).st_size
             if source.parent==folder:raise ValueError('Choose a different destination folder')
         if action=='copy' and desk.storage()['free']-total<desk.get_setting('reserve_gib',5)*1024**3:
-            raise ValueError('Not enough SSD space for all selected files and the free-space reserve')
+            raise ValueError('Not enough External Storage space for all selected files and the free-space reserve')
         results=[]
         for item in items:
             try:results.append({'source':item['path'],**manage(desk,{**item,'action':action,'folder':data.get('folder','')})})
@@ -184,7 +184,7 @@ def manage_batch(desk,data):
 
 def folder_inventory(desk,path):
     import hashlib
-    if path==desk.root or not path.is_dir() or path.is_symlink():raise ValueError('Select a subfolder inside Zedair')
+    if path==desk.root or not path.is_dir() or path.is_symlink():raise ValueError('Select a subfolder inside External Storage')
     fingerprint=hashlib.sha256();files=0;size=0
     for current,dirs,names in os.walk(path,followlinks=False):
         for name in sorted(dirs+names):

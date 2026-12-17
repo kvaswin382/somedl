@@ -26,7 +26,7 @@ def ready(desk):
 def torrent(desk,key):
     from server import APIError
     items=desk.rpc.call('torrent-get',{'ids':[key],'fields':['hashString','name','downloadDir','fileStats']}).get('torrents',[])
-    if len(items)!=1 or not desk.owned_torrent(items[0]):raise APIError('Existing torrent is unavailable or is outside Zedair',409)
+    if len(items)!=1 or not desk.owned_torrent(items[0]):raise APIError('Existing torrent is unavailable or is outside External Storage',409)
     return items[0]
 
 

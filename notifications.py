@@ -1,4 +1,5 @@
 """Optional Telegram diagnostics. Never include cookies or signed URL queries."""
+from html import escape
 import json
 import re
 import urllib.request
@@ -6,6 +7,96 @@ import urllib.error
 import urllib.parse
 import uuid
 from urllib.parse import urlsplit
+
+HTML_PREFIXES = ('✅ ', '❌ ', '⚠️ ', '🧹 ', '🧪 ', '🔄 ', '🚨 ')
+
+
+def _clean(value):
+    return escape(' '.join(sanitized(str(value or '')).split()))
+
+
+def _human_bytes(count):
+    size = float(max(0, int(count or 0)))
+    for unit in ('B', 'KiB', 'MiB', 'GiB', 'TiB'):
+        if size < 1024 or unit == 'TiB':
+            return f'{int(size)} {unit}' if unit == 'B' else f'{size:.1f} {unit}'
+        size /= 1024
+    return '0 B'
+
+
+def format_test_message():
+    return '🧪 <b>ZDL · Telegram test</b>\nYour Telegram alert routing is active and ready.'
+
+
+def format_download_failure(job, error):
+    dest = '/'.join(p for p in (job.get('folder') or '', job.get('subdir') or '') if p) or 'Root'
+    engine = job.get('engine') or job.get('kind') or 'auto'
+    lines = [
+        '❌ <b>ZDL · Download failed</b>',
+        '',
+        f'<b>Item:</b> {_clean(job.get("name") or job.get("url") or job.get("id"))}',
+        f'<b>Engine:</b> {_clean(engine)} · <b>Folder:</b> {_clean(dest)}',
+        f'<b>URL:</b> {_clean(job.get("url", ""))}',
+    ]
+    if error:
+        lines.extend(['', f'<b>Reason:</b> {_clean(error)[:900]}'])
+    return '\n'.join(lines)
+
+
+def format_verification_alert(platform, detail=''):
+    lines = [
+        '⚠️ <b>ZDL · Account verification required</b>',
+        '',
+        f'<b>Platform:</b> {_clean(platform)}',
+        'Queue items for this platform are paused until you confirm verification in Queue.',
+    ]
+    if detail:
+        lines.extend(['', f'<b>Details:</b> {_clean(detail)[:500]}'])
+    return '\n'.join(lines)
+
+
+def format_backup_alert(ok, *, remote='', path='', scope='', archive_format='', bytes_sent=0, error=''):
+    scope_labels = {'system': 'System & settings', 'ssd': 'External Storage', 'both': 'System + External Storage', 'selected': 'Selected paths'}
+    if ok:
+        parts = [
+            '✅ <b>ZDL · Backup completed</b>',
+            '',
+            f'<b>Remote:</b> {_clean(remote)}',
+            f'<b>Scope:</b> {_clean(scope_labels.get(scope, scope or "backup"))} · <b>Format:</b> {_clean(archive_format or "tar")}',
+            f'<b>Size:</b> {_clean(_human_bytes(bytes_sent))}',
+        ]
+        if path:
+            parts.append(f'<b>Destination:</b> <code>{_clean(path)}</code>')
+        return '\n'.join(parts)
+    parts = [
+        '🚨 <b>ZDL · Critical backup failure</b>',
+        '',
+        f'<b>Remote:</b> {_clean(remote or "Unknown")}',
+    ]
+    if path:
+        parts.append(f'<b>Target:</b> <code>{_clean(path)}</code>')
+    parts.extend(['', f'<b>Error:</b> {_clean(error or "Backup upload failed")[:900]}', 'Open Settings → Rclone to review logs and retry.'])
+    return '\n'.join(parts)
+
+
+def format_cleaner_alert(mode, checked, matches):
+    label = 'Duplicate finder' if mode == 'duplicates' else 'Large files (>100 MiB)'
+    return (
+        '🧹 <b>ZDL · Cleaner scan completed</b>\n\n'
+        f'<b>Scan:</b> {_clean(label)}\n'
+        f'<b>Files checked:</b> {int(checked):,} · <b>Matches:</b> {int(matches):,}\n'
+        'Open Settings → Cleaner to review thumbnails and reclaim space.'
+    )
+
+
+def format_reboot_alert(status, detail=''):
+    if status == 'skipped':
+        body = f'🔄 <b>ZDL · Scheduled reboot skipped</b>\n{_clean(detail or "Active tasks prevented reboot.")}'
+    elif status == 'failed':
+        body = f'🚨 <b>ZDL · Scheduled reboot alert</b>\n{_clean(detail or "Reboot did not complete.")}'
+    else:
+        body = f'🔄 <b>ZDL · Scheduled reboot</b>\n{_clean(detail or "Host reboot requested.")}'
+    return body
 
 
 def sanitized(text):
@@ -74,22 +165,25 @@ def _call(token,method,fields,photo=None):
 def _safe_error(exc):
     if isinstance(exc,TelegramError):return exc.explain()
     if isinstance(exc,(TimeoutError,urllib.error.URLError)):
-        return type(exc).__name__+' · Could not reach Telegram. Check the laptop’s network, DNS and TLS connection.'
+        return type(exc).__name__+' · Could not reach Telegram. Check the host’s network, DNS and TLS connection.'
     return type(exc).__name__+' · Could not send the notification.'
 
 
-def send(settings,message,photo=None,*,critical=False):
+def send(settings,message,photo=None,*,critical=False,html=False):
     token=str(settings.get('telegram_bot_token','')).strip()
     group=str(settings.get('telegram_chat_id','')).strip()
     keys=('telegram_chat_id','telegram_admin_id') if critical else ('telegram_chat_id',)
     ids=list(dict.fromkeys(str(settings.get(k,'')).strip() for k in keys if str(settings.get(k,'')).strip()))
     if not token or not ids:return {'ok':False,'errors':['Configure a bot token and '+('a group or admin ID' if critical else 'a group chat ID')]}
     if critical:photo=None
+    use_html=bool(critical or html)
     errors=[];warnings=[];migrations={};delivered=set()
     for original_id in ids:
         cid=original_id
-        fields={'chat_id':cid,'caption' if photo else 'text':message[:3000] if critical else sanitized(message)[:950 if photo else 3000]}
-        if critical:fields['parse_mode']='HTML'
+        body=sanitized(message)[:950 if photo else 3000]
+        if use_html:body=re.sub(r'&[A-Za-z0-9#]*$','',body)
+        fields={'chat_id':cid,'caption' if photo else 'text':body}
+        if use_html:fields['parse_mode']='HTML'
         method='sendPhoto' if photo else 'sendMessage'
         try:
             try:result=_call(token,method,fields,photo)
@@ -103,7 +197,9 @@ def send(settings,message,photo=None,*,critical=False):
                     warnings.append('Telegram migrated the group; its new chat ID has been detected.')
                 elif photo and exc.code==400 and any(x in exc.description.lower() for x in ('photo','image','media_empty')):
                     # A rejected image should not suppress the actual diagnostic text.
-                    result=_call(token,'sendMessage',{'chat_id':cid,'text':sanitized(message)[:3000]})
+                    fallback={'chat_id':cid,'text':sanitized(message)[:3000]}
+                    if use_html:fallback['parse_mode']='HTML'
+                    result=_call(token,'sendMessage',fallback)
                     warnings.append('Text delivered without screenshot: '+exc.explain())
                 else:raise
         except Exception as exc:
@@ -119,7 +215,7 @@ def send(settings,message,photo=None,*,critical=False):
 
 def test_delivery(settings):
     """One explicit group test; diagnose access errors without guessing recipients."""
-    result=send(settings,'Zedair test notification')
+    result=send(settings,format_test_message(),html=True)
     if result.get('ok') or not any('chat not found' in e.lower() for e in result.get('errors',[])):return result
     token=str(settings.get('telegram_bot_token','')).strip()
     cid=str(settings.get('telegram_chat_id','')).strip()
