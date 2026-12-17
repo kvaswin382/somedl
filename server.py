@@ -1037,7 +1037,7 @@ class Desk:
                 'torrent_error': self.torrent_error, 'telegram_result':self.get_setting('telegram_last_result',{}), 'settings_schema':engine_settings.schema(), 'settings': {**self.settings(),'instagram_rapidapi_saved_keys':['••••'+k[-4:] if len(k)>4 else '••••' for k in self.get_setting('instagram_rapidapi_keys','').split()],'instagram_rapidapi_keys':'','instagram_rapidapi_key_count':len(self.get_setting('instagram_rapidapi_keys','').split()),'telegram_bot_token':'','telegram_token_set':bool(self.get_setting('telegram_bot_token',''))}, 'speedtest': self.speedtest.snapshot(),
                 'cookies': {s: (self.state / ('cookies-' + s + '.txt')).exists() for s in COOKIE_SLOTS},
                 'platforms': self.platform_settings(), 'cookie_status': {s: platforms.cookie_status(self.state,s) for s in COOKIE_SLOTS},
-                'engine_versions':self.engine_versions,'uptime': int(now()-self.started), 'version': '2.4.15', 'tools': {'facebook_browser': profiles.browser_ready(), 'local_url': 'http://zed.local', 'local_enabled': Path('/etc/zedair/local-address-enabled').exists()}, 'session_days': DAYS}
+                'engine_versions':self.engine_versions,'uptime': int(now()-self.started), 'version': '2.4.16', 'tools': {'facebook_browser': profiles.browser_ready(), 'local_url': 'http://zed.local', 'local_enabled': Path('/etc/zedair/local-address-enabled').exists()}, 'session_days': DAYS}
 
     def add_stories(self,data):
         from instagram_story import target
@@ -1335,6 +1335,8 @@ class Handler(BaseHTTPRequestHandler):
         elif p.path == '/api/timezones':
             from zoneinfo import available_timezones
             self.reply({'timezones':sorted(available_timezones())})
+        elif p.path == '/api/backups':
+            self.reply({'backups':d.rows('SELECT remote,path,created FROM backups ORDER BY created DESC LIMIT 20')})
         elif p.path == '/api/schedules':
             self.reply({k:d.get_setting(k+'_schedule',{}) for k in ('backup','reboot')})
         elif p.path == '/api/folder-suggestions':
@@ -1637,7 +1639,11 @@ class Handler(BaseHTTPRequestHandler):
             from schedules import backup_options
             from backups import backup
             options=backup_options(d,data)
-            self.reply(d.tasks.submit('backup',lambda job:backup(d,job,options)));return
+            with d.lock,d.tasks.lock:
+                if any(j['kind']=='backup' and j['status'] in ('queued','running') for j in d.tasks.jobs.values()):
+                    raise APIError('A backup is already queued or running',409)
+                result=d.tasks.submit('backup',lambda job:backup(d,job,options))
+            self.reply(result);return
         if path == '/api/tasks/stop':
             if data.get('kind')=='download':d.job_action(data.get('id'),'pause')
             else:d.tasks.cancel(data.get('id'))

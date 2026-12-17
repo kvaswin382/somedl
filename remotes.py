@@ -146,13 +146,17 @@ class Remotes:
             for line in p.stderr:
                 try:
                     entry=json.loads(line);stats=entry.get('stats',{})
-                    if 'bytes' in stats:job['bytes']=stats['bytes'];job['detail']='Copying · '+str(stats.get('transfers',0))+' files completed'
+                    if 'bytes' in stats:
+                        job['bytes']=stats['bytes'];job['detail']='Copying · '+str(stats.get('transfers',0))+' files completed'
+                        job['speed']=max(0,stats.get('speed') or 0);job['phase']='Uploading'
+                        if stats.get('totalBytes'):job['progress']=min(99,100*stats['bytes']/stats['totalBytes'])
                     elif entry.get('level')=='error':tail.append(sanitized(entry.get('msg','')));del tail[:-3]
                 except (ValueError,TypeError):pass
         thread=threading.Thread(target=monitor,daemon=True);thread.start()
         try:self.desk.tasks.wait(job,p)
         except ValueError:raise ValueError('; '.join(tail) or 'Remote copy failed; completed files kept') from None
         finally:thread.join(timeout=2)
+        job.update(progress=100,phase='Completed',speed=0)
         return {'remote':data.get('target_remote'),'path':data.get('target_path')}
 
     def target(self,name,path=''):
@@ -194,7 +198,15 @@ class Remotes:
                 if not state:raise ValueError('Configuration session expired; use a new remote name')
                 answer=data.get('answer','')
                 if not isinstance(answer,str) or len(answer)>200000:raise ValueError('Invalid configuration answer')
+                previous=self.responses.get(name,{}).get('Option') or {}
                 response=self.run('config','update',name,'--continue','--non-interactive','--all','--state',state,'--result',answer,'--obscure')
+                # Older rclone ignores --obscure for --result (upstream #7069).
+                # Repair only a confirmed cleartext field; newer versions remain unchanged.
+                key=previous.get('Name','')
+                if answer and previous.get('IsPassword') and not key.startswith('config_'):
+                    config=configparser.RawConfigParser();config.read(self.config)
+                    if config.get(name,key,fallback=None)==answer:
+                        self.run('config','password',name,key,answer,json_output=False)
             self.questions[name]=response.get('State','')
             option=response.get('Option') or {}
             # Keep headless authorization headless; never launch localhost OAuth on the laptop.

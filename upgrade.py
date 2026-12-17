@@ -109,6 +109,8 @@ def main():
                 import py_compile
                 py_compile.compile(str(BASE/name),cfile=str(Path(temp)/(name+'c')),doraise=True)
         run(APP/'venv/bin/python','-c','import yt_dlp, gallery_dl')
+        # Install only the new archive dependency; do not change download engines.
+        run(APP/'venv/bin/python','-c',"import importlib.util,subprocess,sys; subprocess.run([sys.executable,'-m','pip','install','--disable-pip-version-check','py7zr==1.0.0'],check=True) if importlib.util.find_spec('py7zr') is None else None")
     elif not (args.rollback/'backup.json').is_file():
         raise SystemExit('Backup not found')
     required=sum(p.stat().st_size for p in STATE.rglob('*') if p.is_file())+256*1024**2

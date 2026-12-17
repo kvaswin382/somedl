@@ -1,6 +1,6 @@
 # Zedair Download Desk
 
-**v2.4.15** · A private download desk for Ubuntu/Debian, built for small hardware.
+**v2.4.16** · A private download desk for Ubuntu/Debian, built for small hardware.
 
 Download webpages, images, videos, HLS streams and torrents. Browse your files, use rclone remotes, and manage everything from your phone or laptop. Site restrictions and login challenges can still prevent downloads.
 
@@ -54,6 +54,7 @@ Use `http://LAPTOP-IP:8787/` if `http://zed.local` does not resolve. Never expos
 
 ## Changelog
 
+- **2.4.16:** Separate one-time/scheduled backups, stream TAR/GZIP or create encrypted 7z archives, show upload progress/history, and improve interactive encrypted-remote setup.
 - **2.4.15:** Fix YouTube VP9 HLS merge failures caused by forced MPEG-TS, repair affected retry intermediates, and align diagnostic-log links.
 - **2.4.14:** Retain bounded download diagnostics, including FFmpeg merge errors; download logs from Details and Activity. Activity now includes underlying failure details.
 - **2.4.13:** YouTube uses yt-dlp exclusively, including source refresh; retain extractor/postprocessing errors without entering browser fallback.
@@ -87,3 +88,9 @@ Use `http://LAPTOP-IP:8787/` if `http://zed.local` does not resolve. Never expos
 - [Daily usage](docs/usage.md)
 - [Backups, rollback and maintenance](docs/maintenance.md)
 - [Development and tests](docs/development.md)
+
+### Backup formats
+
+In Settings → Rclone → Backups, choose a one-time or scheduled backup. TAR and TAR.GZ stream to the remote; use an encrypted remote to protect them. 7z supports password-protected contents and filenames, temporarily uses external storage, and removes its archive after upload or cancellation. Keep the password separately. Only this app’s recorded backups are expired by retention.
+
+Download a backup with rclone or your storage provider. Extract TAR.GZ with `tar -xzf backup.tar.gz`, TAR with `tar -xf backup.tar`, or open 7z in 7-Zip (it prompts for the password). Selected/downloaded files are under `ssd/`; application state is under `system/`. Stop Zedair before restoring its database or private configuration.

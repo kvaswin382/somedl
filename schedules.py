@@ -33,6 +33,9 @@ def matches(expression,when,zone=ZONE):
 
 
 def save(desk,data):
+    with desk.lock:return _save(desk,data)
+
+def _save(desk,data):
     kind=data.get('kind')
     if kind not in ('backup','reboot'):raise ValueError('Unknown schedule')
     enabled=data.get('enabled') is True;cron=str(data.get('cron','0 3 * * *'))
@@ -40,6 +43,17 @@ def save(desk,data):
     value={'enabled':enabled,'cron':cron,'timezone':desk.get_setting('timezone','Asia/Kolkata')}
     if kind=='backup':
         value.update(backup_options(desk,data))
+        password=value.pop('password','')
+        secret=desk.state/'backup-password'
+        if password:
+            import os
+            temp=desk.state/'.backup-password.tmp'
+            fd=os.open(temp,os.O_CREAT|os.O_TRUNC|os.O_WRONLY|os.O_NOFOLLOW,0o600)
+            with os.fdopen(fd,'w') as stream:
+                os.fchmod(stream.fileno(),0o600);stream.write(password)
+            os.replace(temp,secret)
+        else:secret.unlink(missing_ok=True)
+        value['password_saved']=bool(password)
     desk.set_setting(kind+'_schedule',value)
     from activities import record
     record(desk,kind+' schedule changed',cron if enabled else 'disabled')
@@ -59,7 +73,20 @@ def backup_options(desk,data):
             p=desk.destination(item,reserve=False)
             if not p.exists():raise ValueError('Selected path does not exist: '+item)
             if item not in selected:selected.append(item)
-    return {'remote':name,'path':path,'scope':scope,'days':days,'selected':selected}
+    archive_format=data.get('archive_format','tar')
+    if archive_format not in ('tar','tar.gz','7z'):raise ValueError('Choose TAR, TAR.GZ or 7z')
+    compression=data.get('compression_level',1)
+    if type(compression) is not int or not 1<=compression<=5:raise ValueError('Choose compression level 1–5')
+    password=data.get('password','')
+    if not isinstance(password,str) or len(password)>512 or '\x00' in password:raise ValueError('Invalid archive password')
+    if not password and data.get('reuse_password') is True:
+        try:password=(desk.state/'backup-password').read_text()
+        except FileNotFoundError:raise ValueError('No saved backup password')
+    if password and archive_format!='7z':raise ValueError('Password protection requires 7z')
+    if archive_format=='7z':
+        try:import py7zr
+        except ImportError:raise ValueError('7z support is missing; run the project upgrade script') from None
+    return {'remote':name,'path':path,'scope':scope,'days':days,'selected':selected,'archive_format':archive_format,'compression_level':compression,'password':password}
 
 
 def busy(desk):

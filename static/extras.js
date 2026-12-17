@@ -1,5 +1,6 @@
 'use strict';
 // These controls reuse the desk's existing dialogs, blue palette and API guard.
+let cloudAvailable=[];
 let remotePicker={name:'',path:'',choose:null},remoteConfigName='',taskPoll,duplicateScan='',activityBefore=null;
 function updateRemoteDownloadControls(){
   const form=$('#remoteDownloadForm'),ready=!!form.remote.value;
@@ -30,7 +31,7 @@ $('#remoteDownloadBrowse').onclick=()=>action(()=>browseRemote($('#remoteDownloa
 $('#backupBrowse').onclick=()=>action(()=>browseRemote($('#backupForm').remote.value,$('#backupForm').path.value,p=>$('#backupForm').path.value=p));
 $('#refreshRemotes').onclick=()=>action(loadCloud);
 let cloudLoad=0,cloudTab='remotes',cloudPath='',cloudOffset=0,cloudEntries=[],cloudCopy=null,streamInfo=null;
-function cloudView(tab){cloudTab=tab;$$('[data-cloud-panel]').forEach(p=>p.hidden=p.dataset.cloudPanel!==tab);$$('[data-cloud-tab]').forEach(b=>b.classList.toggle('selected',b.dataset.cloudTab===tab));if(tab==='files')action(loadCloudFiles);if(tab==='streaming')action(loadStreaming);}
+function cloudView(tab){cloudTab=tab;$('#backupTasks').hidden=!['files','backups'].includes(tab);$$('[data-cloud-panel]').forEach(p=>p.hidden=p.dataset.cloudPanel!==tab);$$('[data-cloud-tab]').forEach(b=>b.classList.toggle('selected',b.dataset.cloudTab===tab));if(tab==='files')action(loadCloudFiles);if(tab==='streaming')action(loadStreaming);if(tab==='backups')action(loadBackupHistory);}
 
 async function loadCloud(){
   const request=++cloudLoad,r=await api('remotes');
@@ -40,7 +41,7 @@ async function loadCloud(){
   download.remote.innerHTML=available.length?available.map(n=>`<option value="${E(n)}">${E(n)}:</option>`).join(''):'<option value="">Add a remote first</option>';
   if(available.includes(selected))download.remote.value=selected;
   if(download.remote.value!==selected)download.remote_path.value='';
-  updateRemoteDownloadControls();
+  cloudAvailable=available;updateRemoteDownloadControls();$('#backupNow').disabled=!available.length;$('#saveBackupSchedule').disabled=!available.length;
   form.remote.innerHTML=r.remotes.filter(n=>!(r.pending||[]).includes(n)).map(n=>`<option value="${E(n)}">${E(n)}</option>`).join('');if(r.remotes.includes(current))form.remote.value=current;
   for(const selector of ['#cloudBrowseRemote','#cloudCopyForm [name=remote]','#streamForm [name=remote]']){const el=$(selector),selected=el.value;el.innerHTML=available.map(n=>`<option value="${E(n)}">${E(n)}:</option>`).join('');if(available.includes(selected))el.value=selected;}
   $('#remoteConfigPath').textContent='App config: '+r.config_path;
@@ -50,24 +51,37 @@ async function loadCloud(){
   await pollTasks();
 }
 $('#backupForm').remote.onchange=()=>{$('#backupForm').path.value='';};
-$('#newRemote').onclick=()=>action(async()=>{
+async function newRemote(encrypted=false){return action(async()=>{
   const r=await api('remotes/providers');remoteConfigName='';
-  $('#remoteConfigFields').innerHTML='<label>Remote name<input name="name" required maxlength="64" pattern="[A-Za-z0-9][A-Za-z0-9_.-]*"></label><label>Provider<select name="provider">'+r.providers.sort((a,b)=>a.description.localeCompare(b.description)).map(p=>`<option value="${E(p.name)}" ${p.name==='drive'?'selected':''}>${E(p.description)} (${E(p.name)})</option>`).join('')+'</select></label>';
-  $('#remoteConfigError').textContent='';$('#remoteConfigFields').insertAdjacentHTML('afterbegin','<label>Find provider<input id="providerSearch" type="search" placeholder="Google Drive, crypt, S3…"></label>');$('#providerSearch').oninput=e=>{for(const o of $$('#remoteConfigFields option'))o.hidden=!o.textContent.toLowerCase().includes(e.target.value.toLowerCase());};openDialog('remoteConfigDialog');
-});
+  $('#remoteConfigFields').innerHTML='<label>Remote name<input name="name" required maxlength="64" pattern="[A-Za-z0-9][A-Za-z0-9_.-]*"></label><label>Provider<select name="provider">'+r.providers.sort((a,b)=>a.description.localeCompare(b.description)).map(p=>`<option value="${E(p.name)}" ${p.name===(encrypted?'crypt':'drive')?'selected':''}>${E(p.description)} (${E(p.name)})</option>`).join('')+'</select></label>';
+  $('#remoteConfigError').textContent='';$('#remoteConfigFields').insertAdjacentHTML('afterbegin','<label>Find provider<input id="providerSearch" type="search" placeholder="Google Drive, crypt, S3…"></label>');$('#remoteWizardTitle').textContent=encrypted?'Add encrypted remote':'Add remote';$('#remoteWizardStep').textContent=encrypted?'Encrypt a folder on an existing remote':'Choose a storage provider';$('#providerSearch').oninput=e=>{for(const o of $$('#remoteConfigFields option'))o.hidden=!o.textContent.toLowerCase().includes(e.target.value.toLowerCase());};openDialog('remoteConfigDialog');
+});}
+$('#newRemote').onclick=()=>newRemote(false);
+$('#newCryptRemote').onclick=()=>newRemote(true);
 function questionField(o){
   const help=E(o.Help||'').replace(/https?:\/\/[^\s<&]+/g,url=>`<a href="${url}" target="_blank" rel="noopener noreferrer">${url}</a>`);
   const examples=o.Examples||[];let field;
+  if(o.Name==='remote'&&cloudAvailable.length){
+    const defaultName=cloudAvailable[0];
+    field=`<select id="wizardBaseRemote">${cloudAvailable.map(n=>`<option value="${E(n)}">${E(n)}:</option>`).join('')}</select><div class="input-button"><input name="answer" value="${E(defaultName)}:encrypted" required><button type="button" class="secondary compact" id="wizardRemoteBrowse">Browse</button></div>`;
+  }
+  else
   if(o.Exclusive||o.Type==='bool')field=`<select name="answer">${(examples.length?examples:[{Value:'true',Help:'Yes'},{Value:'false',Help:'No'}]).map(x=>`<option value="${E(x.Value)}" ${String(o.Default)===x.Value?'selected':''}>${E(x.Help||x.Value)}</option>`).join('')}</select>`;
   else if(o.IsPassword)field='<input name="answer" type="password" autocomplete="new-password">';
   else field=`<textarea name="answer" rows="3">${E(o.Default===null?'':o.Default??'')}</textarea>`;
-  return `<label>${E(o.Name)}${field}</label>${help?`<details><summary>Provider help</summary><p class="config-help">${help}</p></details>`:""}${!o.Exclusive&&examples.length?'<details><summary>Suggested values</summary>'+examples.map(x=>`<p><code>${E(x.Value)}</code> — ${E(x.Help)}</p>`).join('')+'</details>':''}`;
+  const titles={client_id:'Client ID (optional)',client_secret:'Client secret (optional)',config_token:'Authorization token',config_fs_advanced:'Advanced settings',password:'Encryption password',password2:'Encryption salt (optional)',remote:'Storage location',filename_encryption:'Filename encryption',directory_name_encryption:'Encrypt folder names'};
+  const title=titles[o.Name]||String(o.Name||'Configuration').replace(/^config_/,'').replaceAll('_',' ');
+  if(o.Required)field=field.replace('name="answer"','name="answer" required');
+  const authorization=/token|authorize|auth/i.test(o.Name||'');
+  return `<label>${E(title.charAt(0).toUpperCase()+title.slice(1))}${field}</label>${help?(authorization?`<p class="config-help">${help}</p>`:`<details><summary>Help</summary><p class="config-help">${help}</p></details>`):""}${!o.Exclusive&&examples.length?'<details><summary>Suggested values</summary>'+examples.map(x=>`<p><code>${E(x.Value)}</code> — ${E(x.Help)}</p>`).join('')+'</details>':''}`;
 }
+document.addEventListener('change',e=>{if(e.target.id==='wizardBaseRemote')$('#remoteConfigForm [name=answer]').value=e.target.value+':encrypted';});
+document.addEventListener('click',e=>{if(e.target.closest('#wizardRemoteBrowse'))action(()=>browseRemote($('#wizardBaseRemote').value,'',p=>$('#remoteConfigForm [name=answer]').value=$('#wizardBaseRemote').value+':'+p));});
 $('#remoteConfigForm').onsubmit=e=>{e.preventDefault();action(async()=>{
   const button=$('button[type=submit]',e.target);button.disabled=true;
   try{const data=Object.fromEntries(new FormData(e.target));const r=await api('remotes/configure',remoteConfigName?{action:'answer',name:remoteConfigName,answer:data.answer??''}:{action:'start',...data});remoteConfigName=r.name;
     if(r.done){closeDialog($('#remoteConfigDialog'));toast('Remote configured.');await loadCloud();return;}
-    $('#remoteConfigFields').innerHTML=questionField(r.option);$('#remoteConfigError').textContent=r.error||'';
+    $('#remoteConfigFields').innerHTML=questionField(r.option);$('#remoteConfigError').textContent=r.error||'';$('#remoteWizardStep').textContent='Configure '+r.name;
   }finally{button.disabled=false;}
 });};
 function scheduleEditor(id){
@@ -76,19 +90,31 @@ function scheduleEditor(id){
 }
 scheduleEditor('backupSchedule');scheduleEditor('rebootSchedule');
 function cronValue(form){const [h,m]=form.time.value.split(':').map(Number),v=form.repeat.value;if(v==='custom')return form.cron.value.trim();if(!Number.isFinite(h)||!Number.isFinite(m))throw Error('Choose a valid time.');return `${m} ${h} ${['monthly','yearly'].includes(v)?form.day.value:'*'} ${v==='yearly'?form.month.value:'*'} ${v==='weekly'?form.weekday.value:'*'}`;}
-function backupValues(){const f=$('#backupForm');return {remote:f.remote.value,path:f.path.value,scope:f.scope.value,selected:f.selected_paths.value.split('\n').map(p=>p.trim()).filter(Boolean),days:Number(f.days.value)};}
+function backupModeChanged(){const scheduled=$('#backupMode').value==='scheduled';$('#backupSchedule').hidden=!scheduled;$('#saveBackupSchedule').hidden=!scheduled;$('#backupNow').textContent=scheduled?'Run now':'Start backup';}
+$('#backupMode').onchange=()=>{$('#backupForm').enabled.checked=$('#backupMode').value==='scheduled';backupModeChanged();};
+backupModeChanged();
+function backupArchiveChanged(){const f=$('#backupForm'),seven=f.archive_format.value==='7z';$('#backupPasswordFields').hidden=!seven;$('#backupCompression').hidden=f.archive_format.value==='tar';$('#backupArchiveHint').textContent=seven?'Creates a temporary 7z archive on external storage, then uploads and removes it.':'Streams directly to the remote without a temporary archive.';}
+$('#backupForm').compression_level.oninput=e=>$('#backupCompressionLabel').textContent=e.target.value+(e.target.value==='1'?' · Fast':e.target.value==='5'?' · Smaller files':'');
+$('#backupForm').archive_format.onchange=backupArchiveChanged;
+backupArchiveChanged();
+function backupValues(){const f=$('#backupForm');if(f.archive_format.value==='7z'&&f.archive_password.value!==f.archive_password_confirm.value)throw Error('Archive passwords do not match.');return {compression_level:Number(f.compression_level.value),archive_format:f.archive_format.value,password:f.archive_format.value==='7z'?f.archive_password.value:'',reuse_password:f.archive_format.value==='7z'&&f.reuse_password.checked,remote:f.remote.value,path:f.path.value,scope:f.scope.value,selected:f.selected_paths.value.split('\n').map(p=>p.trim()).filter(Boolean),days:Number(f.days.value)};}
 let schedulesLoaded=false;
 async function loadSchedules(){
-  if(!schedulesLoaded){const r=await api('schedules');for(const kind of ['backup','reboot']){const f=$('#'+kind+'Form'),s=r[kind]||{};f.enabled.checked=!!s.enabled;if(s.cron){f.repeat.value='custom';f.cron.value=s.cron;f.repeat.onchange();}if(kind==='backup'){if(s.remote&&[...f.remote.options].some(o=>o.value===s.remote))f.remote.value=s.remote;f.path.value=s.path||'';f.scope.value=s.scope||'system';f.selected_paths.value=(s.selected||[]).join('\n');f.scope.onchange();f.days.value=s.days||30;}}schedulesLoaded=true;$('#retentionLabel').textContent=$('#backupForm').days.value+' days';}
+  if(!schedulesLoaded){const r=await api('schedules');for(const kind of ['backup','reboot']){const f=$('#'+kind+'Form'),s=r[kind]||{};f.enabled.checked=!!s.enabled;if(s.cron){f.repeat.value='custom';f.cron.value=s.cron;f.repeat.onchange();}if(kind==='backup'){$('#backupMode').value=s.enabled?'scheduled':'once';backupModeChanged();if(s.remote&&[...f.remote.options].some(o=>o.value===s.remote))f.remote.value=s.remote;f.path.value=s.path||'';f.archive_format.value=s.archive_format||'tar.gz';f.compression_level.value=s.compression_level||1;f.compression_level.dispatchEvent(new Event('input'));$('#backupSavedPassword').hidden=!s.password_saved;f.reuse_password.checked=!!s.password_saved;backupArchiveChanged();f.scope.value=s.scope||'system';f.selected_paths.value=(s.selected||[]).join('\n');f.scope.onchange();f.days.value=s.days||30;}}schedulesLoaded=true;$('#retentionLabel').textContent=$('#backupForm').days.value+' days';}
   const r=await api('system/control');$('#systemControlResult').textContent=r.detail||'';
 }
 $('#backupForm').days.oninput=e=>$('#retentionLabel').textContent=e.target.value+' days';
-for(const kind of ['backup','reboot'])$('#'+kind+'Form').onsubmit=e=>{e.preventDefault();action(async()=>{await api('schedules',{kind,enabled:e.target.enabled.checked,cron:cronValue(e.target),...(kind==='backup'?backupValues():{})});toast('Schedule saved in '+state.settings.timezone+' time.');});};
-$('#backupNow').onclick=()=>action(async()=>{await api('backups/start',backupValues());toast('Backup queued.');await pollTasks();});
+for(const kind of ['backup','reboot'])$('#'+kind+'Form').onsubmit=e=>{e.preventDefault();action(async()=>{const saved=await api('schedules',{kind,enabled:e.target.enabled.checked,cron:cronValue(e.target),...(kind==='backup'?backupValues():{})});if(kind==='backup'){e.target.archive_password.value='';e.target.archive_password_confirm.value='';$('#backupSavedPassword').hidden=!saved.password_saved;e.target.reuse_password.checked=!!saved.password_saved;}toast('Schedule saved in '+state.settings.timezone+' time.');});};
+$('#backupNow').onclick=()=>action(async()=>{const button=$('#backupNow');button.disabled=true;try{await api('backups/start',backupValues());$('#backupForm').archive_password.value='';$('#backupForm').archive_password_confirm.value='';toast('Backup queued.');await pollTasks();}finally{button.disabled=false;}});
+async function loadBackupHistory(){const r=await api('backups');$('#backupHistory').innerHTML=r.backups.map(b=>`<div class="backup-history-row"><div><strong>${E(b.remote)}</strong><p>${E(b.path)}</p></div><time>${E(appDate(b.created))}</time></div>`).join('')||'<p class="hint">Completed backups will appear here.</p>';}
+let backupWasRunning=false;
 async function pollTasks(){
   clearTimeout(taskPoll);if(!state||document.hidden)return;
   const r=await api('tasks');
-  function rows(kinds){return r.tasks.filter(t=>kinds.includes(t.kind)).reverse().map(t=>`<div class="task-row"><div><strong>${E(t.kind)} · ${E(t.status)}</strong><p class="hint">${E(t.detail)}${t.bytes?' · '+bytes(t.bytes)+(t.kind==='duplicate-delete'?' checked':''):''}</p>${t.kind==='duplicate-delete'?`<progress max="100" value="${Math.max(0,Math.min(100,Number(t.progress)||0))}" aria-label="Duplicate deletion progress"></progress><p class="hint">${Number(t.removed)||0} / ${Number(t.total)||0} extra copies deleted · ${Math.floor(Number(t.progress)||0)}%</p>`:''}</div>${['running','queued'].includes(t.status)?`<button class="secondary compact" data-stop-task="${E(t.id)}">Stop safely</button>`:t.kind==='duplicates'&&t.status==='done'?`<button class="secondary compact" data-review-duplicates="${E(t.id)}">Review</button>`:''}</div>`).join('');}
+  const backupRunning=r.tasks.some(t=>t.kind==='backup'&&['queued','running'].includes(t.status));
+  if(backupWasRunning&&!backupRunning&&cloudTab==='backups')await loadBackupHistory();
+  backupWasRunning=backupRunning;
+  function rows(kinds){return r.tasks.filter(t=>kinds.includes(t.kind)).reverse().map(t=>`<div class="task-row"><div><strong>${E(t.kind.replaceAll('-',' ').replace(/^./,c=>c.toUpperCase()))} · ${E(t.status.replace(/^./,c=>c.toUpperCase()))}</strong><p class="hint">${E(t.detail)}${t.bytes?' · '+bytes(t.bytes)+(t.kind==='duplicate-delete'?' checked':''):''}</p>${['backup','remote-copy'].includes(t.kind)?`<progress max="100" ${Number.isFinite(t.progress)?'value="'+Math.min(100,Math.max(0,t.progress))+'"':t.status==='done'?'value="100"':''} aria-label="Upload progress"></progress><p class="hint">${E(t.phase||'') }${t.speed?' · '+bytes(t.speed)+'/s':''}${Number.isFinite(t.progress)?' · '+Math.floor(t.progress)+'%':''}</p>`:''}${t.kind==='duplicate-delete'?`<progress max="100" value="${Math.max(0,Math.min(100,Number(t.progress)||0))}" aria-label="Duplicate deletion progress"></progress><p class="hint">${Number(t.removed)||0} / ${Number(t.total)||0} extra copies deleted · ${Math.floor(Number(t.progress)||0)}%</p>`:''}</div>${['running','queued'].includes(t.status)?`<button class="secondary compact" data-stop-task="${E(t.id)}">Stop safely</button>`:t.kind==='duplicates'&&t.status==='done'?`<button class="secondary compact" data-review-duplicates="${E(t.id)}">Review</button>`:''}</div>`).join('');}
   $('#storageTasks').innerHTML=rows(['duplicates','duplicate-delete']);$('#backupTasks').innerHTML=rows(['backup','remote-copy']);$('#thumbnailTasks').innerHTML=rows(['thumbnails']);$('#thumbnailQueueLabel').textContent='Thumbnail queue · '+r.tasks.filter(t=>t.kind==='thumbnails'&&['running','queued'].includes(t.status)).length+' active';
   if(page==='settings'&&['backup','storage'].includes(settingsTab))taskPoll=setTimeout(()=>action(pollTasks),2500);
 }
@@ -179,7 +205,7 @@ $('#refreshActivity').onclick=()=>action(()=>loadActivity());$('#olderActivity')
 $('#clearActivity').onclick=()=>action(async()=>{if(!await uiMessage('Clear the activity journal?',{danger:true}))return;await api('activity/clear',{confirm:true});await loadActivity();});
 document.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;action(async()=>{
   if(b.dataset.remoteFolder!==undefined){remotePicker.path=join(remotePicker.path,b.dataset.remoteFolder);await showRemoteFolder();}
-  if(b.dataset.resumeRemote){const r=await api('remotes/configure',{action:'resume',name:b.dataset.resumeRemote});remoteConfigName=r.name;$('#remoteConfigFields').innerHTML=questionField(r.option);$('#remoteConfigError').textContent=r.error||'';openDialog('remoteConfigDialog');}
+  if(b.dataset.resumeRemote){const r=await api('remotes/configure',{action:'resume',name:b.dataset.resumeRemote});remoteConfigName=r.name;$('#remoteConfigFields').innerHTML=questionField(r.option);$('#remoteConfigError').textContent=r.error||'';$('#remoteWizardStep').textContent='Configure '+r.name;openDialog('remoteConfigDialog');}
   if(b.dataset.removeRemote){if(!await uiMessage('Remove this remote configuration from Zedair? Files in the cloud will stay untouched.',{danger:true,accept:'Remove remote'}))return;await api('remotes/delete',{remote:b.dataset.removeRemote,confirm:true});await loadCloud();}
   if(b.dataset.browseRemote){$('#cloudBrowseRemote').value=b.dataset.browseRemote;cloudPath='';cloudView('files');}
   if(b.dataset.cloudTab)cloudView(b.dataset.cloudTab);
