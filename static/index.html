@@ -843,12 +843,12 @@
                     <input id="backupCron" name="cron" placeholder="0 3 * * *">
                   </div>
                   <div class="row-actions">
-                    <button id="saveBackupSchedule" type="submit" class="primary">Save Schedule</button>
+                    <button id="saveBackupSchedule" type="submit" class="primary" disabled>Save Schedule</button>
                   </div>
                 </div>
 
                 <div class="row-actions">
-                  <button id="backupNow" type="button" class="primary">Run One-Time Backup Now</button>
+                  <button id="backupNow" type="button" class="primary" disabled>Run One-Time Backup Now</button>
                 </div>
               </form>
 
@@ -887,7 +887,7 @@
 
             <!-- DIRECT CLOUD DOWNLOADS -->
             <div data-cloud-panel="downloads" class="stack" hidden>
-              <div id="remoteDownloadEmpty" class="inline-alert warn" hidden>Configure or import an rclone remote first to stream downloads directly to the cloud.</div>
+              <div id="remoteDownloadEmpty" class="inline-alert warn">Configure or import an rclone remote first to stream downloads directly to the cloud.</div>
               <form id="remoteDownloadForm" class="stack sub-card">
                 <div class="form-row two-col">
                   <div>
@@ -927,7 +927,7 @@
                     </select>
                   </div>
                 </div>
-                <button type="submit" class="primary">Queue Cloud Download</button>
+                <button type="submit" class="primary" disabled>Queue Cloud Download</button>
               </form>
               <div id="remoteDownloadResult" class="muted"></div>
             </div>

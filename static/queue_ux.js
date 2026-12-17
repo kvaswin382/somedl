@@ -26,13 +26,20 @@ $('#pauseWaiting').onclick = () => action(async () => {
   await refresh();
 });
 
+$('#clearWaiting').onclick = () => action(async () => {
+  if (!await uiMessage('Clear all waiting entries in this lane? Files stay untouched on External Storage.', { title: 'Clear waiting downloads', accept: 'Clear Waiting', danger: true })) return;
+  const r = await api('jobs/clear-waiting', { lane: queueLane, confirm: true });
+  toast(`${r.count} waiting item(s) cleared. Files kept.`, 'success');
+  await refresh();
+});
+
 $('#pauseRetrying').onclick = () => tabAction('pause');
 $('#clearTab').onclick = () => tabAction('remove');
 
 function tabAction(operation) {
   action(async () => {
     const tab = filter;
-    if (operation === 'remove' && !await uiMessage(`Clear all entries in ${tab === 'done' ? 'Finished' : tab === 'error' ? 'Attention' : tab}, in this queue across all pages? Downloaded and partial files stay.`, { title: 'Clear queue entries', accept: 'Clear All', danger: true })) return;
+    if (operation === 'remove' && !await uiMessage(`Clear all entries in ${tab === 'done' ? 'Finished' : tab === 'error' ? 'Attention' : tab}, in this queue across all pages? Files stay untouched on External Storage.`, { title: 'Clear queue entries', accept: 'Clear All', danger: true })) return;
     const r = await api('jobs/tab-action', { tab, lane: queueLane, action: operation, confirm: operation === 'remove' });
     toast(`${r.count} entries updated. Files kept.`, 'success');
     await refresh();
