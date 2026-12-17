@@ -1,90 +1,1534 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="light dark"><title>Zedair — Download Desk</title><link rel="icon" href="/favicon.svg"><link rel="stylesheet" href="/style.css?v=2.4.9"><script src="/app.js?v=2.4.9" defer></script><script src="/extras.js?v=2.4.9" defer></script><script src="/queue_ux.js?v=2.4.9" defer></script><script src="/cleaner.js?v=2.4.9" defer></script></head>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>ZDL</title>
+<link rel="icon" type="image/svg+xml" href="/favicon.svg">
+<link rel="stylesheet" href="/style.css">
+</head>
 <body>
-<noscript>Enable JavaScript to use the download desk.</noscript>
-<div id="auth" class="auth" hidden>
-  <div class="auth-art"><div class="wordmark">Z<span>↙</span></div><p class="eyebrow">ZEDAIR</p><h1>Your local<br>download desk.</h1><div class="auth-stamp">ZEDAIR<br>LOCAL / ALWAYS ON</div></div>
-  <div class="auth-panel"><div class="brand">ZEDAIR<span>DOWNLOAD DESK</span></div><form id="authForm"><p class="eyebrow" id="authEyebrow">PRIVATE ACCESS</p><h2 id="authTitle">Welcome back.</h2><p id="authDescription" class="muted">Sign in to your download desk.</p><label id="setupLabel" hidden>Installation setup key<input name="setup_key" autocomplete="off" placeholder="Shown by the installer on your laptop"></label><label>Username<input name="username" autocomplete="username" required maxlength="64"></label><label>Password<input name="password" type="password" autocomplete="current-password" required maxlength="512"></label><p class="hint" id="passwordHint">Stay signed in for 35 days on this browser.</p><button class="primary wide" type="submit" id="authSubmit">Open desk ↗</button><p class="form-error" id="authError" role="alert"></p></form></div>
+<div id="toast" class="toast" role="alert" aria-live="polite" popover="manual" hidden>
+  <div class="toast-body"><strong id="toastLabel">Notice</strong><span id="toastText"></span></div>
+  <button id="toastClose" type="button" class="toast-close" aria-label="Dismiss notification">×</button>
 </div>
-<div id="shell" class="shell" inert>
-<aside class="sidebar"><a class="brand" href="/">ZEDAIR<span>DOWNLOAD DESK</span></a><div class="station"><span class="live-dot"></span> ONLINE <span class="station-num">01</span></div><nav aria-label="Main navigation"><button data-page="queue" class="nav active"><span><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M19 5 5 19M5 7v12h12"/></svg></span> Downloads <b id="navCount">0</b></button><button data-page="torrents" class="nav"><span><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16m-5-5 5 5-5 5M20 17H4m5-5-5 5 5 5"/></svg></span> Torrents <b id="torrentCount">0</b></button><button data-page="files" class="nav"><span><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8 8h8M8 12h8M8 16h5"/></svg></span> Storage files</button><button data-page="tools" class="nav"><span><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="7" width="18" height="14" rx="2"/><path d="M8 7V3h8v4M3 13h18M9 13v3h6v-3"/></svg></span> Tools</button><button data-page="speed" class="nav"><span><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19a10 10 0 1 1 16 0M12 13l5-6"/><circle cx="12" cy="13" r="2"/></svg></span> Speed test</button><button data-page="settings" class="nav"><span><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h16M4 12h16M4 18h16"/><circle cx="8" cy="6" r="2"/><circle cx="16" cy="12" r="2"/><circle cx="10" cy="18" r="2"/></svg></span> Settings</button></nav><div class="sidebar-bottom"><button id="themeBtn" class="ghost">◐ <span>Change theme</span></button><button id="logoutBtn" class="ghost">↪ <span>Sign out</span></button><small id="identity"></small></div></aside>
-<div class="workspace"><header class="topbar"><div class="breadcrumb">ZEDAIR <span>/</span> <b id="pageCrumb">DOWNLOADS</b></div><div class="top-actions"><span id="aggregateSpeed" hidden></span><span id="connection" class="connected">● Connected</span><button id="holdBtn" class="secondary compact">Ⅱ Hold queue</button></div></header>
-<main>
-<div id="storageAlert" class="notice" hidden></div>
-<section id="queuePage" class="page"><div class="page-heading"><div><p class="eyebrow">DOWNLOADS</p><h1>Downloads</h1></div><button class="primary" data-open="downloadDialog">＋ Add downloads</button></div>
-<div class="stats"><div><span>ACTIVE</span><strong id="statActive">0</strong><small>background transfers</small></div><div><span>WAITING</span><strong id="statQueued">0</strong><small>in queue</small></div><div><span>FINISHED</span><strong id="statDone">0</strong><small>saved to your Storage</small></div><div class="storage-stat"><span>EXTERNAL Storage</span><strong id="statFree">—</strong><small id="storageCaption">Checking storage…</small><div class="disk-track"><i id="diskFill"></i></div></div></div>
-<nav class="queue-lanes tabs" aria-label="Download queue"><button class="secondary compact selected" data-queue-lane="base" aria-pressed="true">General</button><button class="secondary compact" data-queue-lane="instagram" aria-pressed="false">Instagram</button><button class="secondary compact" data-queue-lane="threads" aria-pressed="false">Threads</button></nav><div id="instagramQueueNotice" class="notice" hidden></div><div id="threadsQueueNotice" class="notice" hidden></div><button id="threadsResume" class="secondary compact" hidden>Threads account verified</button><div class="board"><div class="board-toolbar"><div class="filters" role="group" aria-label="Filter downloads"><button class="selected" data-filter="all">All</button><button data-filter="active">Active</button><button data-filter="waiting">Waiting</button><button data-filter="retrying">Retrying</button><button data-filter="paused">Paused</button><button data-filter="error">Attention</button><button data-filter="done">Finished</button></div><div class="queue-actions"><button id="pauseAll" type="button" class="primary compact queue-pause" hidden>Pause All</button><button id="startAll" type="button" class="primary compact queue-start" hidden>Start All</button><button id="clearWaiting" type="button" class="primary compact queue-clear" hidden>Clear All</button><button id="pauseWaiting" type="button" class="primary compact queue-pause" hidden>Pause All</button><button id="pauseRetrying" type="button" class="primary compact queue-pause" hidden>Pause All</button><button id="clearTab" type="button" class="primary compact queue-clear" hidden>Clear All</button><button id="retryAll" hidden type="button" class="primary compact" title="Retry every failed download across all pages, regardless of search">Retry all failed</button><label class="search"><span>⌕</span><input id="searchJobs" placeholder="Search downloads" aria-label="Search downloads"></label></div></div><div class="queue-selection"><label><input id="selectQueuePage" type="checkbox"> Select page</label><span id="queueSelectionCount">0 selected</span><button id="clearQueueSelection" type="button" class="text-button" hidden>Clear selection</button><div id="selectedQueueActions" class="queue-actions" hidden><button type="button" class="primary compact queue-pause" data-queue-bulk="pause">Pause</button><button type="button" class="primary compact queue-start" data-queue-bulk="start">Start</button><button type="button" class="primary compact" data-queue-bulk="retry">Retry</button><button type="button" class="secondary compact" data-queue-bulk="first">Move to front</button><button type="button" class="primary compact queue-clear" data-queue-bulk="remove">Delete</button></div></div><div id="jobs"></div><div class="board-foot"><span class="queue-pagination"><button id="queuePrev" type="button" class="secondary compact">Previous</button> <span id="queuePageLabel"></span> <button id="queueNext" type="button" class="secondary compact">Next</button> <select id="queuePageSize" aria-label="Queue page size"><option>10</option><option>25</option><option>50</option></select></span><button id="clearHistory" class="text-button">Clear finished history</button></div></div>
 
-</section>
-<section id="torrentsPage" class="page" hidden><div class="page-heading"><div><p class="eyebrow">PEER TO PEER</p><h1>Torrents<span class="accent">.</span></h1></div><div class="torrent-toolbar"><button class="secondary" id="removeCompletedTorrents">Remove completed</button><button class="primary" data-open="torrentDialog">＋ Add torrent</button></div></div><div id="torrentAlert" class="notice" hidden></div><div class="tip-strip"><strong>Adjust torrent concurrency and RAM in Settings.</strong><span>Uploading happens during downloads. The default stops seeding when complete; change the ratio in Settings.</span></div><div id="torrents" class="board"></div></section>
-<section id="filesPage" class="page" hidden><div class="page-heading"><div><p class="eyebrow">EXTERNAL Storage / ZEDAIR</p><h1>Files</h1></div><label class="secondary compact upload-label">Upload files<input type="file" id="uploadFiles" multiple hidden></label><button id="newFileFolder" class="primary">＋ New folder</button></div><div class="file-path"><button id="filesBack" class="secondary compact" aria-label="Back">←</button><button id="filesForward" class="secondary compact" aria-label="Forward">→</button><button id="filesUp" class="secondary compact">↑ Parent</button><nav id="filePath" class="file-breadcrumbs" aria-label="Folder path">Zedair/</nav><button id="deleteFolder" class="secondary compact danger">Delete folder</button><button id="refreshFiles" class="text-button">Refresh</button></div><div class="file-toolbar"><span id="filesCount" class="muted"></span><input id="fileSearch" type="search" placeholder="Search this folder…" aria-label="Search files in current folder"><label class="file-sort">Sort files<select id="fileSort" aria-label="Sort downloaded files"><option value="date-desc">Date · newest first</option><option value="date-asc">Date · oldest first</option><option value="name-asc">Filename · A–Z</option><option value="name-desc">Filename · Z–A</option><option value="size-desc">Size · largest first</option><option value="size-asc">Size · smallest first</option></select></label><label class="file-sort">Per page<select id="filePageSize" aria-label="Files per page"><option>24</option><option>50</option><option>100</option></select></label><div class="view-switch" role="group" aria-label="File view"><button class="secondary compact" data-file-view="list" aria-pressed="true">☰ List</button><button class="secondary compact" data-file-view="grid" aria-pressed="false">▦ Grid</button></div></div><div class="selection-bar"><label class="check"><input id="selectPageFiles" type="checkbox">Select page</label><span id="selectionCount">0 selected</span><button class="secondary compact" id="moveSelected" disabled>Move</button><button class="secondary compact" id="copySelected" disabled>Copy</button><button class="secondary compact danger" id="deleteSelected" disabled>Delete</button><button class="text-button" id="clearSelection" disabled>Clear</button></div><div id="uploadProgress" class="upload-progress" role="status"></div><div id="fileList" class="board"></div><div class="file-pagination"><button id="filesPrev" class="secondary compact">← Previous</button><span id="filesPageLabel"></span><button id="filesNext" class="secondary compact">Next →</button></div></section>
-<section id="toolsPage" class="page" hidden>
-<div class="page-heading"><div><p class="eyebrow">COLLECT & ORGANIZE</p><h1>Tools<span class="accent">.</span></h1><p class="muted">Profile downloads</p></div><span class="tool-badge">BACKGROUND QUEUE</span></div>
-<div class="tools-layout"><div class="panel profile-panel"><div class="tool-tabs" role="group" aria-label="Profile platform"><button class="selected" data-tool-platform="instagram">Instagram</button><button data-tool-platform="facebook">Facebook <small>Experimental</small></button></div>
-<form id="profileForm"><h2 id="profileToolTitle">Instagram profile</h2><p class="hint" id="profileToolHint">Posts, reels and carousels.</p><label>Profile username or URL<input name="profile" id="profileTarget" placeholder="@username or https://www.instagram.com/username/" required maxlength="500" autocomplete="off" spellcheck="false"></label>
-<fieldset class="collection-modes"><legend>Media selection</legend><label><input type="radio" name="mode" value="posts"><span><strong>Posts</strong><small>Images, carousels & feed videos</small></span></label><label><input type="radio" name="mode" value="reels"><span><strong>Reels</strong><small>Short-form videos</small></span></label><label><input type="radio" name="mode" value="everything" checked><span><strong>Everything</strong><small>Posts + reels</small></span></label><label id="imagesOnlyField"><input type="radio" name="mode" value="images"><span><strong>Images only</strong><small>Includes carousel images</small></span></label><label id="avatarMode"><input type="radio" name="mode" value="avatar"><span><strong>Profile picture</strong><small>Highest available resolution</small></span></label></fieldset>
-<label>Optional destination folder<input name="folder" placeholder="Empty: Instagram or Facebook / username" maxlength="150"><small id="profileDestination">Saves to Zedair/Instagram/&lt;username&gt;</small></label><label id="facebookScrollField" hidden>Scroll limit per Facebook view<input name="scroll_limit" type="number" value="2000" min="10" max="10000"><small>Maximum items to collect.</small></label>
-<div id="profileSessionNotice" class="notice" hidden></div><div id="facebookInstall" class="setup-box" hidden><strong>Install the optional collector once</strong><code>sudo bash /opt/zedair/install-facebook.sh</code><code>sudo systemctl restart zedair</code></div>
-<div class="tool-form-actions"><button id="startProfile" class="primary" type="submit">Queue profile</button><button type="button" class="secondary" data-tool-cookies>Session settings</button></div></form></div>
-<aside class="tools-aside"><form id="storiesForm" class="panel"><h2>Instagram stories &amp; highlights</h2><p class="hint">Requires Instagram cookies.</p><label>Collection<select name="mode"><option value="stories">All active stories</option><option value="highlights">Highlights</option></select></label><label>Username or story/highlight URL<input name="profile" required maxlength="500" placeholder="@username or Instagram story/highlight URL"></label><label>Destination<input name="folder" maxlength="150" placeholder="Empty: Instagram / username"></label><button class="primary" type="submit">Queue collection</button><p class="hint">Story URLs select all active stories; highlight URLs select the full highlight.</p></form></aside></div>
-<div class="tools-history"><div class="history-heading"><div><h2>Profile jobs</h2></div></div><div id="profileJobs" class="board"></div></div>
-</section>
-<section id="speedPage" class="page" hidden>
-<div class="page-heading"><div><p class="eyebrow">NETWORK</p><h1>Speed test</h1><p class="muted">Your Zedair laptop → internet</p></div></div>
-<div class="notice" id="speedWarning" hidden></div>
-<div class="panel speed-setup" id="speedSetup" hidden><h2>Install the official test engine</h2><p>Install on the laptop:</p><pre>sudo bash /opt/zedair/install-speedtest.sh
-sudo systemctl restart zedair</pre></div>
-<div class="panel speed-console">
-<div class="speed-head"><span class="eyebrow">RUNS ON ZEDAIR</span><span id="speedPhase" class="pill">Ready</span></div>
-<div class="speed-readout"><strong id="speedLive">—</strong><span>Mbps</span><p id="speedStatus" role="status" aria-live="polite">Ready to test</p></div>
-<div class="speed-track" role="progressbar" aria-label="Current test phase" aria-valuemin="0" aria-valuemax="100" id="speedTrack"><i id="speedProgress"></i></div>
-<div class="speed-results"><div><span>↓ DOWNLOAD</span><strong id="speedDown">—</strong><small>Mbps</small></div><div><span>↑ UPLOAD</span><strong id="speedUp">—</strong><small>Mbps</small></div><div><span>PING</span><strong id="speedLatency">—</strong><small>ms</small></div><div><span>JITTER</span><strong id="speedJitter">—</strong><small>ms</small></div></div>
-<p id="speedServer" class="hint">Nearby server selected automatically</p>
-<div id="speedAgreement" class="speed-agreement" hidden><label class="check"><input id="acceptSpeedTerms" type="checkbox">I accept Ookla’s license and terms, and acknowledge its privacy notice for this laptop.</label><p class="hint"><a href="https://www.speedtest.net/about/eula" target="_blank" rel="noopener noreferrer">License</a> · <a href="https://www.speedtest.net/about/terms" target="_blank" rel="noopener noreferrer">Terms</a> · <a href="https://www.speedtest.net/about/privacy" target="_blank" rel="noopener noreferrer">Privacy notice</a>. For personal, non-commercial use. Testing sends network information, including your public IP, to Ookla and the selected server. Tests can use hundreds of MB or more.</p></div>
-<div class="speed-buttons"><button class="primary" id="startSpeed">Start test</button><button class="secondary" id="cancelSpeed" hidden>Cancel</button></div>
+<main id="auth" class="auth-wrap" hidden>
+  <section class="auth-card">
+    <div class="auth-head">
+      <img src="/favicon.svg" alt="" class="brand-logo" width="36" height="36">
+      <div>
+        <h1 id="authHeading">Sign in to ZDL</h1>
+        <p id="authIntro" class="muted">Self-hosted downloader and media workspace</p>
+      </div>
+    </div>
+    <form id="authForm" class="stack" autocomplete="on">
+      <div id="setupKeyField" hidden>
+        <label for="authSetupKey">Setup Key</label>
+        <input id="authSetupKey" name="setup_key" autocomplete="off" placeholder="From /etc/zedair/setup-key">
+      </div>
+      <div>
+        <label for="authUsername">Username</label>
+        <input id="authUsername" name="username" required autocomplete="username">
+      </div>
+      <div>
+        <label for="authPassword">Password</label>
+        <div class="pass-wrap">
+          <input id="authPassword" name="password" type="password" required autocomplete="current-password" minlength="12">
+          <button type="button" id="toggleAuthPass" class="icon-btn pass-eye" aria-label="Show password"></button>
+        </div>
+        <small id="authPasswordHint" class="hint" hidden>Minimum 12 characters.</small>
+      </div>
+      <p id="authError" class="inline-alert error" hidden></p>
+      <button id="authSubmit" class="primary full-btn" type="submit">Sign In</button>
+    </form>
+  </section>
+</main>
 
+<div id="shell" class="layout" inert>
+  <aside class="sidebar" aria-label="Primary navigation">
+    <div class="brand-row">
+      <img src="/favicon.svg" alt="" class="brand-logo" width="28" height="28">
+      <span class="brand-title">ZDL</span>
+    </div>
+
+    <nav class="nav" aria-label="Workspace sections">
+      <button type="button" data-page="queue" class="selected"><span class="nav-ico" data-ico="queue"></span><span class="nav-label">Queue</span></button>
+      <button type="button" data-page="torrents"><span class="nav-ico" data-ico="torrents"></span><span class="nav-label">Torrents</span></button>
+      <button type="button" data-page="files"><span class="nav-ico" data-ico="files"></span><span class="nav-label">Files</span></button>
+      <button type="button" data-page="speed"><span class="nav-ico" data-ico="speed"></span><span class="nav-label">Speed</span></button>
+      <button type="button" data-page="tools"><span class="nav-ico" data-ico="tools"></span><span class="nav-label">Tools</span></button>
+      <button type="button" data-page="settings"><span class="nav-ico" data-ico="settings"></span><span class="nav-label">Settings</span></button>
+    </nav>
+
+    <div class="side-bottom">
+      <div class="side-status">
+        <span id="connection" class="conn-badge">Connected</span>
+        <span id="holdStatus" class="hold-badge">Active</span>
+      </div>
+      <button id="holdToggle" type="button" class="side-btn">Pause Queue</button>
+      <div class="side-util">
+        <button id="themeBtn" type="button" class="side-btn" title="Switch theme">Dark Mode</button>
+        <button id="logoutBtn" type="button" class="side-btn" title="Sign out">Sign Out</button>
+      </div>
+    </div>
+  </aside>
+
+  <section class="main">
+    <header class="topbar">
+      <div class="top-brand">
+        <img src="/favicon.svg" alt="" class="brand-logo" width="22" height="22">
+        <span>ZDL</span>
+      </div>
+      <div class="top-meta">
+        <span id="storageSummary" class="top-chip">External Storage: —</span>
+        <span id="aggregateSpeed" class="top-chip accent" hidden></span>
+      </div>
+      <div class="top-actions">
+        <button id="mobileThemeBtn" type="button" class="icon-btn" aria-label="Toggle theme" title="Toggle theme"></button>
+        <button id="mobileLogoutBtn" type="button" class="icon-btn" aria-label="Sign out" title="Sign out"></button>
+      </div>
+    </header>
+
+    <div class="workspace">
+      <div id="storageBanner" class="banner error" hidden></div>
+      <div id="holdBanner" class="banner warn" hidden>Queue hold active. Active jobs finish safely; queued downloads are paused.</div>
+      <div id="queueResourceBanner" class="banner warn" hidden></div>
+
+      <!-- QUEUE PAGE -->
+      <section id="queuePage" class="page">
+        <div class="page-heading">
+          <div>
+            <h1>Downloads</h1>
+            <p class="page-sub">Media queue and platform lanes</p>
+          </div>
+          <button type="button" class="primary" data-open="downloadDialog">+ Add Downloads</button>
+        </div>
+
+        <div class="stats" id="stats"></div>
+
+        <div class="card board">
+          <div class="board-head">
+            <div class="lane-tabs" role="tablist" aria-label="Platform lanes">
+              <button type="button" data-queue-lane="base" class="pill selected">Standard</button>
+              <button type="button" data-queue-lane="instagram" class="pill">Instagram</button>
+              <button type="button" data-queue-lane="threads" class="pill">Threads</button>
+            </div>
+            <div class="board-search-row">
+              <input id="searchJobs" type="search" placeholder="Filter queue…">
+              <select id="queuePageSize" class="control small-select" aria-label="Items per page">
+                <option value="20" selected>20 / page</option>
+                <option value="50">50 / page</option>
+                <option value="100">100 / page</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="policy-bar">
+            <div id="instagramQueueNotice" class="policy-alert" hidden></div>
+            <button id="instagramResume" type="button" class="primary small-btn" hidden>Confirm Verified</button>
+            <div id="threadsQueueNotice" class="policy-alert" hidden></div>
+            <button id="threadsResume" type="button" class="primary small-btn" hidden>Confirm Verified</button>
+          </div>
+
+          <div class="board-toolbar">
+            <div class="filters">
+              <button type="button" data-filter="all" class="pill selected">All <span id="count-all">0</span></button>
+              <button type="button" data-filter="active" class="pill">Active <span id="count-active">0</span></button>
+              <button type="button" data-filter="waiting" class="pill">Waiting <span id="count-waiting">0</span></button>
+              <button type="button" data-filter="retrying" class="pill">Retrying <span id="count-retrying">0</span></button>
+              <button type="button" data-filter="paused" class="pill">Paused <span id="count-paused">0</span></button>
+              <button type="button" data-filter="error" class="pill">Attention <span id="count-error">0</span></button>
+              <button type="button" data-filter="done" class="pill">Finished <span id="count-done">0</span></button>
+            </div>
+            <div class="board-actions">
+              <button id="pauseAll" type="button" class="dark-btn">Pause Active</button>
+              <button id="pauseWaiting" type="button" hidden>Pause Waiting</button>
+              <button id="pauseRetrying" type="button" hidden>Pause Retrying</button>
+              <button id="startAll" type="button" class="primary" hidden>Resume Paused</button>
+              <button id="retryAll" type="button" class="primary" hidden>Retry Failed</button>
+              <button id="clearWaiting" type="button" class="danger-outline" hidden>Clear Waiting</button>
+              <button id="clearTab" type="button" class="danger-outline" hidden>Clear Tab</button>
+              <button id="clearHistory" type="button" hidden>Clear Finished</button>
+            </div>
+          </div>
+
+          <div id="queueSelectBar" class="selection-bar" hidden>
+            <label class="check-label"><input id="selectQueuePage" type="checkbox"><span>Select page</span></label>
+            <span id="queueSelectionCount" class="muted">0 selected</span>
+            <div id="selectedQueueActions" class="selection-actions" hidden>
+              <button type="button" data-queue-bulk="pause">Pause</button>
+              <button type="button" data-queue-bulk="start">Resume</button>
+              <button type="button" data-queue-bulk="retry">Retry</button>
+              <button type="button" data-queue-bulk="first">Priority</button>
+              <button type="button" data-queue-bulk="remove" class="danger">Remove</button>
+            </div>
+          </div>
+
+          <div id="jobs" class="list"></div>
+
+          <div id="queuePager" class="pager" hidden>
+            <button id="queuePrev" type="button">Previous</button>
+            <span id="queuePageInfo" class="muted"></span>
+            <button id="queueNext" type="button">Next</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- TORRENTS PAGE -->
+      <section id="torrentsPage" class="page" hidden>
+        <div class="page-heading">
+          <div>
+            <h1>Torrents</h1>
+            <p class="page-sub">Magnet links and .torrent batches via Transmission</p>
+          </div>
+          <div class="row-actions">
+            <button id="removeCompletedTorrents" type="button">Clear Completed</button>
+            <button type="button" class="primary" data-open="torrentDialog">+ Add Torrents</button>
+          </div>
+        </div>
+        <div id="torrentErrorBanner" class="banner error" hidden></div>
+        <div class="card board">
+          <div id="torrentList" class="list"></div>
+        </div>
+      </section>
+
+      <!-- FILES PAGE -->
+      <section id="filesPage" class="page" hidden>
+        <div class="page-heading">
+          <div>
+            <h1>Files</h1>
+            <p class="page-sub">External Storage workspace</p>
+          </div>
+          <div class="row-actions">
+            <button id="newFolder" type="button">+ New Folder</button>
+            <label class="btn-like primary"><input id="uploadFiles" type="file" multiple hidden>Upload Files</label>
+          </div>
+        </div>
+
+        <div class="card files-shell">
+          <div class="explorer-nav">
+            <div class="nav-cluster">
+              <button id="filesBack" type="button" class="icon-btn" title="Back" aria-label="Back"></button>
+              <button id="filesForward" type="button" class="icon-btn" title="Forward" aria-label="Forward"></button>
+              <button id="filesUp" type="button" class="icon-btn" title="Parent folder" aria-label="Up"></button>
+              <button id="refreshFiles" type="button" class="icon-btn" title="Refresh" aria-label="Refresh"></button>
+            </div>
+            <div id="filePath" class="breadcrumbs" aria-label="Current path"></div>
+            <div class="folder-actions">
+              <span id="filesCount" class="muted count-badge">0 items</span>
+              <button id="deleteFolder" type="button" class="danger-outline small-btn" hidden>Delete Folder</button>
+            </div>
+          </div>
+
+          <div class="explorer-tools">
+            <input id="fileSearch" type="search" placeholder="Search current folder…">
+            <div class="tools-right">
+              <select id="fileSort" class="control" aria-label="Sort files">
+                <option value="date-desc">Newest first</option>
+                <option value="date-asc">Oldest first</option>
+                <option value="name-asc">Name A–Z</option>
+                <option value="name-desc">Name Z–A</option>
+                <option value="size-desc">Largest first</option>
+                <option value="size-asc">Smallest first</option>
+              </select>
+              <select id="filePageSize" class="control" aria-label="Items per page">
+                <option value="24" selected>24 / page</option>
+                <option value="48">48 / page</option>
+                <option value="96">96 / page</option>
+              </select>
+              <div class="segmented" role="group" aria-label="View mode">
+                <button type="button" data-file-view="grid" class="selected">Grid</button>
+                <button type="button" data-file-view="list">List</button>
+              </div>
+            </div>
+          </div>
+
+          <div id="uploadProgress" class="upload-list" hidden></div>
+
+          <div id="fileSelectBar" class="selection-bar" hidden>
+            <label class="check-label"><input id="selectAllFiles" type="checkbox"><span>Select page</span></label>
+            <span id="fileSelectionCount" class="muted">0 selected</span>
+            <div id="selectedFileActions" class="selection-actions" hidden>
+              <button type="button" id="moveSelected">Move</button>
+              <button type="button" id="copySelected">Copy</button>
+              <button type="button" id="deleteSelected" class="danger">Delete</button>
+            </div>
+          </div>
+
+          <div id="fileList" class="file-grid"></div>
+
+          <div id="filesPager" class="pager" hidden>
+            <button id="filesPrev" type="button">Previous</button>
+            <span id="filesPageInfo" class="muted"></span>
+            <button id="filesNext" type="button">Next</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- SPEED TEST PAGE -->
+      <section id="speedPage" class="page" hidden>
+        <div class="page-heading">
+          <div>
+            <h1>Speed Test</h1>
+            <p class="page-sub">Server WAN throughput via Ookla CLI</p>
+          </div>
+          <div class="row-actions">
+            <button id="speedHoldBtn" type="button" class="small-btn" hidden>Hold Queue</button>
+            <a class="btn-like" href="/api/speedtest/history.csv" download>Export CSV</a>
+          </div>
+        </div>
+
+        <div class="card speed-hero">
+          <div id="speedLivePanel"></div>
+        </div>
+
+        <div id="speedSummaryStats" class="stats speed-stats"></div>
+
+        <div class="card board">
+          <div class="board-head">
+            <h3>History</h3>
+            <div class="filters" id="speedHistoryFilters">
+              <button type="button" data-speed-filter="all" class="pill selected">All</button>
+              <button type="button" data-speed-filter="done" class="pill">Completed</button>
+              <button type="button" data-speed-filter="failed" class="pill">Errors / Cancelled</button>
+            </div>
+          </div>
+          <div id="speedHistory"></div>
+          <div id="speedPager" class="pager" hidden>
+            <button id="speedPrev" type="button">Previous</button>
+            <span id="speedPageInfo" class="muted"></span>
+            <button id="speedNext" type="button">Next</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- TOOLS PAGE -->
+      <section id="toolsPage" class="page" hidden>
+        <div class="page-heading">
+          <div>
+            <h1>Tools</h1>
+            <p class="page-sub">Social profile feeds, stories, and collections</p>
+          </div>
+        </div>
+
+        <div class="tools-grid">
+          <section class="card panel-card">
+            <h2>Profile Feed Collector</h2>
+            <p class="muted card-desc">Queue public/authenticated Instagram or Facebook profile feeds.</p>
+            <form id="profileForm" class="stack">
+              <div class="form-row two-col">
+                <div>
+                  <label for="profilePlatform">Platform</label>
+                  <select id="profilePlatform" name="platform" class="control">
+                    <option value="instagram">Instagram</option>
+                    <option value="facebook">Facebook</option>
+                  </select>
+                </div>
+                <div>
+                  <label for="profileMode">Content</label>
+                  <select id="profileMode" name="mode" class="control">
+                    <option value="everything">Posts &amp; Reels</option>
+                    <option value="posts">Posts only</option>
+                    <option value="reels">Reels only</option>
+                    <option value="images">Images only (Instagram)</option>
+                    <option value="avatar">Profile photo</option>
+                  </select>
+                </div>
+              </div>
+              <div>
+                <label for="profileTarget">Username or URL</label>
+                <input id="profileTarget" name="profile" required placeholder="@username or https://…">
+              </div>
+              <div class="form-row two-col">
+                <div>
+                  <label for="profileScrollLimit">Scroll Depth</label>
+                  <input id="profileScrollLimit" name="scroll_limit" type="number" min="10" max="10000" value="2000">
+                </div>
+                <div class="combo-wrap">
+                  <label for="profileFolder">Custom Folder (optional)</label>
+                  <input id="profileFolder" name="folder" autocomplete="off" placeholder="Auto platform folder">
+                  <div class="folder-menu" hidden></div>
+                </div>
+              </div>
+              <div id="fbToolWarning" class="inline-alert warn" hidden></div>
+              <button type="submit" class="primary">Queue Profile</button>
+            </form>
+          </section>
+
+          <section class="card panel-card">
+            <h2>Instagram Stories &amp; Highlights</h2>
+            <p class="muted card-desc">Capture active stories or highlight reels using your saved Instagram session.</p>
+            <form id="storiesForm" class="stack">
+              <div>
+                <label for="storiesMode">Collection Type</label>
+                <select id="storiesMode" name="mode" class="control">
+                  <option value="stories">Current Stories</option>
+                  <option value="highlights">Highlight Reel</option>
+                </select>
+              </div>
+              <div>
+                <label for="storiesProfile">Username, Highlight ID, or URL</label>
+                <input id="storiesProfile" name="profile" required placeholder="@username or highlight share URL">
+              </div>
+              <div class="combo-wrap">
+                <label for="storiesFolder">Custom Folder (optional)</label>
+                <input id="storiesFolder" name="folder" autocomplete="off" placeholder="Instagram/username">
+                <div class="folder-menu" hidden></div>
+              </div>
+              <button type="submit" class="primary">Queue Collection</button>
+            </form>
+          </section>
+        </div>
+
+        <section class="card panel-card">
+          <div class="section-head">
+            <h2>Recent Profile Collections</h2>
+            <span class="muted" id="profileJobsSummary">0 active</span>
+          </div>
+          <div id="profileJobs" class="list"></div>
+        </section>
+      </section>
+
+      <!-- SETTINGS PAGE -->
+      <section id="settingsPage" class="page settings-wrap" hidden>
+        <div class="page-heading">
+          <div>
+            <h1>Settings</h1>
+            <p class="page-sub">Engines, storage, backups, system health, and preferences</p>
+          </div>
+        </div>
+
+        <nav class="settings-tabs" aria-label="Settings sections">
+          <button type="button" data-settings-tab="general" class="pill selected">General</button>
+          <button type="button" data-settings-tab="platforms" class="pill">Platforms</button>
+          <button type="button" data-settings-tab="engines" class="pill">Engines</button>
+          <button type="button" data-settings-tab="storage" class="pill">Storage</button>
+          <button type="button" data-settings-tab="cleaner" class="pill">Cleaner</button>
+          <button type="button" data-settings-tab="backup" class="pill">Rclone</button>
+          <button type="button" data-settings-tab="usage" class="pill">Usage</button>
+          <button type="button" data-settings-tab="system" class="pill">System</button>
+          <button type="button" data-settings-tab="activity" class="pill">Activity</button>
+          <button type="button" data-settings-tab="account" class="pill">Account</button>
+          <button type="button" data-settings-tab="about" class="pill">About</button>
+        </nav>
+
+        <!-- 1. GENERAL -->
+        <section data-settings-panel="general" class="settings-panel">
+          <form id="settingsForm" class="stack">
+            <div class="autosave-bar">
+              <span>Limits, bandwidth, and pacing sliders save automatically.</span>
+              <strong id="settingsSaveStatus" class="save-badge">Saved automatically</strong>
+            </div>
+
+            <div id="generalSettingGroups" class="settings-cards-grid"></div>
+
+            <div class="card panel-card">
+              <h3>Timezone</h3>
+              <p class="muted card-desc">Used for folder timestamps, Usage buckets, Speed History, Cleaner dates, and scheduled backups/reboots.</p>
+              <div class="row-actions">
+                <select id="globalTimezone" class="control"></select>
+              </div>
+            </div>
+
+            <details class="card panel-card telegram-details">
+              <summary>Telegram connection &amp; diagnostics</summary>
+              <div class="stack top-gap">
+                <div class="form-row two-col">
+                  <div>
+                    <label for="telegramToken">Bot Token</label>
+                    <input id="telegramToken" name="telegram_bot_token" type="password" autocomplete="off" placeholder="Enter bot token to set or update">
+                    <small id="telegramTokenState" class="hint"></small>
+                  </div>
+                  <div>
+                    <label for="telegramChatId">Group Chat ID</label>
+                    <input id="telegramChatId" name="telegram_chat_id" autocomplete="off" placeholder="-100…">
+                  </div>
+                </div>
+                <div>
+                  <label for="telegramAdminId">Critical Alert Admin ID (optional)</label>
+                  <input id="telegramAdminId" name="telegram_admin_id" autocomplete="off" placeholder="Private numeric user ID">
+                </div>
+                <div class="switch-grid">
+                  <label class="switch-row"><input type="checkbox" name="telegram_errors"><span>Download failure alerts</span></label>
+                  <label class="switch-row"><input type="checkbox" name="telegram_snapshots"><span>Attach browser error screenshot</span></label>
+                  <label class="switch-row"><input type="checkbox" name="telegram_pin_critical"><span>Pin critical alerts in group</span></label>
+                  <label class="switch-row"><input type="checkbox" name="health_alerts"><span>Critical host resource alerts</span></label>
+                </div>
+                <div id="telegramAlertRanges" class="stack"></div>
+                <div id="telegramStatusBox" class="inline-alert" hidden></div>
+                <div class="row-actions">
+                  <button type="submit" class="primary">Save Connection</button>
+                  <button id="telegramTest" type="button">Send Test Alert</button>
+                  <button id="telegramClearToken" type="button" class="danger-outline">Clear Saved Token</button>
+                </div>
+              </div>
+            </details>
+          </form>
+        </section>
+
+        <!-- 2. PLATFORMS -->
+        <section data-settings-panel="platforms" class="settings-panel" hidden>
+          <div class="card panel-card stack">
+            <div class="platform-tabs" role="tablist" aria-label="Platforms">
+              <button type="button" data-platform="instagram" class="pill selected">Instagram</button>
+              <button type="button" data-platform="youtube" class="pill">YouTube</button>
+              <button type="button" data-platform="facebook" class="pill">Facebook</button>
+              <button type="button" data-platform="reddit" class="pill">Reddit</button>
+              <button type="button" data-platform="x" class="pill">X</button>
+              <button type="button" data-platform="threads" class="pill">Threads</button>
+              <button type="button" data-platform="other" class="pill">Other</button>
+            </div>
+
+            <div class="tools-grid">
+              <form id="platformForm" class="stack sub-card">
+                <h3>Default Preferences</h3>
+                <label class="switch-row"><input type="checkbox" name="enabled"><span>Enable platform</span></label>
+                <label class="switch-row"><input type="checkbox" name="require_cookies"><span>Prefer authenticated session</span></label>
+                <div class="form-row two-col">
+                  <div>
+                    <label for="platQuality">Default Quality</label>
+                    <select id="platQuality" name="videos" class="control">
+                      <option value="best">Best available</option>
+                      <option value="dash">DASH HD (max)</option>
+                      <option value="1080">1080p</option>
+                      <option value="720">720p</option>
+                      <option value="480">480p</option>
+                      <option value="audio">Audio only</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label for="platContainer">Container</label>
+                    <select id="platContainer" name="container" class="control">
+                      <option value="mp4">MP4 (H.264/AAC)</option>
+                      <option value="auto">Auto / WebM</option>
+                    </select>
+                  </div>
+                </div>
+                <div>
+                  <label for="platFolder">Default Subfolder</label>
+                  <input id="platFolder" name="folder" placeholder="Platform default">
+                </div>
+                <button type="submit" class="primary">Save Defaults</button>
+              </form>
+
+              <form id="sessionForm" class="stack sub-card">
+                <div class="section-head">
+                  <h3>Cookies &amp; Session</h3>
+                  <span id="cookieStatusBadge" class="badge">None</span>
+                </div>
+                <p id="cookieSlotHelp" class="muted card-desc">Store Netscape cookies.txt or session tokens per platform.</p>
+                <div id="sessionTokenWrap">
+                  <label for="cookieSessionId" id="cookieSessionLabel">Session Token (<code>sessionid</code>)</label>
+                  <input id="cookieSessionId" name="sessionid" type="password" autocomplete="off" placeholder="Optional direct session cookie value">
+                </div>
+                <div>
+                  <label for="cookieText">Netscape <code>cookies.txt</code></label>
+                  <textarea id="cookieText" name="cookies_txt" rows="4" placeholder="# Netscape HTTP Cookie File…"></textarea>
+                </div>
+                <div class="row-actions">
+                  <label class="btn-like"><input id="cookieFileInput" type="file" accept=".txt" hidden>Load .txt File</label>
+                  <button type="submit" class="primary">Save Session</button>
+                  <button id="deleteCookieBtn" type="button" class="danger-outline">Clear</button>
+                </div>
+              </form>
+            </div>
+
+            <div id="rapidApiCard" class="sub-card stack">
+              <div class="section-head">
+                <h3>Instagram API Fallback (Optional)</h3>
+                <span id="rapidApiSavedCount" class="badge">0 keys</span>
+              </div>
+              <div class="form-row two-col">
+                <div>
+                  <label for="rapidMode">Mode</label>
+                  <select id="rapidMode" name="instagram_rapidapi_mode" class="control">
+                    <option value="off">Off</option>
+                    <option value="fallback">Enabled (with fallback)</option>
+                  </select>
+                </div>
+                <div>
+                  <label for="rapidProvider">Provider Host</label>
+                  <input id="rapidProvider" name="instagram_rapidapi_provider" autocomplete="off">
+                </div>
+              </div>
+              <label class="switch-row"><input id="rapidSaveThumb" type="checkbox" name="instagram_rapidapi_save_thumb"><span>Save thumbnail alongside posts</span></label>
+              <div>
+                <label for="rapidKeys">API Keys (one per line)</label>
+                <textarea id="rapidKeys" name="instagram_rapidapi_keys" rows="2" placeholder="Paste keys to append/replace…"></textarea>
+                <small id="rapidKeysSaved" class="hint"></small>
+              </div>
+              <div class="row-actions">
+                <button id="saveRapidApiBtn" type="button" class="primary">Save API Fallback</button>
+                <button id="clearRapidApiBtn" type="button" class="danger-outline">Clear Keys</button>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- 3. ENGINES & PLUGINS -->
+        <section data-settings-panel="engines" class="settings-panel" hidden>
+          <div class="stack">
+            <div class="card panel-card stack">
+              <div class="section-head">
+                <div>
+                  <h3>Core Download Engines &amp; Tools</h3>
+                  <p class="muted card-desc">Inspect installed versions and copy SSH update commands when upgrades appear.</p>
+                </div>
+                <button id="loadPackages" type="button" class="primary">Check Releases</button>
+              </div>
+              <div id="packageInventory"></div>
+            </div>
+
+            <details class="card panel-card plugin-card" open>
+              <summary>Custom yt-dlp extractor plugins</summary>
+              <div class="stack top-gap">
+                <p class="muted card-desc">Trusted Python extractors copied only into matching download jobs. Never executed inside the web server.</p>
+
+                <div class="tools-grid">
+                  <div class="sub-card stack">
+                    <h4>Install Extractor Plugin</h4>
+                    <div class="segmented" role="group" aria-label="Plugin input mode">
+                      <button type="button" data-plugin-input="file" class="selected">Upload .py File</button>
+                      <button type="button" data-plugin-input="paste">Paste Code</button>
+                    </div>
+                    <div id="pluginFileWrap">
+                      <label for="pluginFile">Python File (<code>.py</code>)</label>
+                      <input id="pluginFile" type="file" accept=".py">
+                    </div>
+                    <div id="pluginPasteWrap" class="stack" hidden>
+                      <div>
+                        <label for="pluginName">Filename (<code>example_ie.py</code>)</label>
+                        <input id="pluginName" autocomplete="off" placeholder="custom_site_ie.py">
+                      </div>
+                      <div>
+                        <label for="pluginSourceInput">Python Extractor Source</label>
+                        <textarea id="pluginSourceInput" rows="5" placeholder="from yt_dlp.extractor.common import InfoExtractor…"></textarea>
+                      </div>
+                    </div>
+                    <div>
+                      <label for="pluginDomains">Allowed Domains (blank = all sites)</label>
+                      <input id="pluginDomains" autocomplete="off" placeholder="example.com, cdn.example.net">
+                    </div>
+                    <button id="uploadPlugin" type="button" class="primary">Add Plugin</button>
+                  </div>
+
+                  <div class="sub-card stack">
+                    <h4>Domain Rule Tester</h4>
+                    <p class="muted card-desc">Test which enabled plugins match a download URL before queuing.</p>
+                    <div>
+                      <label for="pluginTestUrl">Sample URL or Hostname</label>
+                      <div class="row-actions">
+                        <input id="pluginTestUrl" autocomplete="off" placeholder="https://video.example.com/watch/1">
+                        <button id="pluginTestBtn" type="button">Test Match</button>
+                      </div>
+                    </div>
+                    <div id="pluginTestResult" class="muted">Enter a URL above to test domain rules.</div>
+                  </div>
+                </div>
+
+                <div id="pluginList" class="list"></div>
+              </div>
+            </details>
+          </div>
+        </section>
+
+        <!-- 4. STORAGE -->
+        <section data-settings-panel="storage" class="settings-panel" hidden>
+          <div class="stack">
+            <div class="card panel-card stack">
+              <h3>External Storage Status</h3>
+              <div id="storageDetailCard"></div>
+            </div>
+
+            <div class="card panel-card stack">
+              <div class="section-head">
+                <div>
+                  <h3>Video Thumbnails</h3>
+                  <p class="muted card-desc">Generate local frame previews for video files on External Storage.</p>
+                </div>
+                <button id="thumbnailScan" type="button" class="primary">Scan Missing Thumbnails</button>
+              </div>
+              <div>
+                <button id="thumbnailQueueLabel" type="button" class="small-btn">Toggle Thumbnail Queue</button>
+              </div>
+              <div id="thumbnailTasks" class="list" hidden></div>
+              <div id="storageTasks" class="list"></div>
+            </div>
+          </div>
+        </section>
+
+        <!-- 5. CLEANER (Duplicates, Large Files, Cache & Incomplete) -->
+        <section data-settings-panel="cleaner" class="settings-panel" hidden>
+          <div class="card panel-card stack">
+            <div class="board-head">
+              <div class="segmented" role="tablist" aria-label="Cleaner modes">
+                <button type="button" data-cleaner-mode="duplicates" class="selected">Duplicates</button>
+                <button type="button" data-cleaner-mode="large">Large Files</button>
+                <button type="button" data-cleaner-mode="cache">Cache &amp; Incomplete</button>
+              </div>
+              <div id="cleanerActionRow" class="row-actions">
+                <button id="cleanerScan" type="button" class="primary">Scan Storage</button>
+                <button id="cleanerRefreshCache" type="button" class="primary" hidden>Inspect Cache</button>
+              </div>
+            </div>
+
+            <div id="cleanerFileControls" class="stack">
+              <div class="explorer-tools">
+                <input id="cleanerSearch" type="search" placeholder="Filter scanned files…">
+                <div class="tools-right">
+                  <select id="cleanerThreshold" class="control" aria-label="Minimum size" hidden>
+                    <option value="100">100 MB</option>
+                    <option value="200">200 MB</option>
+                    <option value="300">300 MB</option>
+                    <option value="400">400 MB</option>
+                    <option value="500">500 MB</option>
+                    <option value="1024">1 GB</option>
+                  </select>
+                  <select id="cleanerSort" class="control" aria-label="Sort results">
+                    <option value="size">Largest first</option>
+                    <option value="date">Newest first</option>
+                    <option value="name">Path A–Z</option>
+                  </select>
+                  <div class="segmented" role="group" aria-label="Cleaner layout">
+                    <button type="button" data-cleaner-view="list" class="selected">List</button>
+                    <button type="button" data-cleaner-view="grid">Grid</button>
+                  </div>
+                </div>
+              </div>
+
+              <div class="selection-bar" id="cleanerSelectionBar">
+                <div id="cleanerStatus" class="muted">Run a scan to inspect files and reclaim External Storage space.</div>
+                <div class="selection-actions">
+                  <button type="button" id="cleanerKeepOldest" hidden>Select Newer Copies</button>
+                  <button type="button" id="cleanerKeepNewest" hidden>Select Older Copies</button>
+                  <button type="button" id="cleanerDelete" class="danger" disabled>Delete Selected</button>
+                </div>
+              </div>
+
+              <div id="duplicateReport" class="muted" hidden></div>
+              <div id="cleanerResults" class="cleaner-results"></div>
+
+              <div id="cleanerPager" class="pager" hidden>
+                <button id="cleanerPrev" type="button">Previous</button>
+                <span id="cleanerPageInfo" class="muted"></span>
+                <button id="cleanerNext" type="button">Next</button>
+              </div>
+            </div>
+
+            <div id="cleanerCachePanel" class="stack" hidden></div>
+          </div>
+        </section>
+
+        <!-- 6. RCLONE (Backups, Remotes, Browse, Cloud Downloads, Streaming) -->
+        <section data-settings-panel="backup" class="settings-panel" hidden>
+          <div class="card panel-card stack">
+            <div class="cloud-tabs" role="tablist" aria-label="Rclone tools">
+              <button type="button" data-cloud-tab="backups" class="pill selected">Backups</button>
+              <button type="button" data-cloud-tab="remotes" class="pill">Remotes</button>
+              <button type="button" data-cloud-tab="files" class="pill">Browse</button>
+              <button type="button" data-cloud-tab="downloads" class="pill">Cloud Downloads</button>
+              <button type="button" data-cloud-tab="streaming" class="pill">Streaming</button>
+            </div>
+
+            <!-- BACKUPS -->
+            <div data-cloud-panel="backups" class="stack">
+              <form id="backupForm" class="stack sub-card">
+                <div class="form-row two-col">
+                  <div>
+                    <label for="backupMode">Backup Type</label>
+                    <select id="backupMode" name="mode" class="control">
+                      <option value="once" selected>One-Time Backup Now</option>
+                      <option value="scheduled">Scheduled Automatic Backup</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label for="backupScope">Scope</label>
+                    <select id="backupScope" name="scope" class="control">
+                      <option value="system">System &amp; Settings</option>
+                      <option value="ssd">External Storage Only</option>
+                      <option value="both">System + External Storage</option>
+                      <option value="selected">Selected External Storage Paths</option>
+                    </select>
+                  </div>
+                </div>
+
+                <div class="form-row two-col">
+                  <div>
+                    <label for="backupRemote">Destination Remote</label>
+                    <select id="backupRemote" name="remote" class="control"></select>
+                  </div>
+                  <div>
+                    <label for="backupPath">Remote Subfolder (optional)</label>
+                    <div class="row-actions">
+                      <input id="backupPath" name="path" placeholder="Backups">
+                      <button id="backupBrowse" type="button">Browse</button>
+                    </div>
+                  </div>
+                </div>
+
+                <div id="backupSelectedBox" class="stack" hidden>
+                  <div class="section-head">
+                    <label>Selected External Storage Files / Folders</label>
+                    <button id="backupPickBtn" type="button" class="small-btn">Choose Paths</button>
+                  </div>
+                  <div id="backupPicker" class="picker-list"></div>
+                </div>
+
+                <div class="form-row three-col">
+                  <div>
+                    <label for="backupFormat">Archive Format</label>
+                    <select id="backupFormat" name="archive_format" class="control">
+                      <option value="tar">TAR (streamed)</option>
+                      <option value="tar.gz">TAR.GZ (compressed)</option>
+                      <option value="7z">7z (AES-256 encrypted)</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label for="backupCompression">Compression (1–5)</label>
+                    <input id="backupCompression" name="compression_level" type="number" min="1" max="5" value="1">
+                  </div>
+                  <div>
+                    <label for="backupDays">Retention (days)</label>
+                    <input id="backupDays" name="days" type="number" min="1" max="3650" value="30">
+                  </div>
+                </div>
+
+                <div id="backupPasswordFields" class="form-row two-col" hidden>
+                  <div>
+                    <label for="backupPass">7z Password</label>
+                    <input id="backupPass" name="archive_password" type="password" autocomplete="new-password">
+                  </div>
+                  <div>
+                    <label for="backupPassConfirm">Confirm Password</label>
+                    <input id="backupPassConfirm" name="archive_password_confirm" type="password" autocomplete="new-password">
+                  </div>
+                </div>
+
+                <div id="backupSchedule" class="sub-card stack" hidden>
+                  <label class="switch-row"><input type="checkbox" name="enabled"><span>Enable automatic scheduled backups</span></label>
+                  <div class="form-row three-col">
+                    <div>
+                      <label for="backupRepeat">Frequency</label>
+                      <select id="backupRepeat" name="repeat" class="control">
+                        <option value="daily">Daily</option>
+                        <option value="weekly">Weekly</option>
+                        <option value="monthly">Monthly</option>
+                        <option value="custom">Custom Cron</option>
+                      </select>
+                    </div>
+                    <div id="backupWeekdayWrap" hidden>
+                      <label for="backupWeekday">Weekday</label>
+                      <select id="backupWeekday" name="weekday" class="control">
+                        <option value="0">Sunday</option>
+                        <option value="1">Monday</option>
+                        <option value="2">Tuesday</option>
+                        <option value="3">Wednesday</option>
+                        <option value="4">Thursday</option>
+                        <option value="5">Friday</option>
+                        <option value="6">Saturday</option>
+                      </select>
+                    </div>
+                    <div id="backupDayWrap" hidden>
+                      <label for="backupMonthday">Day of Month</label>
+                      <input id="backupMonthday" name="monthday" type="number" min="1" max="28" value="1">
+                    </div>
+                    <div id="backupTimeWrap">
+                      <label for="backupTime">Time (Host TZ)</label>
+                      <input id="backupTime" name="time" type="time" value="03:00">
+                    </div>
+                  </div>
+                  <div id="backupCronWrap" hidden>
+                    <label for="backupCron">5-Field Cron Expression</label>
+                    <input id="backupCron" name="cron" placeholder="0 3 * * *">
+                  </div>
+                  <div class="row-actions">
+                    <button id="saveBackupSchedule" type="submit" class="primary">Save Schedule</button>
+                  </div>
+                </div>
+
+                <div class="row-actions">
+                  <button id="backupNow" type="button" class="primary">Run One-Time Backup Now</button>
+                </div>
+              </form>
+
+              <div id="backupTasks" class="list"></div>
+              <div class="stack">
+                <h4>Recent Backup History</h4>
+                <div id="backupHistory" class="list"></div>
+              </div>
+            </div>
+
+            <!-- REMOTES -->
+            <div data-cloud-panel="remotes" class="stack" hidden>
+              <div class="row-actions">
+                <button id="newRemote" type="button" class="primary">+ Add Remote</button>
+                <button id="newCryptRemote" type="button">+ Add Encrypted Remote</button>
+                <button id="importRemote" type="button">Import rclone.conf</button>
+                <button id="refreshRemotes" type="button">Refresh</button>
+              </div>
+              <div id="remoteList" class="list"></div>
+            </div>
+
+            <!-- BROWSE CLOUD FILES -->
+            <div data-cloud-panel="files" class="stack" hidden>
+              <div class="explorer-tools">
+                <div class="row-actions">
+                  <select id="cloudBrowseRemote" class="control"></select>
+                  <button id="cloudUp" type="button">Up</button>
+                  <button id="cloudMkdir" type="button">+ New Folder</button>
+                  <button id="cloudRefresh" type="button">Refresh</button>
+                </div>
+                <input id="cloudSearch" type="search" placeholder="Filter remote files…">
+              </div>
+              <div id="cloudPathBadge" class="muted"></div>
+              <div id="cloudFiles" class="list"></div>
+            </div>
+
+            <!-- DIRECT CLOUD DOWNLOADS -->
+            <div data-cloud-panel="downloads" class="stack" hidden>
+              <div id="remoteDownloadEmpty" class="inline-alert warn" hidden>Configure or import an rclone remote first to stream downloads directly to the cloud.</div>
+              <form id="remoteDownloadForm" class="stack sub-card">
+                <div class="form-row two-col">
+                  <div>
+                    <label for="remoteDlSelect">Destination Remote</label>
+                    <select id="remoteDlSelect" name="remote" class="control"></select>
+                  </div>
+                  <div>
+                    <label for="remoteDlPath">Remote Subfolder</label>
+                    <div class="row-actions">
+                      <input id="remoteDlPath" name="remote_path" placeholder="Downloads">
+                      <button id="remoteDownloadBrowse" type="button">Browse</button>
+                    </div>
+                  </div>
+                </div>
+                <div>
+                  <div class="section-head">
+                    <label for="remoteDlUrls">Media URLs</label>
+                    <span id="remoteLinkCount" class="badge">0 links</span>
+                  </div>
+                  <textarea id="remoteDlUrls" name="urls" rows="4" placeholder="Paste one or more URLs…"></textarea>
+                </div>
+                <div class="form-row two-col">
+                  <div>
+                    <label for="remoteDlQuality">Quality</label>
+                    <select id="remoteDlQuality" name="quality" class="control">
+                      <option value="best" selected>Best available</option>
+                      <option value="1080">1080p</option>
+                      <option value="720">720p</option>
+                      <option value="audio">Audio only</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label for="remoteDlContainer">Container</label>
+                    <select id="remoteDlContainer" name="container" class="control">
+                      <option value="mp4" selected>MP4</option>
+                      <option value="auto">Auto</option>
+                    </select>
+                  </div>
+                </div>
+                <button type="submit" class="primary">Queue Cloud Download</button>
+              </form>
+              <div id="remoteDownloadResult" class="muted"></div>
+            </div>
+
+            <!-- STREAMING SERVER -->
+            <div data-cloud-panel="streaming" class="stack" hidden>
+              <div id="streamStatus" class="sub-card">Stopped</div>
+              <form id="streamForm" class="stack sub-card">
+                <div class="form-row three-col">
+                  <div>
+                    <label for="streamRemote">Remote</label>
+                    <select id="streamRemote" name="remote" class="control"></select>
+                  </div>
+                  <div>
+                    <label for="streamPath">Remote Path (optional)</label>
+                    <input id="streamPath" name="path" placeholder="/">
+                  </div>
+                  <div>
+                    <label for="streamAddress">Bind LAN Interface</label>
+                    <select id="streamAddress" name="address" class="control"></select>
+                  </div>
+                </div>
+                <div class="form-row three-col">
+                  <div>
+                    <label for="streamProto">Protocols</label>
+                    <select id="streamProto" name="protocol" class="control">
+                      <option value="both" selected>HTTP + WebDAV</option>
+                      <option value="http">HTTP only</option>
+                      <option value="webdav">WebDAV only</option>
+                      <option value="ftp">FTP only</option>
+                      <option value="all">HTTP + WebDAV + FTP</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label for="streamUsername">Stream Username</label>
+                    <input id="streamUsername" name="username" value="viewer" required>
+                  </div>
+                  <div>
+                    <label for="streamPassword">Password (12+ chars)</label>
+                    <input id="streamPassword" name="password" type="password" autocomplete="new-password" placeholder="Required on start/update">
+                  </div>
+                </div>
+                <div class="form-row three-col">
+                  <div>
+                    <label for="streamHttpPort">HTTP Port</label>
+                    <input id="streamHttpPort" name="http_port" type="number" min="1024" max="65535" value="8090">
+                  </div>
+                  <div>
+                    <label for="streamWebdavPort">WebDAV Port</label>
+                    <input id="streamWebdavPort" name="webdav_port" type="number" min="1024" max="65535" value="8091">
+                  </div>
+                  <div>
+                    <label for="streamFtpPort">FTP Port</label>
+                    <input id="streamFtpPort" name="ftp_port" type="number" min="1024" max="65535" value="2121">
+                  </div>
+                </div>
+                <div class="range-row">
+                  <div class="range-head">
+                    <label for="streamBuffer">RAM Buffer</label>
+                    <div class="row-actions">
+                      <strong id="streamBufferLabel">64 MiB</strong>
+                      <button type="button" class="small-btn touch-adjust" data-adjust-range="streamBuffer">Adjust</button>
+                    </div>
+                  </div>
+                  <input id="streamBuffer" name="buffer_mib" type="range" min="8" max="512" step="8" value="64">
+                </div>
+                <div class="row-actions">
+                  <button id="startRemoteServer" type="button" class="primary">Start Streaming</button>
+                  <button id="stopRemoteServer" type="button" class="danger-outline">Stop Streaming</button>
+                </div>
+              </form>
+            </div>
+          </div>
+        </section>
+
+        <!-- 7. USAGE -->
+        <section data-settings-panel="usage" class="settings-panel" hidden>
+          <div class="card panel-card stack">
+            <div class="board-head">
+              <div>
+                <h3>Network Usage Analytics</h3>
+                <p class="muted card-desc">Transferred payload across downloaders, torrents, and rclone remotes.</p>
+              </div>
+              <div class="row-actions">
+                <select id="usagePeriod" class="control">
+                  <option value="day" selected>Today</option>
+                  <option value="yesterday">Yesterday</option>
+                  <option value="last7">Last 7 Days</option>
+                  <option value="last30">Last 30 Days</option>
+                  <option value="month">This Month</option>
+                  <option value="year">This Year</option>
+                  <option value="custom">Custom Range</option>
+                </select>
+              </div>
+            </div>
+            <div id="usageRange" class="row-actions" hidden>
+              <input id="usageStart" type="date">
+              <span class="muted">to</span>
+              <input id="usageEnd" type="date">
+              <button type="button" id="usageApplyBtn" class="primary">Apply</button>
+            </div>
+            <div id="usageReport" class="stack"></div>
+          </div>
+        </section>
+
+        <!-- 8. SYSTEM -->
+        <section data-settings-panel="system" class="settings-panel" hidden>
+          <div class="stack">
+            <div class="card panel-card system-panel stack">
+              <div class="section-head">
+                <div>
+                  <h3>Host Resources</h3>
+                  <p class="muted card-desc" id="systemUptimeLine">Sampling metrics…</p>
+                </div>
+                <label class="pill-switch" for="showProcesses">
+                  <input id="showProcesses" type="checkbox">
+                  <span class="switch-track"></span>
+                  <span>Process Monitor</span>
+                </label>
+              </div>
+              <div id="systemGauges" class="gauges-grid"></div>
+              <div id="processDrawer" class="sub-card stack" hidden>
+                <div class="explorer-tools">
+                  <div class="segmented" role="group" aria-label="Process filter">
+                    <button type="button" data-proc-scope="all" class="selected">All</button>
+                    <button type="button" data-proc-scope="zdl">ZDL Workers</button>
+                    <button type="button" data-proc-scope="system">System</button>
+                  </div>
+                  <div class="row-actions">
+                    <input id="procSearch" type="search" placeholder="Filter process name…">
+                    <button id="refreshProcesses" type="button" class="small-btn">Refresh</button>
+                  </div>
+                </div>
+                <div id="processList" class="process-wrap"></div>
+              </div>
+            </div>
+
+            <form id="rebootForm" class="card panel-card stack">
+              <h3>Scheduled Host Reboot</h3>
+              <p class="muted card-desc">Reboots host cleanly via <code>zedair-reboot.service</code> only when all queues, backups, and torrents are idle.</p>
+              <div id="systemControlInfo" class="muted"></div>
+              <label class="switch-row"><input type="checkbox" name="enabled"><span>Enable scheduled host reboot</span></label>
+              <div class="form-row three-col">
+                <div>
+                  <label for="rebootRepeat">Frequency</label>
+                  <select id="rebootRepeat" name="repeat" class="control">
+                    <option value="daily">Daily</option>
+                    <option value="weekly">Weekly</option>
+                    <option value="monthly">Monthly</option>
+                    <option value="custom">Custom Cron</option>
+                  </select>
+                </div>
+                <div id="rebootWeekdayWrap" hidden>
+                  <label for="rebootWeekday">Weekday</label>
+                  <select id="rebootWeekday" name="weekday" class="control">
+                    <option value="0">Sunday</option>
+                    <option value="1">Monday</option>
+                    <option value="2">Tuesday</option>
+                    <option value="3">Wednesday</option>
+                    <option value="4">Thursday</option>
+                    <option value="5">Friday</option>
+                    <option value="6">Saturday</option>
+                  </select>
+                </div>
+                <div id="rebootDayWrap" hidden>
+                  <label for="rebootMonthday">Day of Month</label>
+                  <input id="rebootMonthday" name="monthday" type="number" min="1" max="28" value="1">
+                </div>
+                <div>
+                  <label for="rebootTime">Time</label>
+                  <input id="rebootTime" name="time" type="time" value="04:00">
+                </div>
+              </div>
+              <div id="rebootCronWrap" hidden>
+                <label for="rebootCron">5-Field Cron Expression</label>
+                <input id="rebootCron" name="cron" placeholder="0 4 * * 0">
+              </div>
+              <div>
+                <button type="submit" class="primary">Save Reboot Schedule</button>
+              </div>
+            </form>
+          </div>
+        </section>
+
+        <!-- 9. ACTIVITY -->
+        <section data-settings-panel="activity" class="settings-panel" hidden>
+          <div class="card panel-card stack">
+            <div class="board-head">
+              <div class="filters" id="activityCategories">
+                <button type="button" data-activity-cat="all" class="pill selected">All</button>
+                <button type="button" data-activity-cat="downloads" class="pill">Downloads</button>
+                <button type="button" data-activity-cat="storage" class="pill">Storage</button>
+                <button type="button" data-activity-cat="backups" class="pill">Backups</button>
+                <button type="button" data-activity-cat="system" class="pill">System</button>
+                <button type="button" data-activity-cat="errors" class="pill">Errors</button>
+              </div>
+              <form id="activitySearch" class="row-actions">
+                <input id="activityQuery" type="search" placeholder="Search activity…">
+                <button type="submit" class="small-btn">Search</button>
+                <button id="refreshActivity" type="button" class="small-btn">Refresh</button>
+                <button id="clearActivity" type="button" class="danger-outline small-btn">Clear Log</button>
+              </form>
+            </div>
+            <div id="activityList" class="list"></div>
+            <div class="row-actions">
+              <button id="loadMoreActivity" type="button" hidden>Load Older Entries</button>
+            </div>
+          </div>
+        </section>
+
+        <!-- 10. ACCOUNT -->
+        <section data-settings-panel="account" class="settings-panel" hidden>
+          <div class="tools-grid">
+            <div class="card panel-card stack">
+              <h3>Appearance &amp; Session</h3>
+              <p class="muted card-desc">Sessions remain active for <span id="accountSessionDays">35</span> days over HTTPS / LAN.</p>
+              <div class="row-actions">
+                <button type="button" data-theme class="primary">Switch Light / Dark Theme</button>
+                <button type="button" id="accountLogoutBtn" class="danger-outline">Sign Out</button>
+              </div>
+            </div>
+
+            <form id="passwordForm" class="card panel-card stack">
+              <h3>Change Administrator Password</h3>
+              <div>
+                <label for="oldPass">Current Password</label>
+                <input id="oldPass" name="old" type="password" required autocomplete="current-password">
+              </div>
+              <div>
+                <label for="newPass">New Password (12+ characters)</label>
+                <input id="newPass" name="password" type="password" required minlength="12" autocomplete="new-password">
+              </div>
+              <div>
+                <label for="confirmPass">Confirm New Password</label>
+                <input id="confirmPass" name="confirm" type="password" required minlength="12" autocomplete="new-password">
+              </div>
+              <button type="submit" class="primary">Update Password</button>
+            </form>
+          </div>
+        </section>
+
+        <!-- 11. ABOUT -->
+        <section data-settings-panel="about" class="settings-panel" hidden>
+          <div class="card panel-card stack">
+            <div class="about-hero">
+              <img src="/favicon.svg" alt="" class="brand-logo" width="44" height="44">
+              <div>
+                <div class="row-actions">
+                  <h2 style="margin:0">ZDL</h2>
+                  <span id="appVersion" class="badge accent">v3.0.0</span>
+                </div>
+                <p class="muted card-desc">Self-hosted media downloader, torrent client bridge, and External Storage manager.</p>
+              </div>
+            </div>
+            <div id="aboutGrid" class="about-grid"></div>
+          </div>
+        </section>
+      </section>
+    </div>
+  </section>
 </div>
-<div class="panel speed-history"><div class="history-heading"><div><h2>Test history</h2><p class="hint">Last 100 reports</p></div><a class="secondary compact" href="/api/speedtest/history.csv" download>Export CSV</a></div><div id="speedHistory"></div></div>
-</section>
-<section id="settingsPage" class="page" hidden><div class="page-heading"><div><p class="eyebrow">MAKE IT YOURS</p><h1>Desk settings<span class="accent">.</span></h1></div></div><nav class="settings-nav" aria-label="Settings sections"><button class="selected" data-settings-tab="general">General &amp; transfers</button><button data-settings-tab="platforms">Platforms &amp; cookies</button><button data-settings-tab="engines">Download engines</button><button data-settings-tab="usage">Data usage</button><button data-settings-tab="storage">Storage</button><button data-settings-tab="cleaner">Cleaner</button><button data-settings-tab="system">System usage</button><button data-settings-tab="backup">Rclone</button><button data-settings-tab="activity">Activity</button><button data-settings-tab="account">Account &amp; appearance</button></nav><div class="settings-grid">
-<section class="panel cleaner-panel" data-settings-panel="cleaner" hidden><div class="section-heading"><div><h2>Cleaner</h2></div><button id="cleanerScan" class="primary compact">Scan files</button></div><nav class="cleaner-tabs" aria-label="Cleaner sections"><button class="selected" data-cleaner-mode="duplicates">Duplicates</button><button data-cleaner-mode="large">Large files</button></nav><div class="cleaner-toolbar"><label id="cleanerThresholdLabel" hidden>Files larger than<select id="cleanerThreshold"><option value="100">100 MB</option><option value="200">200 MB</option><option value="300">300 MB</option><option value="400">400 MB</option><option value="500">500 MB</option><option value="1024">1 GB</option></select></label><div class="cleaner-views"><button class="secondary compact selected" data-cleaner-view="list">List</button><button class="secondary compact" data-cleaner-view="grid">Grid</button></div><button id="cleanerDelete" class="secondary danger compact" disabled>Delete selected</button></div><p id="cleanerStatus" class="hint" role="status">Ready to scan</p><div id="cleanerResults"></div><div class="cleaner-pagination"><button id="cleanerPrevious" class="secondary compact" disabled>Previous</button><span id="cleanerCount"></span><button id="cleanerNext" class="secondary compact" disabled>Next</button></div></section><section class="panel" data-settings-panel="storage" hidden><h2>Duplicate files</h2><p class="hint">Byte-identical files. Retains one copy per group.</p><button id="scanDuplicates" class="secondary">Scan Storage</button><div id="duplicateReport"></div><hr><h3>Video thumbnails</h3><button id="scanThumbnails" class="secondary">Scan videos now</button><div id="storageTasks"></div><details class="thumbnail-queue"><summary id="thumbnailQueueLabel">Thumbnail queue</summary><div id="thumbnailTasks"></div></details></section>
-<section class="panel" data-settings-panel="backup" hidden><div class="section-heading"><h2>Rclone workspace</h2><div class="button-row"><button id="newCryptRemote" class="secondary compact">Add encrypted remote</button><button id="newRemote" class="primary compact">Add remote</button></div></div><nav class="cloud-nav" aria-label="Rclone tools"><button class="secondary selected" data-cloud-tab="remotes">Remotes</button><button class="secondary" data-cloud-tab="files">Browse &amp; copy</button><button class="secondary" data-cloud-tab="downloads">URL downloads</button><button class="secondary" data-cloud-tab="streaming">Streaming</button><button class="secondary" data-cloud-tab="backups">Backups</button></nav><div data-cloud-panel="remotes"><button id="refreshRemotes" class="secondary compact">Refresh remotes</button><div id="remoteList" class="remote-list"></div><p id="remoteConfigPath" class="hint"></p><button id="importRemote" class="secondary compact">Import existing rclone config</button><p class="hint">Import existing remotes from your rclone config.</p></div>
-<div data-cloud-panel="files" hidden><div class="form-grid"><label>Remote<select id="cloudBrowseRemote"></select></label><label>Find in this listing<input id="cloudSearch" type="search" placeholder="Filename…"></label></div><div class="file-path"><button id="cloudUp" class="secondary compact">↑ Parent</button><strong id="cloudLocation"></strong><button id="cloudRefresh" class="secondary compact">Refresh</button><button id="cloudMkdir" class="secondary compact">New folder</button></div><div id="cloudFiles" class="board"></div><div class="file-pagination"><button id="cloudPrev" class="secondary compact">← Previous</button><span id="cloudCount"></span><button id="cloudNext" class="secondary compact">Next →</button></div></div>
-<form id="remoteDownloadForm" data-cloud-panel="downloads" hidden><h2>Download URLs to remote</h2><p class="hint">Direct to remote. No resume support.</p><p id="remoteDownloadEmpty" class="hint">Add a remote above to enable cloud downloads.</p><label class="links-label"><span>Links <small>Up to 500 unique URLs</small></span><output id="remoteLinkCount" aria-live="polite">0 links</output><textarea name="urls" rows="3" required placeholder="Paste webpage or file URLs…"></textarea></label><label>Remote<select name="remote" required><option value="">Add a remote first</option></select></label><label>Remote folder<div class="input-button"><input name="remote_path" readonly placeholder="Remote root"><button type="button" id="remoteDownloadBrowse" disabled>Browse</button></div></label><label>Filename <small>Optional</small><input name="filename" maxlength="110" placeholder="Use media title"></label><div class="download-options form-grid"><label>Video quality<select name="quality"><option value="best" selected>Highest available</option><option value="4320">Up to 8K</option><option value="2160">Up to 4K</option><option value="1080">Up to 1080p</option><option value="720">Up to 720p</option><option value="480">Up to 480p</option><option value="audio">Audio only · original codec</option><option value="platform">Use platform default</option></select></label><label>Video file format<select name="container"><option value="mp4" selected>MP4</option><option value="auto">Keep source container</option><option value="platform">Use platform default</option></select></label></div>
-<label>Website session<select name="cookie_profile"><option value="auto">Auto-select by website</option><option value="none">No cookies</option><option value="instagram">Instagram</option><option value="youtube">YouTube</option><option value="facebook">Facebook</option><option value="reddit">Reddit</option><option value="x">X / Twitter</option><option value="threads">Threads</option><option value="other">Other websites</option></select></label><div class="dialog-actions"><button class="primary" type="submit" disabled>Download to remote</button></div><p id="remoteDownloadResult" class="hint" role="status"></p></form><form id="streamForm" data-cloud-panel="streaming" hidden><h2>Network streaming</h2><p class="hint">Read-only LAN streaming. Authentication required.</p><div class="form-grid"><label>Remote<select name="remote" required></select></label><label>Shared folder<div class="input-button"><input name="path" readonly placeholder="Remote root"><button id="streamBrowse" type="button">Browse</button></div></label><label>Listen on<select name="address" required></select></label><label>Protocols<select name="protocol"><option value="all">All — HTTP, WebDAV &amp; FTP</option><option value="http">HTTP only</option><option value="webdav">WebDAV only</option><option value="ftp">FTP only</option><option value="both">HTTP &amp; WebDAV</option></select></label><label data-stream-port="http">HTTP port<input name="http_port" type="number" min="1024" max="65535" value="8090" required></label><label data-stream-port="webdav">WebDAV port<input name="webdav_port" type="number" min="1024" max="65535" value="8091" required></label><label data-stream-port="ftp">FTP port<input name="ftp_port" type="number" min="1024" max="65535" value="2121" required></label><label data-stream-port="ftp">Passive ports from<input name="ftp_passive_min" type="number" min="1024" max="65535" value="8110" required></label><label data-stream-port="ftp">Passive ports to<input name="ftp_passive_max" type="number" min="1024" max="65535" value="8129" required></label><label>Username<input name="username" value="zedair" maxlength="64" autocomplete="off" required></label><label>Password<input name="password" type="password" minlength="12" maxlength="512" autocomplete="new-password" placeholder="12+ characters; blank keeps saved password"></label></div><label>Shared RAM buffer <output id="streamBufferLabel">64 MiB</output><input name="buffer_mib" type="range" min="8" max="512" step="8" value="64"></label><p class="hint">Shared buffer for two streams. Hosting stops on restart.</p><div class="dialog-actions"><button type="submit" id="startRemoteServer" class="primary">Start streaming</button><button type="button" id="stopRemoteServer" class="secondary danger" disabled>Stop streaming</button></div><div id="streamStatus" role="status"></div></form><form id="backupForm" data-cloud-panel="backups" hidden><h2>Backups</h2><p class="hint">Choose what to protect, where to save it, and when to run.</p><label>Run mode<select id="backupMode"><option value="once">One-time backup</option><option value="scheduled">Scheduled backup</option></select></label><label>Remote<select name="remote" required></select></label><label>Folder<div class="input-button"><input name="path" readonly placeholder="Remote root"><button type="button" id="backupBrowse">Browse</button></div></label><div class="form-grid"><label>Contents<select name="scope"><option value="system">Application, settings, database &amp; cookies</option><option value="ssd">All downloaded files</option><option value="selected">Selected files and folders</option><option value="both">Application + Storage files</option></select></label><label>Keep backups for <output id="retentionLabel">30 days</output><input name="days" type="range" min="1" max="365" value="30"></label></div><div id="backupSelection" hidden><button type="button" id="backupPick" class="secondary compact">Browse files</button><div id="backupPicker" hidden></div><label>Files and folders<textarea name="selected_paths" rows="4" placeholder="Videos
-Photos/family.jpg"></textarea><small>One path per line, relative to the download folder. Selected folders include their contents.</small></label></div><div class="form-grid backup-archive-options"><label>Archive format<select name="archive_format"><option value="tar.gz">TAR.GZ · Compressed, streamed</option><option value="tar">TAR · Uncompressed, streamed</option><option value="7z">7z · Compressed, optional password</option></select></label><div><p id="backupArchiveHint" class="hint">Streams directly to the remote without a temporary archive.</p></div></div><label id="backupCompression">Compression level <output id="backupCompressionLabel">1 · Fast</output><input name="compression_level" type="range" min="1" max="5" value="1"><small>Higher levels use more CPU. Level 1 suits this laptop.</small></label><div id="backupPasswordFields" hidden><div class="form-grid"><label>Archive password<input name="archive_password" type="password" autocomplete="new-password" maxlength="512" placeholder="Optional"></label><label>Confirm password<input name="archive_password_confirm" type="password" autocomplete="new-password" maxlength="512"></label></div><label class="check" id="backupSavedPassword" hidden><input name="reuse_password" type="checkbox">Use saved backup password</label><p class="hint">7z encrypts file contents and filenames. Keep your password: it is required to restore the backup.</p></div><p class="hint">Retention deletes only backups created by this application.</p><div id="backupSchedule" class="schedule-controls" hidden></div><div class="dialog-actions"><button id="saveBackupSchedule" class="secondary" type="submit" hidden>Save schedule</button><button class="primary" type="button" id="backupNow">Back up now</button></div></form><div id="backupTasks" hidden></div><div data-cloud-panel="backups" hidden><h3 class="backup-history-heading">Recent backups</h3><div id="backupHistory"></div></div></section>
-<section class="panel" data-settings-panel="activity" hidden><div class="section-heading"><h2>Activity journal</h2><button id="clearActivity" class="secondary danger compact">Clear</button></div><form id="activitySearch" class="activity-toolbar"><input id="activityQuery" type="search" placeholder="Search activity" aria-label="Search activity"><button type="submit" class="secondary compact">Search</button><button type="button" id="refreshActivity" class="secondary compact">Refresh</button></form><div id="activityList"></div><button id="olderActivity" class="secondary compact">Older events</button></section>
 
-<section class="panel" data-settings-panel="storage" hidden><h2>Cache maintenance</h2><p class="hint">Clears icons and diagnostics; preserves downloads and cookies.</p><label class="check"><input type="checkbox" id="removeAbandoned">Also permanently remove cancelled/orphan partial-download folders</label><button id="clearCache" type="button" class="secondary">Clear cache</button><p id="cacheResult" class="hint"></p></section><section class="panel" data-settings-panel="usage" hidden><div class="section-heading"><div><h2>Data usage</h2></div></div><label>Period<select id="usagePeriod"><option value="day">Today</option><option value="yesterday">Yesterday</option><option value="last7">Last 7 days</option><option value="last30">Last 30 days</option><option value="week">This week</option><option value="month">This month</option><option value="year">This year</option><option value="custom">Custom date range</option></select></label><form id="usageRange" class="form-grid" hidden><label>From<input id="usageStart" type="date" required></label><label>Through<input id="usageEnd" type="date" required></label><button class="primary compact" type="submit">Apply range</button></form><div id="usageReport"></div></section><section class="panel" data-settings-panel="engines" hidden><div class="section-heading engines-heading"><div><h2>Download engines</h2></div><button type="button" id="loadPackages" class="secondary compact">Check for updates</button></div><div id="engineVersions" hidden></div><div id="packageInventory"></div><details class="engine-help"><summary>Custom yt-dlp extractor plugins</summary><p class="hint">Trusted Python plugins only. Runs with Zedair permissions; domain rules are not a sandbox.</p><div class="form-grid"><label>Python file<input id="pluginFile" type="file" accept=".py"></label><label>Allowed domains<input id="pluginDomains" placeholder="example.com, another.com"><small>Empty means all sites; subdomains are included.</small></label></div><button id="uploadPlugin" type="button" class="secondary compact">Upload disabled plugin</button> <button id="loadPlugins" type="button" class="secondary compact">Refresh plugins</button><div id="pluginList"></div></details><details class="engine-help" id="engineTerminalSteps"><summary>Terminal updates only</summary><p>Hold the queue and finish transfers, then stop services over SSH:</p><code class="command">sudo systemctl stop zedair-local.socket zedair-local.service</code><code class="command">sudo systemctl stop zedair zedair-transmission</code><p>Run the selected update command. Requires 1.5 GiB free on the system disk.</p><p>After a successful installation:</p><code class="command">sudo systemctl start zedair-transmission zedair</code><p>If you use zed.local, restore its listener:</p><code class="command">sudo systemctl start zedair-local.socket</code></details></section><section class="panel system-panel" data-settings-panel="system" hidden><div class="system-heading"><div><h2>System usage</h2></div><span id="systemUpdated" class="hint">Waiting for a sample…</span></div><div id="systemGauges" class="system-gauges"></div><div id="systemDetails" class="system-details"></div><label class="check"><input type="checkbox" id="showProcesses">Show detailed processes</label><div id="processList" hidden></div><p id="systemError" class="notice" hidden></p></section><section class="panel" data-settings-panel="system" hidden><form id="rebootForm"><h2>Scheduled reboot</h2><p class="hint">Skipped while transfers are active.</p><div id="rebootSchedule" class="schedule-controls"></div><button type="submit" class="secondary">Save reboot schedule</button></form><p id="systemControlResult" class="hint"></p></section><form id="settingsForm" class="panel settings-controls" data-settings-panel="general">
-<div class="section-heading"><div><h2>Transfers &amp; automation</h2><p class="hint">Changes save automatically.</p></div><span id="settingsSaveStatus" role="status" class="save-status">Saved</span></div>
-<div id="transferControls" class="control-grid"></div>
-<details><summary>Instagram pacing</summary><div id="instagramControls" class="control-grid"></div><button id="instagramResume" type="button" class="secondary">Account verified · resume Instagram</button><hr><h3>RapidAPI fallback (posts, reels &amp; carousels)</h3><p class="hint">Rotates keys between requests; skips keys whose quota or rate limit is exhausted.</p><label>RapidAPI mode<select name="instagram_rapidapi_mode" data-autosave><option value="off">Off</option><option value="fallback">Fallback on error (final stage)</option></select></label><label class="check switch"><input name="instagram_rapidapi_save_thumb" type="checkbox" data-autosave>Also save video cover thumbnail from RapidAPI</label><div id="rapidApiSavedKeys" class="saved-api-keys" aria-live="polite"></div><label>Replace RapidAPI keys <small>One key per line · leave blank to keep saved keys</small><textarea name="instagram_rapidapi_keys" rows="4" spellcheck="false" autocomplete="off" placeholder="Paste one or more x-rapidapi-key values, one per line"></textarea></label><div class="button-row"><details class="engine-help"><summary>API provider mapping</summary><label>Request and response configuration<textarea id="rapidApiProvider" rows="8" spellcheck="false"></textarea></label><p class="hint">JSON fields: endpoint, method (GET/POST), url_parameter, media_path, url_path, video_path, thumbnail_path, owner_path. Response paths use dots; optional paths can be blank. POST sends JSON. HTTPS RapidAPI endpoints only.</p><button id="saveRapidApiProvider" type="button" class="secondary compact">Save provider</button></details><button id="clearRapidApiKeys" type="button" class="secondary danger compact">Remove keys</button><button type="button" id="saveRapidApiKeys" class="secondary">Save RapidAPI keys</button><span id="rapidApiKeyCount" class="hint"></span></div></details><details><summary>Threads pacing</summary><div id="threadsControls" class="control-grid"></div></details><details><summary>Browser &amp; extraction</summary><div id="browserControls" class="control-grid"></div><label class="check switch"><input name="auto_cookies" type="checkbox" data-autosave>Save and reuse site cookies locally</label><label class="check switch"><input name="block_trackers" type="checkbox" data-autosave>Block listed tracking hosts during playback detection</label><label>Tracking hostnames<input name="tracker_domains" maxlength="2000"><small>Comma-separated; saved with the connection settings below.</small></label></details>
-<details><summary>System alerts</summary><label class="check switch"><input name="health_alerts" type="checkbox" data-autosave>Alert the group and admin about critical system usage</label><p class="hint">Temperature and low-space alerts are immediate; other alerts use the duration below.</p><div id="alertControls" class="control-grid"></div><label class="check switch"><input name="telegram_pin_critical" type="checkbox" data-autosave>Pin critical alerts in the group when the bot has permission</label></details>
-<details><summary>Telegram connection &amp; diagnostics</summary><p class="hint">Group: download errors. Admin: critical alerts.</p><label>Bot token<input name="telegram_bot_token" type="password" autocomplete="new-password" placeholder="Leave blank to keep saved token"><small id="telegramTokenStatus"></small></label><div class="form-grid"><label>Group chat ID<input name="telegram_chat_id" placeholder="-100…" inputmode="text"><small>Full numeric ID, including the minus sign.</small></label><label>Admin user ID<input name="telegram_admin_id" placeholder="Numeric Telegram user ID" inputmode="numeric"></label></div><label class="check switch"><input name="telegram_errors" type="checkbox" data-autosave>Send download errors to the group</label><label class="check switch"><input name="telegram_snapshots" type="checkbox" data-autosave>Include browser screenshots in group diagnostics</label><p class="hint">Screenshots may contain private page content.</p><div class="button-row"><button type="button" id="telegramTest" class="secondary">Save &amp; test group delivery</button><button type="button" id="telegramClear" class="text-button danger">Remove saved token</button></div><p id="telegramResult" class="hint"></p></details>
-<div class="settings-footer"><span class="hint">Only token, IDs and tracking hostnames need this button.</span><button class="primary" type="submit">Save connection settings</button></div></form><section class="panel" data-settings-panel="general"><h2>Global timezone</h2><label>Timezone<select id="globalTimezone"><option>Asia/Kolkata</option></select></label></section>
-<div class="settings-stack"><section class="panel" data-settings-panel="account" hidden><h2>Appearance &amp; session</h2><button type="button" class="secondary" data-theme>◐ Change theme</button> <button type="button" class="secondary" data-logout>Sign out</button></section><section class="panel platform-panel" data-settings-panel="platforms" hidden><h2>Platforms &amp; cookies</h2><p class="hint">Defaults apply to new jobs; cookies apply on the next attempt.</p><nav id="platformTabs" class="platform-tabs" aria-label="Platforms"></nav><div id="platformEditor"></div></section><section class="panel unplug" data-settings-panel="storage" hidden><h2>Taking the Storage to Windows?</h2><p>Hold the queue, then stop the services and safely unmount from the laptop terminal.</p><button class="secondary" id="unplugBtn">Prepare to disconnect</button><pre>sudo systemctl stop zedair zedair-transmission
-sudo umount /srv/zedair-ssd</pre><p class="hint">After Windows safely ejects the Storage, reconnect it here and run:</p><pre>sudo mount /srv/zedair-ssd
-findmnt /srv/zedair-ssd
-sudo systemctl start zedair-transmission zedair</pre><p class="hint">Verify the Storage is mounted, then release Hold queue. Never format it.</p></section><form id="passwordForm" class="panel" data-settings-panel="account" hidden><h2>Administrator password</h2><label>Current password<input type="password" name="old" required autocomplete="current-password"></label><label>New password<input type="password" name="password" required minlength="12" maxlength="512" autocomplete="new-password"></label><button class="secondary" type="submit">Change & sign out all devices</button></form></div></div></section>
-</main><footer><span><i class="live-dot"></i> ZEDAIR DOWNLOAD DESK</span><span>LAN ONLY <b>•</b> <span id="appVersion"></span></span></footer></div></div>
-<dialog id="downloadDialog" class="download-dialog"><form id="downloadForm">
-<div class="dialog-heading"><div><p class="eyebrow">NEW TRANSFER</p><h2>Add downloads</h2></div><button class="icon-button" type="button" data-close aria-label="Close">×</button></div>
-<nav class="download-steps" aria-label="Download steps"><button type="button" data-download-step="0" class="selected">1 · Links</button><button type="button" data-download-step="1">2 · Save &amp; queue</button></nav><div data-download-panel="0"><label class="links-label"><span>Links <small>One per line · up to 500</small></span><output id="linkCount" aria-live="polite">0 links</output><textarea name="urls" rows="3" required placeholder="Paste your links here…"></textarea></label>
-</div><div data-download-panel="1" hidden><div class="form-grid destination-grid"><label>Destination<div class="input-button"><input name="folder" list="destinationSuggestions" autocomplete="off" placeholder="Automatic website folder" maxlength="220"><button type="button" data-browse="downloadForm">Browse</button></div></label><label>Filename <small>Optional</small><input name="filename" maxlength="110" placeholder="Use media title"></label></div>
-<div class="download-options form-grid"><label>Video quality<select name="quality"><option value="best" selected>Highest available</option><option value="4320">Up to 8K</option><option value="2160">Up to 4K</option><option value="1080">Up to 1080p</option><option value="720">Up to 720p</option><option value="480">Up to 480p</option><option value="audio">Audio only · original codec</option><option value="platform">Use platform default</option></select></label><label>Video file format<select name="container"><option value="mp4" selected>MP4</option><option value="auto">Keep source container</option><option value="platform">Use platform default</option></select></label></div>
-<p class="hint media-format-note">Video format does not change image formats.</p>
-<details class="download-advanced"><summary>More options <span>Cookies, playlists &amp; playback detection</span></summary><label>Website session<select name="cookie_profile"><option value="auto">Auto-select by website</option><option value="none">No cookies</option><option value="instagram">Instagram</option><option value="youtube">YouTube</option><option value="facebook">Facebook</option><option value="reddit">Reddit</option><option value="x">X / Twitter</option><option value="threads">Threads</option><option value="other">Other websites</option></select></label><div class="checks"><label><input type="checkbox" name="browser_fallback" checked>Detect playback if extraction fails</label><label><input type="checkbox" name="folder_selected">Use Zedair root if destination is empty</label><label><input type="checkbox" name="playlist">Include YouTube playlist</label><label><input type="checkbox" name="subtitles">English / Malayalam subtitles</label></div></details>
-</div><input type="hidden" name="name" value=""><div class="dialog-footer"><button id="downloadBack" class="secondary" type="button" hidden>Back</button><button id="downloadNext" class="primary" type="button">Next →</button><span>Duplicates are skipped. Multiple files get numbered names.</span><button id="downloadSubmit" class="primary" type="submit" hidden>Add to queue ↙</button></div></form></dialog>
-<datalist id="destinationSuggestions"></datalist><dialog id="torrentDialog"><form id="torrentForm"><div class="dialog-heading"><div><p class="eyebrow">PEER TO PEER</p><h2>Add torrents</h2></div><button class="icon-button" type="button" data-close aria-label="Close">×</button></div><label>Magnet link<textarea name="magnet" rows="3" placeholder="magnet:?xt=urn:btih:…"></textarea></label><div class="or">OR</div><label class="file-drop">Choose up to 20 .torrent files<input name="torrent" type="file" accept=".torrent" multiple><small id="torrentFileCount">No files selected</small></label><label>Destination under Zedair<div class="input-button"><input name="folder" value="Torrents"><button type="button" data-browse="torrentForm">Browse</button></div></label><label class="check"><input type="checkbox" name="paused"> Add paused so I can select files first</label><p class="hint">Magnet file selection requires metadata from peers.</p><div class="dialog-footer"><span>Keep this page open until all torrent files are added.</span><button class="primary" type="submit">Add torrents ⇄</button></div><div id="torrentBatchResults" class="torrent-batch-results" aria-live="polite"></div></form></dialog>
-<dialog id="folderDialog"><div class="dialog-heading"><h2>Choose a folder</h2><button class="icon-button" data-close aria-label="Close">×</button></div><div class="file-path"><button class="secondary compact" id="folderUp">↑ Parent</button><code id="folderPath">Zedair/</code></div><div id="folderList" class="folder-list"></div><form id="folderCreate" class="input-button"><input name="name" placeholder="New subfolder name" required maxlength="100"><button type="submit">＋ Create</button></form><div class="dialog-footer"><span>Folders stay inside Zedair/.</span><button class="primary" id="chooseFolder">Use this folder</button></div></dialog>
-<dialog id="detailDialog"><div class="dialog-heading"><h2 id="detailTitle">Download details</h2><button class="icon-button" data-close aria-label="Close">×</button></div><div id="detailBody"></div></dialog>
-<dialog id="previewDialog" class="preview-dialog"><div class="dialog-heading"><div><p class="eyebrow">Storage PREVIEW</p><h2 id="previewTitle"></h2></div><button class="icon-button" data-close aria-label="Close preview">×</button></div><div id="previewBody"></div><p id="previewError" class="notice" hidden>Preview unavailable. Download the file to view it.</p><div class="preview-nav"><button id="previewPrev" class="secondary" aria-label="Previous file">← Previous</button><span class="hint">← →</span><button id="previewNext" class="secondary" aria-label="Next file">Next →</button></div><div class="preview-footer"><span></span><a id="previewDownload" class="secondary" download>Download file</a></div></dialog>
-<dialog id="organizeDialog"><form id="organizeForm"><div class="dialog-heading"><h2 id="organizeTitle">Move files</h2><button type="button" class="icon-button" data-close aria-label="Close">×</button></div><p id="organizeSource" class="hint"></p><input type="hidden" name="action" value="move"><label id="renameField" hidden>Filename<input name="name" maxlength="150"><small>Original extension is kept.</small></label><label id="moveField">Destination<div class="input-button"><input name="folder" placeholder="Zedair root"><button type="button" data-browse="organizeForm">Browse</button></div></label><p class="hint">Existing names receive a number. Files stay inside Zedair.</p><p id="organizeResult" class="notice" role="status" hidden></p><button id="organizeSubmit" class="primary">Move</button></form></dialog>
-<dialog id="messageDialog" class="message-dialog" aria-labelledby="messageTitle"><form id="messageForm"><div class="dialog-heading"><h2 id="messageTitle">Confirm</h2></div><p id="messageText"></p><label id="messageInputLabel" hidden>Name<input id="messageInput" maxlength="150" autocomplete="off"></label><div class="dialog-actions"><button id="messageCancel" type="button" class="secondary">Cancel</button><button id="messageAccept" class="primary" type="submit">Confirm</button></div></form></dialog>
-<dialog id="remoteDialog"><div class="dialog-heading"><h2>Choose remote folder</h2><button type="button" class="icon-button" data-close>×</button></div><p id="remoteLocation" class="hint"></p><div class="dialog-actions"><button id="remoteUp" class="secondary compact">↑ Parent</button><button id="remoteMkdir" class="secondary compact">New folder</button></div><div id="remoteFolders" class="remote-folders"></div><button id="remoteChoose" class="primary">Use this folder</button></dialog>
-<dialog id="remoteImportDialog"><form id="remoteImportForm"><div class="dialog-heading"><h2>Import rclone config</h2><button type="button" class="icon-button" data-close>×</button></div><label>rclone.conf file<input name="config" type="file" required></label><label>Config password <small>Only for an encrypted config file</small><input name="password" type="password" autocomplete="off"></label><p class="hint">Locate with rclone config file. Existing remotes are skipped.</p><button class="primary" type="submit">Import remotes</button></form></dialog>
-<dialog id="cloudCopyDialog"><form id="cloudCopyForm"><div class="dialog-heading"><h2>Copy to remote</h2><button type="button" class="icon-button" data-close>×</button></div><p id="cloudCopySource" class="hint"></p><label>Destination remote<select name="remote" required></select></label><label>Destination folder<div class="input-button"><input name="path" readonly placeholder="Remote root"><button type="button" id="cloudCopyBrowse">Browse</button></div></label><p class="hint">Existing destination names are skipped, even if contents differ.</p><button type="submit" class="primary">Copy</button></form></dialog>
-<dialog id="remoteConfigDialog"><form id="remoteConfigForm"><div class="dialog-heading"><div><h2 id="remoteWizardTitle">Add remote</h2><p id="remoteWizardStep" class="hint">Choose a storage provider</p></div><button type="button" class="icon-button" data-close>×</button></div><div id="remoteConfigFields"></div><p id="remoteConfigError" class="form-error"></p><div class="dialog-actions"><button type="button" class="secondary" data-close>Close</button><button type="submit" class="primary">Continue</button></div></form></dialog>
-<input type="file" id="cookieFile" accept=".txt,text/plain" hidden>
-<div id="toast" role="status" aria-live="polite" aria-atomic="true" popover="manual" hidden><div class="toast-content"><strong id="toastLabel"></strong><span id="toastText"></span></div><button id="toastClose" type="button" aria-label="Dismiss notification">×</button></div>
-</body></html>
+<!-- ADD DOWNLOADS DIALOG -->
+<dialog id="downloadDialog" class="dialog">
+  <form id="downloadForm" class="dialog-box stack">
+    <div class="dialog-head">
+      <h2>Add Downloads</h2>
+      <div class="step-pills">
+        <button type="button" data-download-step="0" class="pill selected">1. Links &amp; Folder</button>
+        <button type="button" data-download-step="1" class="pill">2. Options</button>
+      </div>
+      <button type="button" class="icon-btn" data-close aria-label="Close">×</button>
+    </div>
+
+    <div data-download-panel="0" class="stack">
+      <div>
+        <div class="section-head">
+          <label for="dlUrls">Media URLs</label>
+          <span id="linkCount" class="badge">0 links</span>
+        </div>
+        <textarea id="dlUrls" name="urls" rows="5" placeholder="Paste one or more video, post, reel, or album URLs…"></textarea>
+      </div>
+      <div class="combo-wrap">
+        <label for="dlFolder">Destination Folder</label>
+        <input id="dlFolder" name="folder" autocomplete="off" placeholder="Auto platform folder (e.g. YouTube)">
+        <div id="folderSuggestionsMenu" class="folder-menu" hidden></div>
+        <small id="dlFolderHint" class="hint">Stored inside External Storage. Existing folders appear as you type.</small>
+      </div>
+    </div>
+
+    <div data-download-panel="1" class="stack" hidden>
+      <div class="form-row two-col">
+        <div>
+          <label for="dlQuality">Quality</label>
+          <select id="dlQuality" name="quality" class="control">
+            <option value="best" selected>Best available</option>
+            <option value="4320">8K (4320p)</option>
+            <option value="2160">4K (2160p)</option>
+            <option value="1080">1080p</option>
+            <option value="720">720p</option>
+            <option value="480">480p</option>
+            <option value="audio">Audio only</option>
+          </select>
+        </div>
+        <div>
+          <label for="dlContainer">Container</label>
+          <select id="dlContainer" name="container" class="control">
+            <option value="mp4" selected>MP4</option>
+            <option value="auto">Auto / WebM</option>
+          </select>
+        </div>
+      </div>
+      <div class="form-row two-col">
+        <div>
+          <label for="dlCookie">Cookie Slot</label>
+          <select id="dlCookie" name="cookie_profile" class="control">
+            <option value="auto" selected>Auto-detect by domain</option>
+            <option value="none">None (no cookies)</option>
+            <option value="instagram">Instagram</option>
+            <option value="youtube">YouTube</option>
+            <option value="facebook">Facebook</option>
+            <option value="reddit">Reddit</option>
+            <option value="x">X</option>
+            <option value="threads">Threads</option>
+            <option value="other">Other</option>
+          </select>
+        </div>
+        <div>
+          <label for="dlFilename">Custom Filename (single URL only)</label>
+          <input id="dlFilename" name="filename" placeholder="Optional override">
+        </div>
+      </div>
+      <div class="switch-grid">
+        <label class="switch-row"><input type="checkbox" name="playlist"><span>Download entire playlist</span></label>
+        <label class="switch-row"><input type="checkbox" name="subtitles"><span>Save subtitles when available</span></label>
+      </div>
+    </div>
+
+    <div class="dialog-footer">
+      <button id="downloadBack" type="button" hidden>Back</button>
+      <div class="spacer"></div>
+      <button type="button" data-close>Cancel</button>
+      <button id="downloadNext" type="button" class="primary">Next</button>
+      <button id="downloadSubmit" type="submit" class="primary" hidden>Queue Downloads</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- ADD TORRENTS DIALOG -->
+<dialog id="torrentDialog" class="dialog">
+  <form id="torrentForm" class="dialog-box stack">
+    <div class="dialog-head">
+      <h2>Add Torrents</h2>
+      <button type="button" class="icon-btn" data-close aria-label="Close">×</button>
+    </div>
+    <div>
+      <label for="torrentMagnet">Magnet Link</label>
+      <input id="torrentMagnet" name="magnet" placeholder="magnet:?xt=urn:btih:…">
+    </div>
+    <div>
+      <div class="section-head">
+        <label for="torrentFiles">Or Select up to 20 <code>.torrent</code> Files</label>
+        <span id="torrentFileCount" class="badge">0 files selected</span>
+      </div>
+      <input id="torrentFiles" name="torrent" type="file" accept=".torrent,application/x-bittorrent" multiple>
+    </div>
+    <div class="combo-wrap">
+      <label for="torrentFolder">Destination Folder</label>
+      <input id="torrentFolder" name="folder" autocomplete="off" placeholder="Torrents">
+      <div class="folder-menu" hidden></div>
+    </div>
+    <label class="switch-row"><input type="checkbox" name="paused"><span>Add paused</span></label>
+    <div id="torrentBatchList" class="stack" hidden></div>
+    <div class="dialog-footer">
+      <div class="spacer"></div>
+      <button type="button" data-close>Cancel</button>
+      <button type="submit" class="primary">Add to Queue</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- NEW FOLDER DIALOG -->
+<dialog id="folderDialog" class="dialog">
+  <form id="folderForm" class="dialog-box stack">
+    <div class="dialog-head">
+      <h2>Create Folder</h2>
+      <button type="button" class="icon-btn" data-close aria-label="Close">×</button>
+    </div>
+    <div>
+      <label for="newFolderName">Folder Name</label>
+      <input id="newFolderName" name="name" required placeholder="New folder name">
+    </div>
+    <div class="dialog-footer">
+      <div class="spacer"></div>
+      <button type="button" data-close>Cancel</button>
+      <button type="submit" class="primary">Create</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- MOVE / COPY / RENAME DIALOG -->
+<dialog id="organizeDialog" class="dialog">
+  <form id="organizeForm" class="dialog-box stack">
+    <div class="dialog-head">
+      <h2 id="organizeTitle">Organize Item</h2>
+      <button type="button" class="icon-btn" data-close aria-label="Close">×</button>
+    </div>
+    <div id="organizeNameWrap">
+      <label for="organizeName">New Name</label>
+      <input id="organizeName" name="name">
+    </div>
+    <div id="organizeFolderWrap" class="combo-wrap" hidden>
+      <label for="organizeFolder">Destination Folder (blank = root)</label>
+      <input id="organizeFolder" name="folder" autocomplete="off" placeholder="Target folder path">
+      <div class="folder-menu" hidden></div>
+    </div>
+    <div class="dialog-footer">
+      <div class="spacer"></div>
+      <button type="button" data-close>Cancel</button>
+      <button id="organizeSubmit" type="submit" class="primary">Apply</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- DETAIL / TORRENT FILES MODAL -->
+<dialog id="detailDialog" class="dialog wide">
+  <div class="dialog-box stack">
+    <div class="dialog-head">
+      <h2 id="detailTitle">Details</h2>
+      <button type="button" class="icon-btn" data-close aria-label="Close">×</button>
+    </div>
+    <div id="detailContent" class="stack"></div>
+  </div>
+</dialog>
+
+<!-- MEDIA & CACHE PREVIEW MODAL -->
+<dialog id="previewDialog" class="dialog preview-dialog">
+  <div class="preview-shell">
+    <div class="preview-top">
+      <div class="preview-heading">
+        <strong id="previewTitle">Preview</strong>
+        <span id="previewMeta" class="muted"></span>
+      </div>
+      <button type="button" class="icon-btn" data-close aria-label="Close preview">×</button>
+    </div>
+    <div id="previewStage" class="preview-stage"></div>
+    <div class="preview-bottom">
+      <button id="previewPrev" type="button">← Previous</button>
+      <span id="previewCounter" class="muted"></span>
+      <div class="row-actions">
+        <a id="previewDownload" class="btn-like primary" download>Download</a>
+        <button id="previewNext" type="button">Next →</button>
+      </div>
+    </div>
+  </div>
+</dialog>
+
+<!-- CONFIRMATION & PROMPT DIALOG -->
+<dialog id="messageDialog" class="dialog message-dialog">
+  <form id="messageForm" method="dialog" class="dialog-box stack">
+    <div class="dialog-head">
+      <div class="msg-title-row">
+        <span id="messageBadge" class="msg-badge info"></span>
+        <h2 id="messageTitle">Confirm</h2>
+      </div>
+    </div>
+    <p id="messageText" class="msg-body"></p>
+    <div id="messageInputWrap" hidden>
+      <input id="messageInput" autocomplete="off">
+    </div>
+    <div class="dialog-footer">
+      <div class="spacer"></div>
+      <button id="messageCancel" type="button" value="cancel">Cancel</button>
+      <button id="messageAccept" type="submit" value="ok" class="primary">Confirm</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- REMOTE FOLDER PICKER -->
+<dialog id="remoteDialog" class="dialog">
+  <div class="dialog-box stack">
+    <div class="dialog-head">
+      <h2>Choose Remote Folder</h2>
+      <button type="button" class="icon-btn" data-close aria-label="Close">×</button>
+    </div>
+    <div class="row-actions">
+      <button id="remoteUp" type="button">Up</button>
+      <span id="remoteLocation" class="muted"></span>
+      <div class="spacer"></div>
+      <button id="remoteMkdir" type="button">+ New Folder</button>
+    </div>
+    <div id="remoteFolders" class="list compact-list"></div>
+    <div class="dialog-footer">
+      <div class="spacer"></div>
+      <button type="button" data-close>Cancel</button>
+      <button id="remoteChoose" type="button" class="primary">Select This Folder</button>
+    </div>
+  </div>
+</dialog>
+
+<!-- REMOTE CONFIG WIZARD -->
+<dialog id="remoteConfigDialog" class="dialog">
+  <form id="remoteConfigForm" class="dialog-box stack">
+    <div class="dialog-head">
+      <h2 id="remoteWizardTitle">Configure Remote</h2>
+      <button type="button" class="icon-btn" data-close aria-label="Close">×</button>
+    </div>
+    <div id="remoteSetupStart" class="stack">
+      <div>
+        <label for="remoteSetupName">Remote Name</label>
+        <input id="remoteSetupName" name="name" placeholder="e.g. gdrive">
+      </div>
+      <div>
+        <label for="remoteProviderSearch">Filter Storage Providers</label>
+        <input id="remoteProviderSearch" type="search" placeholder="Type to filter providers (drive, s3, dropbox, crypt…)">
+      </div>
+      <div>
+        <label for="remoteProvider">Provider</label>
+        <select id="remoteProvider" name="provider" class="control"></select>
+      </div>
+    </div>
+    <div id="remoteQuestionBox" class="stack" hidden></div>
+    <div class="dialog-footer">
+      <div class="spacer"></div>
+      <button type="button" data-close>Cancel</button>
+      <button type="submit" class="primary">Continue</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- REMOTE IMPORT -->
+<dialog id="remoteImportDialog" class="dialog">
+  <form id="remoteImportForm" class="dialog-box stack">
+    <div class="dialog-head">
+      <h2>Import rclone.conf</h2>
+      <button type="button" class="icon-btn" data-close aria-label="Close">×</button>
+    </div>
+    <div>
+      <label for="importFile">Select rclone.conf File</label>
+      <input id="importFile" name="config" type="file" required>
+    </div>
+    <div>
+      <label for="importPass">Config Password (only if encrypted)</label>
+      <input id="importPass" name="password" type="password" autocomplete="off">
+    </div>
+    <div class="dialog-footer">
+      <div class="spacer"></div>
+      <button type="button" data-close>Cancel</button>
+      <button type="submit" class="primary">Import Config</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- CLOUD COPY -->
+<dialog id="cloudCopyDialog" class="dialog">
+  <form id="cloudCopyForm" class="dialog-box stack">
+    <div class="dialog-head">
+      <h2>Copy Between Remotes</h2>
+      <button type="button" class="icon-btn" data-close aria-label="Close">×</button>
+    </div>
+    <p class="muted">Source: <strong id="cloudCopySource"></strong></p>
+    <div>
+      <label for="cloudTargetRemote">Target Remote</label>
+      <select id="cloudTargetRemote" name="target_remote" class="control"></select>
+    </div>
+    <div>
+      <label for="cloudTargetPath">Target Path</label>
+      <div class="row-actions">
+        <input id="cloudTargetPath" name="target_path" required>
+        <button id="cloudCopyBrowse" type="button">Browse</button>
+      </div>
+    </div>
+    <div class="dialog-footer">
+      <div class="spacer"></div>
+      <button type="button" data-close>Cancel</button>
+      <button type="submit" class="primary">Start Copy</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- PLUGIN SOURCE INSPECTOR -->
+<dialog id="pluginCodeDialog" class="dialog wide">
+  <div class="dialog-box stack">
+    <div class="dialog-head">
+      <div>
+        <h2 id="pluginCodeTitle">Plugin Source</h2>
+        <span id="pluginCodeMeta" class="muted"></span>
+      </div>
+      <button type="button" class="icon-btn" data-close aria-label="Close">×</button>
+    </div>
+    <pre id="pluginCodeBody" class="log"></pre>
+    <div class="dialog-footer">
+      <div class="spacer"></div>
+      <button type="button" data-close class="primary">Close</button>
+    </div>
+  </div>
+</dialog>
+
+<script src="/app.js"></script>
+<script src="/extras.js"></script>
+<script src="/queue_ux.js"></script>
+<script src="/cleaner.js"></script>
+</body>
+</html>

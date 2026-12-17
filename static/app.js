@@ -1,784 +1,2188 @@
-let queueLane="base";
 'use strict';
-const $ = (q, root = document) => root.querySelector(q);
-const $$ = (q, root = document) => [...root.querySelectorAll(q)];
-const escapeHTML = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const E = escapeHTML;
-let selectedPlatform='instagram', settingsTab='general', toolPlatform='instagram';
-let fileSort=localStorage.getItem('zedair-file-sort')||'date-desc';
-if(!['date-desc','date-asc','name-asc','name-desc','size-desc','size-asc'].includes(fileSort))fileSort='date-desc';
-let filePageSize=Number(localStorage.getItem('zedair-page-size'))||24;
-if(![24,50,100].includes(filePageSize))filePageSize=24;
-let lastFullRefresh=0,visibilityGeneration=0,refreshFailures=0;
-let queueOffset=0,queuePageSize=Number(localStorage.getItem('zedair-queue-page-size'))||10;
-if(![10,25,50].includes(queuePageSize))queuePageSize=10;
-const selectedJobs=new Set();let visibleQueueIds=[],queueBulkBusy=false;
-const selectedFiles=new Map();let organizeItems=[];
-let previewPath='',previewKind='',previewRequest=0,previewBusy=false;
-let fileView=localStorage.getItem('zedair-file-view')==='grid'?'grid':'list',fileOffset=0,fileEntries=[],fileTotal=0,fileRequest=0,loadedFilePath=null;
-let csrf = '', state = null, page = 'queue', filter = 'all', filePath = '', folderPath = '', folderTarget = '', cookieSlot = '', timer, toastTimer, busy = false;
-const bytes = n => { n=Number(n)||0; const units=['B','KiB','MiB','GiB','TiB']; let i=0; while(n>=1024&&i<4){n/=1024;i++;} return `${n.toFixed(i>1?1:0)} ${units[i]}`; };
-const eta = n => {
-  if(typeof n!=='number'||!Number.isFinite(n)||n<0)return '—';
-  const s=Math.ceil(n),d=Math.floor(s/86400),h=Math.floor(s%86400/3600),m=Math.floor(s%3600/60);
-  return d?`${d}d ${h}h`:h?`${h}h ${m}m`:m?`${m}m ${s%60}s`:`${s}s`;
-};
-function transferInfo(j){
-  if(j.transfer_state==='finishing')return 'Merging / finishing · ETA —';
-  if(j.transfer_state==='waiting')return 'Waiting for data · ETA —';
-  if(j.transfer_state==='connecting')return 'Connecting · ETA —';
-  const known=Number.isFinite(j.eta)&&j.eta>=0&&Number.isFinite(j.speed)&&j.speed>0;
-  return `${bytes(j.speed)}/s · ETA ${known?eta(j.eta)+' · current file':'—'}`;
-}
-const appDate = n => new Date(n*1000).toLocaleString(undefined,{timeZone:state?.settings?.timezone||'Asia/Kolkata'});
-const labels = {running:'Downloading',queued:'Queued',retry:'Retry waiting',blocked:'Waiting for Storage',paused:'Paused',done:'Finished',error:'Needs attention',cancelled:'Cancelled'};
-const symbols = {video:'↙',instagram:'▦',threads:'@'};
-const toastLabels={success:'Success',error:'Error',warning:'Warning',info:'Info'};
-let toastDialogs=[];
-function hideToast(){
-  const el=$('#toast');clearTimeout(toastTimer);
-  if(typeof el.hidePopover==='function'&&el.matches(':popover-open'))el.hidePopover();
-  el.hidden=true;
-}
-function raiseToast(){
-  const el=$('#toast');if(el.hidden)return;
-  toastDialogs=toastDialogs.filter(dialog=>dialog.open);
-  const parent=toastDialogs.at(-1)||document.body;
-  if(typeof el.hidePopover==='function'&&el.matches(':popover-open'))el.hidePopover();
-  if(el.parentElement!==parent)parent.appendChild(el);
-  if(typeof el.showPopover==='function')el.showPopover();
-  else el.removeAttribute('popover');
-}
-function toast(text,type='success'){
-  const el=$('#toast');type=Object.hasOwn(toastLabels,type)?type:'info';
-  el.dataset.type=type;el.setAttribute('role',type==='error'?'alert':'status');
-  el.setAttribute('aria-live',type==='error'?'assertive':'polite');
-  $('#toastLabel').textContent=toastLabels[type];$('#toastText').textContent=String(text??'');
-  el.hidden=false;raiseToast();clearTimeout(toastTimer);toastTimer=setTimeout(hideToast,7000);
-}
-$('#toastClose').onclick=hideToast;
-async function api(path, data, options={}){
-  // Bound read requests so a stalled connection cannot freeze startup/polling.
-  // Never retry mutations: a lost response does not mean the operation failed.
-  const controller=new AbortController(),read=data===undefined;
-  const relay=()=>controller.abort(options.signal?.reason);
-  if(options.signal?.aborted)relay();else options.signal?.addEventListener('abort',relay,{once:true});
-  const deadline=read?setTimeout(()=>controller.abort(),15000):null;
-  try{
-    const response=await fetch('/api/'+path,{signal:controller.signal,method:read?'GET':'POST',cache:'no-store',headers:read?{}:{'Content-Type':'application/json','X-Zedair-CSRF':csrf},body:read?undefined:JSON.stringify(data)});
-    let result;
-    try{result=await response.json();}catch(error){
-      if(controller.signal.aborted)throw error;
-      throw new Error(response.status===503?'Laptop is busy. Retrying shortly.':'Server returned an unreadable response (HTTP '+response.status+').');
-    }
-    if(!response.ok){if(response.status===401&&!path.startsWith('login')&&path!=='auth')await showAuth();throw new Error(result.error||'Request failed (HTTP '+response.status+').');}
-    return result;
-  }catch(error){
-    if(controller.signal.aborted&&!options.signal?.aborted)throw new Error('Laptop did not respond within 15 seconds. Check its network connection.');
-    throw error;
-  }finally{clearTimeout(deadline);options.signal?.removeEventListener('abort',relay);}
 
+const $ = (s, root = document) => root.querySelector(s);
+const $$ = (s, root = document) => [...root.querySelectorAll(s)];
+
+const state = {
+  authenticated: false,
+  setup: false,
+  csrf: '',
+  jobs: [],
+  torrents: [],
+  storage: { ready: true, free: 0, total: 0 },
+  settings: {},
+  settings_schema: {},
+  platforms: {},
+  cookie_status: {},
+  engine_versions: {},
+  speedtest: { status: 'idle', history: [] },
+  about: null,
+  tools: {},
+  version: '3.0.0',
+  uptime: 0,
+  session_days: 35,
+  threads_policy: {},
+  instagram_policy: {},
+  telegram_result: {},
+};
+
+let currentPage = 'queue';
+let settingsTab = 'general';
+let queueLane = 'base';
+let filter = 'all';
+let queuePage = 1;
+let queuePageSize = 20;
+const selectedJobs = new Set();
+
+let currentPlatform = 'instagram';
+let currentFolder = '';
+let fileView = localStorage.getItem('zdl_file_view') || 'grid';
+let filePage = 1;
+let filePageSize = 24;
+let fileSort = 'date-desc';
+let fileSearch = '';
+const selectedFiles = new Set();
+const fileHistory = [''];
+let fileHistoryPos = 0;
+let currentEntries = [];
+let previewList = [];
+let previewIndex = -1;
+
+let speedFilter = 'all';
+let speedPage = 1;
+const speedPageSize = 15;
+
+let darkMode = localStorage.getItem('zdl_theme') === 'dark';
+let settingsLoaded = false;
+let timezonesLoaded = false;
+let pollFails = 0;
+let toastTimer = null;
+let refreshTimer = null;
+let fastTimer = null;
+let lastFocusBeforeDialog = null;
+
+function E(s) {
+  return String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 }
-async function action(fn){ try{await fn();}catch(error){toast(error.message,'error');} }
-function openDialog(id){const dialog=$('#'+id);if(id==='downloadDialog'&&typeof setDownloadStep==='function')setDownloadStep(0);for(const form of $$('form',dialog))form.noValidate=true; if(!dialog.open)dialog.showModal();toastDialogs=toastDialogs.filter(d=>d!==dialog);toastDialogs.push(dialog);raiseToast();}
-function closeDialog(dialog){if(dialog.id==='previewDialog')clearPreview();dialog.close();raiseToast();}
-function uiMessage(text,{title='Confirm',accept='Confirm',input=false,danger=false,value='',allowEmpty=false}={}){
-  if($('#messageDialog').open)return Promise.resolve(input?null:false);
-  $('#messageTitle').textContent=title;$('#messageText').textContent=text;$('#messageAccept').textContent=accept;
-  $('#messageAccept').classList.toggle('danger',danger);$('#messageInputLabel').hidden=!input;$('#messageInput').value=value;
-  return new Promise(resolve=>{const dialog=$('#messageDialog');let result=input?null:false;
-    $('#messageForm').onsubmit=event=>{event.preventDefault();if(input&&!allowEmpty&&!$('#messageInput').value.trim()){toast('Enter a folder name.','warning');$('#messageInput').focus();return;}result=input?$('#messageInput').value.trim():true;dialog.close();};
-    $('#messageCancel').onclick=()=>dialog.close();dialog.addEventListener('close',()=>resolve(result),{once:true});
-    openDialog('messageDialog');(input?$('#messageInput'):$('#messageCancel')).focus();
+
+function bytes(n) {
+  let v = Number(n) || 0;
+  const units = ['B', 'KiB', 'MiB', 'GiB', 'TiB'];
+  let i = 0;
+  while (v >= 1024 && i < units.length - 1) { v /= 1024; i++; }
+  return `${i === 0 ? Math.round(v) : v.toFixed(1)} ${units[i]}`;
+}
+
+function rate(bps) {
+  const v = Number(bps) || 0;
+  return v > 0 ? `${bytes(v)}/s` : '0 B/s';
+}
+
+function eta(seconds) {
+  if (seconds === null || seconds === undefined || !Number.isFinite(seconds) || seconds < 0) return '—';
+  const s = Math.floor(seconds);
+  if (s >= 86400) {
+    const d = Math.floor(s / 86400), h = Math.floor((s % 86400) / 3600);
+    return `${d}d ${h}h`;
+  }
+  if (s >= 3600) {
+    const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60);
+    return `${h}h ${m}m`;
+  }
+  if (s >= 60) {
+    const m = Math.floor(s / 60), r = s % 60;
+    return `${m}m ${r}s`;
+  }
+  return `${s}s`;
+}
+
+function appTz() {
+  return state.settings?.timezone || 'Asia/Kolkata';
+}
+
+function appDate(ts) {
+  if (!ts) return '—';
+  try {
+    return new Date(Number(ts) * 1000).toLocaleString(undefined, {
+      timeZone: appTz(), year: '2-digit', month: 'short', day: '2-digit', hour: '2-digit', minute: '2-digit',
+    });
+  } catch {
+    return new Date(Number(ts) * 1000).toLocaleString();
+  }
+}
+
+function appDateShort(ts) {
+  if (!ts) return '—';
+  try {
+    const d = new Date(Number(ts) * 1000);
+    const parts = new Intl.DateTimeFormat('en-GB', {
+      timeZone: appTz(), day: '2-digit', month: 'short', year: '2-digit',
+    }).formatToParts(d);
+    const map = Object.fromEntries(parts.map(p => [p.type, p.value]));
+    return `${map.day} ${map.month} ${map.year}`;
+  } catch {
+    return '—';
+  }
+}
+
+function svgIcon(name, size = 16) {
+  const paths = {
+    queue: '<path d="M4 6h16M4 12h16M4 18h10"></path>',
+    torrents: '<path d="M12 3v12m0 0l-4-4m4 4l4-4M4 17v2a2 2 0 002 2h12a2 2 0 002-2v-2"></path>',
+    files: '<path d="M3 7a2 2 0 012-2h4l2 2h8a2 2 0 012 2v8a2 2 0 01-2 2H5a2 2 0 01-2-2V7z"></path>',
+    speed: '<path d="M12 14l4-4M3.34 17A9 9 0 1120.66 17"></path><circle cx="12" cy="14" r="1.5"></circle>',
+    tools: '<path d="M14.7 6.3a1 1 0 000 1.4l1.6 1.6a1 1 0 001.4 0l3.77-3.77a6 6 0 01-7.94 7.94l-6.91 6.91a2.12 2.12 0 01-3-3l6.91-6.91a6 6 0 017.94-7.94l-3.76 3.76z"></path>',
+    settings: '<circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 01-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83-2.83l.06-.06a1.65 1.65 0 00.33-1.82 1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 012.83-2.83l.06.06a1.65 1.65 0 001.82.33H9a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 2.83l-.06.06a1.65 1.65 0 00-.33 1.82V9c.26.6.77 1 1.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z"></path>',
+    folder: '<path d="M3 7a2 2 0 012-2h4l2 2h8a2 2 0 012 2v8a2 2 0 01-2 2H5a2 2 0 01-2-2V7z"></path>',
+    file: '<path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline>',
+    video: '<rect x="2" y="5" width="15" height="14" rx="2"></rect><polygon points="23 7 17 12 23 17 23 7"></polygon>',
+    image: '<rect x="3" y="3" width="18" height="18" rx="2"></rect><circle cx="8.5" cy="8.5" r="1.5"></circle><polyline points="21 15 16 10 5 21"></polyline>',
+    left: '<polyline points="15 18 9 12 15 6"></polyline>',
+    right: '<polyline points="9 18 15 12 9 6"></polyline>',
+    up: '<polyline points="18 15 12 9 6 15"></polyline>',
+    refresh: '<polyline points="23 4 23 10 17 10"></polyline><path d="M20.49 15a9 9 0 11-2.12-9.36L23 10"></path>',
+    moon: '<path d="M21 12.79A9 9 0 1111.21 3 7 7 0 0021 12.79z"></path>',
+    sun: '<circle cx="12" cy="12" r="5"></circle><path d="M12 1v2M12 21v2M4.22 4.22l1.42 1.42M18.36 18.36l1.42 1.42M1 12h2M21 12h2M4.22 19.78l1.42-1.42M18.36 5.64l1.42-1.42"></path>',
+    logout: '<path d="M9 21H5a2 2 0 01-2-2V5a2 2 0 012-2h4M16 17l5-5-5-5M21 12H9"></path>',
+    eye: '<path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle>',
+    info: '<circle cx="12" cy="12" r="10"></circle><line x1="12" y1="16" x2="12" y2="12"></line><line x1="12" y1="8" x2="12.01" y2="8"></line>',
+    warn: '<path d="M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z"></path><line x1="12" y1="9" x2="12" y2="13"></line><line x1="12" y1="17" x2="12.01" y2="17"></line>',
+  };
+  const body = paths[name] || paths.file;
+  return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${body}</svg>`;
+}
+
+function hydrateIcons() {
+  $$('[data-ico]').forEach(el => { el.innerHTML = svgIcon(el.dataset.ico, 17); });
+  $('#filesBack').innerHTML = svgIcon('left', 16);
+  $('#filesForward').innerHTML = svgIcon('right', 16);
+  $('#filesUp').innerHTML = svgIcon('up', 16);
+  $('#refreshFiles').innerHTML = svgIcon('refresh', 15);
+  $('#mobileLogoutBtn').innerHTML = svgIcon('logout', 16);
+  $('#toggleAuthPass').innerHTML = svgIcon('eye', 16);
+}
+
+function applyTheme(dark) {
+  darkMode = !!dark;
+  localStorage.setItem('zdl_theme', darkMode ? 'dark' : 'light');
+  document.body.classList.toggle('dark', darkMode);
+  $('#themeBtn').textContent = darkMode ? 'Light Mode' : 'Dark Mode';
+  $('#mobileThemeBtn').innerHTML = svgIcon(darkMode ? 'sun' : 'moon', 16);
+}
+
+function mountToastToTopLayer() {
+  const el = $('#toast');
+  if (!el) return;
+  const openDialogs = $$('dialog[open]');
+  const targetParent = openDialogs.length ? openDialogs.at(-1) : document.body;
+  if (el.parentElement !== targetParent) targetParent.appendChild(el);
+  if (typeof el.showPopover === 'function') {
+    try { el.showPopover(); } catch {}
+  }
+}
+
+function hideToast() {
+  const el = $('#toast');
+  if (!el) return;
+  clearTimeout(toastTimer);
+  if (typeof el.hidePopover === 'function') {
+    try { el.hidePopover(); } catch {}
+  }
+  el.hidden = true;
+}
+
+function toast(text, type = 'info') {
+  const el = $('#toast');
+  const labels = { success: 'Success', error: 'Error', warning: 'Warning', info: 'Info' };
+  el.dataset.type = type in labels ? type : 'info';
+  $('#toastLabel').textContent = labels[el.dataset.type];
+  $('#toastText').textContent = text;
+  el.hidden = false;
+  mountToastToTopLayer();
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => hideToast(), 5500);
+}
+
+$('#toastClose').onclick = () => hideToast();
+
+function openDialog(id) {
+  const dlg = typeof id === 'string' ? $('#' + id) : id;
+  if (!dlg) return;
+  if (!dlg.open) {
+    lastFocusBeforeDialog = document.activeElement;
+    dlg.showModal();
+  }
+  if (!$('#toast').hidden) mountToastToTopLayer();
+}
+
+function closeDialog(dlg) {
+  if (!dlg) return;
+  if (dlg.open) dlg.close();
+  if (!$('#toast').hidden) mountToastToTopLayer();
+  if (lastFocusBeforeDialog && typeof lastFocusBeforeDialog.focus === 'function') {
+    try { lastFocusBeforeDialog.focus(); } catch {}
+  }
+}
+
+document.addEventListener('click', e => {
+  const closeBtn = e.target.closest('[data-close]');
+  if (closeBtn) {
+    const dlg = closeBtn.closest('dialog');
+    if (dlg) closeDialog(dlg);
+    return;
+  }
+  if (e.target.tagName === 'DIALOG' && e.target.open) {
+    const box = e.target.querySelector('.dialog-box, .preview-shell');
+    if (box) {
+      const r = box.getBoundingClientRect();
+      if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) {
+        closeDialog(e.target);
+      }
+    }
+  }
+});
+
+function uiMessage(text, opts = {}) {
+  const dlg = $('#messageDialog');
+  const isPrompt = !!opts.prompt;
+  const danger = !!opts.danger;
+  $('#messageTitle').textContent = opts.title || (isPrompt ? 'Input Required' : danger ? 'Confirm Action' : 'Confirm');
+  $('#messageText').textContent = text;
+  const badge = $('#messageBadge');
+  badge.className = 'msg-badge ' + (danger ? 'danger' : 'info');
+  badge.innerHTML = svgIcon(danger ? 'warn' : 'info', 16);
+  const inputWrap = $('#messageInputWrap');
+  const input = $('#messageInput');
+  inputWrap.hidden = !isPrompt;
+  input.value = isPrompt ? (opts.defaultValue ?? '') : '';
+  input.placeholder = opts.placeholder || '';
+  const accept = $('#messageAccept');
+  accept.textContent = opts.accept || 'Confirm';
+  accept.className = danger ? 'danger' : 'primary';
+
+  return new Promise(resolve => {
+    let settled = false;
+    const finish = val => {
+      if (settled) return;
+      settled = true;
+      closeDialog(dlg);
+      resolve(val);
+    };
+    $('#messageCancel').onclick = () => finish(isPrompt ? null : false);
+    $('#messageForm').onsubmit = ev => {
+      ev.preventDefault();
+      finish(isPrompt ? input.value : true);
+    };
+    dlg.oncancel = ev => {
+      ev.preventDefault();
+      finish(isPrompt ? null : false);
+    };
+    openDialog(dlg);
+    setTimeout(() => (isPrompt ? input : accept).focus(), 20);
   });
 }
-function engineName(j){return j.engine==='rapidapi'?'RapidAPI engine':j.kind==='instagram'?'Instagram engine':j.kind==='threads'?'Threads engine':j.engine==='browser'?'Browser engine':j.engine==='page'?'Page engine':j.engine==='direct'?'HTTP file engine':j.engine==='gallery'?'Gallery engine':'Video engine';}
-function jobMatches(j,type){return type==='all'||type==='active'&&j.status==='running'||type==='waiting'&&['queued','blocked'].includes(j.status)&&!j.attempts||type==='retrying'&&(j.status==='retry'||['queued','blocked'].includes(j.status)&&j.attempts>0)||type==='paused'&&j.status==='paused'||type==='error'&&j.status==='error'||type==='done'&&['done','cancelled'].includes(j.status);}
-function empty(icon,title,message,button=''){return `<div class="empty"><div class="empty-icon">${icon}</div><h3>${E(title)}</h3><p>${E(message)}</p>${button}</div>`;}
-function button(symbol,title,attrs){return `<button class="icon-button" title="${E(title)}" aria-label="${E(title)}" ${attrs}>${symbol}</button>`;}
-function shortFolder(job){return ['Zedair',job.folder,job.subdir].filter(Boolean).join('/');}
-function parent(path){return path.split('/').slice(0,-1).join('/');}
-function join(...parts){return parts.filter(Boolean).join('/');}
-async function showAuth(){
-  clearTimeout(timer);
-  const auth=await api('auth'); csrf=auth.csrf;
-  $('#auth').hidden=auth.authenticated;
-  if(auth.authenticated){
-    $('#identity').textContent='Signed in as '+auth.username;
-    if(!await refresh()){throw new Error('Could not load download status. Retrying shortly.');}
-    $('#shell').hidden=false;$('#shell').inert=false;
-    clearTimeout(timer);timer=setTimeout(()=>refresh(true),4000);return;
+
+async function api(path, body = null, opts = {}) {
+  const headers = {};
+  const init = { method: body === null ? 'GET' : 'POST', headers, credentials: 'same-origin' };
+  if (body !== null) {
+    headers['Content-Type'] = 'application/json';
+    if (state.csrf) headers['X-Zedair-CSRF'] = state.csrf;
+    init.body = JSON.stringify(body);
   }
-  $('#shell').hidden=true;$('#shell').inert=true;
-  $('#setupLabel').hidden=!auth.setup; $('#authForm').dataset.setup=String(auth.setup);
-  $('#authTitle').textContent=auth.setup?'Make this desk yours.':'Welcome back.';
-  $('#authEyebrow').textContent=auth.setup?'FIRST-TIME SETUP':'PRIVATE ACCESS';
-  $('#authDescription').textContent=auth.setup?'Create an administrator account using your setup key.':'Sign in to your download desk.';
-  $('#authSubmit').textContent=auth.setup?'Create superuser ↗':'Open desk ↗';
-  $('#passwordHint').textContent=auth.setup?'Minimum 12 characters.':'Stay signed in for 35 days on this browser.';
-  $('#authForm [name=password]').minLength=auth.setup?12:1;
-  $('#authForm [name=password]').autocomplete=auth.setup?'new-password':'current-password';
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), opts.timeout || 15000);
+  init.signal = ctrl.signal;
+  let resp;
+  try {
+    resp = await fetch('/api/' + path.replace(/^\/+/, ''), init);
+  } catch (err) {
+    if (err.name === 'AbortError') throw new Error('Request timed out after 15 seconds');
+    throw err;
+  } finally {
+    clearTimeout(timer);
+  }
+  if (resp.status === 401 && path !== 'auth' && path !== 'login' && path !== 'setup') {
+    state.authenticated = false;
+    updateAuthScreen();
+  }
+  const text = await resp.text();
+  let data = {};
+  try { data = text ? JSON.parse(text) : {}; } catch { data = { error: text || `HTTP ${resp.status}` }; }
+  if (!resp.ok) throw new Error(data.error || `Request failed (${resp.status})`);
+  return data;
 }
-async function refresh(tick=false){
-  if(busy)return;busy=true;clearTimeout(timer);const generation=visibilityGeneration;
-  try{
-    if(tick&&!document.hidden&&page==='queue'&&state?.jobs.some(j=>j.status==='running')&&Date.now()-lastFullRefresh<4000){
-      const progress=await api('progress');
-      const old=state.jobs.filter(j=>j.status==='running').map(j=>j.id).sort().join(',');
-      if(progress.jobs.map(j=>j.id).sort().join(',')===old){for(const live of progress.jobs)Object.assign(state.jobs.find(j=>j.id===live.id),live);renderJobs(true);renderOverview();return true;}
+
+async function action(fn) {
+  try {
+    return await fn();
+  } catch (err) {
+    toast(err.message || 'Operation failed', 'error');
+    return null;
+  }
+}
+
+/* Reusable Custom UI Folder Autocomplete Dropdown */
+function attachFolderCombo(inputEl, menuEl, options = {}) {
+  if (!inputEl || !menuEl || inputEl.dataset.comboBound) return;
+  inputEl.dataset.comboBound = '1';
+  let timer = null;
+  let reqSeq = 0;
+  let activeIdx = -1;
+  let items = [];
+
+  function hideMenu() {
+    menuEl.hidden = true;
+    activeIdx = -1;
+  }
+
+  function renderMenu(paths, query) {
+    items = paths || [];
+    activeIdx = -1;
+    if (!items.length) {
+      const targetLabel = query.trim() || 'Auto platform folder';
+      menuEl.innerHTML = `<div class="folder-menu-empty">${E(query.trim() ? `New folder will be created: ${targetLabel}` : 'Type a folder name or leave blank for auto folder')}</div>`;
+      menuEl.hidden = false;
+      return;
     }
-    const initial=!state;state=await api('state');lastFullRefresh=Date.now();refreshFailures=0; $('#connection').textContent='● Connected';$('#connection').classList.remove('offline');
-    renderOverview(); if(initial&&page!=='queue')await setPage(page); if(page==='queue')renderJobs(); if(page==='torrents')renderTorrents(); if(page==='speed')renderSpeed(); if(page==='tools')renderProfileJobs(); if(page==='settings'&&settingsTab==='system'&&!document.hidden)await renderSystem();
-    return true;
-  }catch(error){if(document.hidden||generation!==visibilityGeneration)return false;if(++refreshFailures<2)return false;$('#connection').textContent='● Reconnecting';$('#connection').classList.add('offline');$('#connection').title=error.message;return false;}
-  finally{busy=false;if(!$('#shell').hidden)timer=setTimeout(()=>refresh(true),document.hidden?15000:page==='queue'&&state?.jobs.some(j=>j.status==='running')?1000:4000);}
+    const q = query.trim();
+    menuEl.innerHTML = items.map((p, idx) => {
+      const matchLen = q && p.toLowerCase().startsWith(q.toLowerCase()) ? q.length : 0;
+      const label = matchLen ? `<strong>${E(p.slice(0, matchLen))}</strong>${E(p.slice(matchLen))}` : E(p);
+      return `<button type="button" class="folder-opt" data-folder-idx="${idx}">${svgIcon('folder', 14)}<span>${label}</span></button>`;
+    }).join('');
+    menuEl.hidden = false;
+  }
+
+  async function queryFolders() {
+    const val = inputEl.value || '';
+    const seq = ++reqSeq;
+    try {
+      const res = await api('folder-suggestions?prefix=' + encodeURIComponent(val));
+      if (seq === reqSeq && document.activeElement === inputEl) renderMenu(res.paths || [], val);
+    } catch {
+      if (seq === reqSeq) hideMenu();
+    }
+  }
+
+  inputEl.addEventListener('focus', () => queryFolders());
+  inputEl.addEventListener('input', () => {
+    if (options.onInput) options.onInput(inputEl.value);
+    clearTimeout(timer);
+    timer = setTimeout(queryFolders, 150);
+  });
+  inputEl.addEventListener('keydown', e => {
+    if (menuEl.hidden || !items.length) return;
+    const btns = $$('.folder-opt', menuEl);
+    if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      activeIdx = (activeIdx + 1) % btns.length;
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      activeIdx = (activeIdx - 1 + btns.length) % btns.length;
+    } else if (e.key === 'Enter' && activeIdx >= 0) {
+      e.preventDefault();
+      inputEl.value = items[activeIdx];
+      inputEl.dispatchEvent(new Event('change', { bubbles: true }));
+      hideMenu();
+      return;
+    } else if (e.key === 'Escape') {
+      hideMenu();
+      return;
+    } else return;
+    btns.forEach((b, i) => b.classList.toggle('active', i === activeIdx));
+  });
+  menuEl.addEventListener('mousedown', e => {
+    const btn = e.target.closest('[data-folder-idx]');
+    if (!btn) return;
+    e.preventDefault();
+    const chosen = items[Number(btn.dataset.folderIdx)];
+    if (chosen !== undefined) {
+      inputEl.value = chosen;
+      inputEl.dispatchEvent(new Event('input', { bubbles: true }));
+      inputEl.dispatchEvent(new Event('change', { bubbles: true }));
+    }
+    hideMenu();
+  });
+  inputEl.addEventListener('blur', () => setTimeout(hideMenu, 140));
 }
-function renderOverview(){
-  const s=state, jobs=s.jobs;
-  $('#appVersion').textContent='v'+s.version;
-  renderTelegramStatus(s.telegram_result||{});
-  const running=jobs.filter(j=>j.status==='running'), torrents=s.torrents.filter(t=>t.status===4);const total=$('#aggregateSpeed');if(total){total.hidden=running.length+torrents.length<2;total.textContent='↓ '+bytes(running.reduce((n,j)=>n+(Number(j.speed)||0),0)+torrents.reduce((n,t)=>n+(Number(t.rateDownload)||0),0))+'/s total';}
-  $('#navCount').textContent=jobs.filter(j=>['queued','running','retry','blocked'].includes(j.status)).length;
-  $('#torrentCount').textContent=s.torrents.length;
-  $('#statActive').textContent=jobs.filter(j=>j.status==='running').length+s.torrents.filter(t=>[4,6].includes(t.status)).length;
-  $('#statQueued').textContent=jobs.filter(j=>['queued','retry','blocked'].includes(j.status)).length;
-  $('#statDone').textContent=jobs.filter(j=>j.status==='done').length;
-  $('#statFree').textContent=s.storage.total?bytes(s.storage.free):'Offline';
-  $('#storageCaption').textContent=s.storage.total?`free of ${bytes(s.storage.total)} · Zedair/`:'Storage not mounted';
-  $('#diskFill').style.width=s.storage.total?100*(1-s.storage.free/s.storage.total)+'%':'0%';
-  $('#storageAlert').hidden=s.storage.ready&&!s.settings.hold&&!s.queue_resource_notice;
-  $('#storageAlert').textContent=s.settings.hold?'Queue is held. Active transfers are stopping; resume when you are ready.':s.storage.reason||s.queue_resource_notice||'';
-  $('#holdBtn').textContent=s.settings.hold?'▶ Resume queue':'Ⅱ Hold queue';
+
+function showPage(page) {
+  currentPage = page;
+  $$('[data-page]').forEach(b => b.classList.toggle('selected', b.dataset.page === page));
+  $$('.workspace > .page').forEach(p => { p.hidden = p.id !== page + 'Page'; });
+  if (page === 'files') loadFiles();
+  if (page === 'speed') renderSpeed();
+  if (page === 'tools') renderTools();
+  if (page === 'settings') showSettingsTab(settingsTab);
 }
-function updateQueueSelection(){
-  const jobs=state.jobs.filter(j=>selectedJobs.has(j.id));
-  $('#queueSelectionCount').textContent=selectedJobs.size+' selected';
-  $('#clearQueueSelection').hidden=!selectedJobs.size;
-  $('#selectedQueueActions').hidden=selectedJobs.size<2;
-  const check=$('#selectQueuePage'),n=visibleQueueIds.filter(id=>selectedJobs.has(id)).length;
-  check.checked=!!n&&n===visibleQueueIds.length;check.indeterminate=n>0&&n<visibleQueueIds.length;check.disabled=!visibleQueueIds.length||queueBulkBusy;
-  const allowed={pause:['running','queued','retry','blocked'],start:['paused'],retry:['error','retry','cancelled'],first:['queued','retry','blocked','paused']};
-  for(const button of $$('[data-queue-bulk]'))button.disabled=queueBulkBusy||!jobs.some(j=>button.dataset.queueBulk==='remove'||allowed[button.dataset.queueBulk].includes(j.status));
-  for(const input of $$('[data-select-job]')){input.checked=selectedJobs.has(input.dataset.selectJob);input.disabled=queueBulkBusy;input.closest('.job').classList.toggle('queue-selected',input.checked);}
+
+function showSettingsTab(tab) {
+  settingsTab = tab;
+  $$('[data-settings-tab]').forEach(b => b.classList.toggle('selected', b.dataset.settingsTab === tab));
+  $$('[data-settings-panel]').forEach(p => { p.hidden = p.dataset.settingsPanel !== tab; });
+  if (tab === 'platforms') renderPlatform();
+  if (tab === 'engines' && typeof loadEnginesView === 'function') loadEnginesView();
+  if (tab === 'storage') renderStoragePanel();
+  if (tab === 'cleaner' && typeof renderCleaner === 'function') renderCleaner();
+  if (tab === 'backup' && typeof loadCloud === 'function') loadCloud();
+  if (tab === 'usage' && typeof loadUsage === 'function') loadUsage();
+  if (tab === 'system' && typeof renderSystemTab === 'function') renderSystemTab();
+  if (tab === 'activity' && typeof loadActivity === 'function') loadActivity(true);
+  if (tab === 'about') renderAbout();
+  if (tab === 'account') $('#accountSessionDays').textContent = state.session_days || 35;
 }
-$('#selectQueuePage').onchange=event=>{for(const id of visibleQueueIds)event.target.checked?selectedJobs.add(id):selectedJobs.delete(id);updateQueueSelection();};
-$('#clearQueueSelection').onclick=()=>{selectedJobs.clear();updateQueueSelection();};
-document.addEventListener('change',event=>{const id=event.target.dataset.selectJob;if(id){event.target.checked?selectedJobs.add(id):selectedJobs.delete(id);updateQueueSelection();}});
-async function selectedQueueAction(actionName){
-  if(queueBulkBusy||selectedJobs.size<2)return;
-  const ids=[...selectedJobs];
-  if(ids.length>500)throw Error('Select no more than 500 queue entries at a time.');
-  queueBulkBusy=true;updateQueueSelection();
-  try{
-    if(actionName==='remove'&&!await uiMessage(`Remove ${ids.length} selected queue entries? Active transfers will stop. Downloaded and partial files will stay.`,{title:'Delete selected entries',accept:'Delete entries',danger:true}))return;
-    const r=await api('jobs/selected',{ids,action:actionName,confirm:actionName==='remove'});
-    for(const id of ids)selectedJobs.delete(id);
-    toast(`${r.count} queue item(s) updated.`+(r.skipped?` ${r.skipped} skipped because their state changed or the action does not apply.`:'')+(r.held&&['start','retry'].includes(actionName)?' Queue is held; release Hold queue to start transfers.':''),r.skipped||r.held&&['start','retry'].includes(actionName)?'warning':'success');
+
+$$('[data-page]').forEach(btn => btn.onclick = () => showPage(btn.dataset.page));
+$$('[data-settings-tab]').forEach(btn => btn.onclick = () => showSettingsTab(btn.dataset.settingsTab));
+$$('[data-open]').forEach(btn => btn.onclick = () => openDialog(btn.dataset.open));
+
+function updateAuthScreen() {
+  const showAuth = !state.authenticated;
+  $('#auth').hidden = !showAuth;
+  $('#shell').inert = showAuth;
+  if (showAuth) {
+    $('#authHeading').textContent = state.setup ? 'Create Administrator Account' : 'Sign in to ZDL';
+    $('#authIntro').textContent = state.setup ? 'Set up initial administrator access using your host setup key.' : 'Self-hosted downloader and media workspace';
+    $('#setupKeyField').hidden = !state.setup;
+    $('#authSetupKey').required = !!state.setup;
+    $('#authPasswordHint').hidden = !state.setup;
+    $('#authPassword').autocomplete = state.setup ? 'new-password' : 'current-password';
+    $('#authSubmit').textContent = state.setup ? 'Create Account' : 'Sign In';
+  }
+}
+
+$('#toggleAuthPass').onclick = () => {
+  const inp = $('#authPassword');
+  inp.type = inp.type === 'password' ? 'text' : 'password';
+};
+
+$('#authForm').onsubmit = async ev => {
+  ev.preventDefault();
+  const fd = new FormData(ev.currentTarget);
+  const endpoint = state.setup ? 'setup' : 'login';
+  const payload = { username: String(fd.get('username') || '').trim(), password: String(fd.get('password') || '') };
+  if (state.setup) payload.setup_key = String(fd.get('setup_key') || '').trim();
+  const errEl = $('#authError');
+  errEl.hidden = true;
+  try {
+    const res = await api(endpoint, payload);
+    state.csrf = res.csrf || '';
+    state.authenticated = true;
+    state.setup = false;
+    ev.currentTarget.reset();
+    updateAuthScreen();
     await refresh();
-  }finally{queueBulkBusy=false;updateQueueSelection();}
-}
-function renderJobs(fast=false){
-  $('#pauseAll').hidden=!['all','active'].includes(filter);$('#pauseWaiting').hidden=filter!=='waiting';$('#pauseRetrying').hidden=filter!=='retrying';$('#clearTab').hidden=!['retrying','paused','error'].includes(filter);$('#clearHistory').hidden=filter!=='done';$('#clearWaiting').hidden=filter!=='waiting';$('#startAll').hidden=filter!=='paused';$('#retryAll').hidden=filter!=='error';
-  $$('[data-queue-lane]').forEach(b=>{const lane=b.dataset.queueLane,count=state.jobs.filter(j=>(j.queue_lane||'base')===lane&&!['done','cancelled'].includes(j.status)).length;b.innerHTML=({base:'General',instagram:'Instagram',threads:'Threads'}[lane])+(count?`<span class="tab-count">${count}</span>`:'');});
-  if(typeof renderQueuePolicies==='function')renderQueuePolicies();
-  if(fast){for(const j of state.jobs.filter(j=>j.status==='running')){const node=$('[data-progress-job="'+j.id+'"]');if(!node)continue;const percent=Math.max(0,Math.min(100,Number(j.progress)||0));$('.job-title',node).textContent=j.name;$('.engine-badge',node).textContent=engineName(j);$('.job-state span:last-child',node).textContent=j.profile_mode?'Working…':percent.toFixed(1)+'%';$('.progress i',node).style.width=percent+'%';$('.job-speed',node).textContent=j.profile_mode?`${j.items||0} files this job · ${j.profile_mode} · total unknown`:transferInfo(j);}return;}
-
-  const query=$('#searchJobs').value.trim().toLowerCase();
-  for(const b of $$('[data-filter]')){const count=state.jobs.filter(j=>((j.queue_lane||"base")===queueLane)&&jobMatches(j,b.dataset.filter)).length;const label={all:'All',active:'Active',waiting:'Waiting',retrying:'Retrying',paused:'Paused',error:'Attention',done:'Finished'}[b.dataset.filter];b.innerHTML=label+(count?`<span class="tab-count">${count}</span>`:'');}
-  const jobs=state.jobs.filter(j=>((j.queue_lane||"base")===queueLane)&&(!query||`${j.name} ${j.url} ${j.folder}`.toLowerCase().includes(query))&&jobMatches(j,filter));
-  const eligibleIds=new Set(jobs.map(j=>j.id));for(const id of selectedJobs)if(!eligibleIds.has(id))selectedJobs.delete(id);
-  if(!jobs.length){visibleQueueIds=[];updateQueueSelection();$('#queuePageLabel').textContent='0 of 0';$('#queuePrev').disabled=true;$('#queueNext').disabled=true;$('#jobs').innerHTML=empty('↙',state.jobs.length?'No matches here.':'No downloads yet.',state.jobs.length?'Try another filter or search.':'Add a link to start downloading.',state.jobs.length?'':'<button class="secondary" data-open="downloadDialog">＋ Add download</button>');return;}
-  if(queueOffset>=jobs.length)queueOffset=Math.max(0,Math.floor((jobs.length-1)/queuePageSize)*queuePageSize);
-  $('#queuePrev').disabled=queueOffset===0;$('#queueNext').disabled=queueOffset+queuePageSize>=jobs.length;$('#queuePageSize').value=queuePageSize;$('#queuePageLabel').textContent=`${queueOffset+1}–${Math.min(queueOffset+queuePageSize,jobs.length)} of ${jobs.length}`;
-  visibleQueueIds=jobs.slice(queueOffset,queueOffset+queuePageSize).map(j=>j.id);
-  const rowsHTML=jobs.slice(queueOffset,queueOffset+queuePageSize).map(j=>{
-    const active=['queued','running','retry','blocked'].includes(j.status);
-    const info=j.profile_mode?`${j.items||0} files this job · ${j.profile_mode} · ${j.status==='running'?'total unknown':labels[j.status]||j.status}`:j.status==='running'?transferInfo(j):j.status==='retry'?`Retry in ${eta(Math.max(1,j.next_try-Date.now()/1000))}`:j.status==='done'?(j.remote?'On '+j.remote+':':'On the Storage'):`Attempt ${j.attempts} · ${engineName(j)}`;
-    const percent=Math.max(0,Math.min(100,Number(j.progress)||0));
-    return `<article class="job" data-progress-job="${j.id}"><div class="queue-select-icon"><label class="queue-item-select"><input type="checkbox" data-select-job="${j.id}" aria-label="Select ${E(j.name)}"><span>Select</span></label><div class="source-icon ${E(j.kind)}"><img class="queue-favicon" src="/api/favicon?id=${j.id}" alt=""><span class="source-fallback" aria-hidden="true">${symbols[j.kind]||'↙'}</span></div></div><div class="job-info"><span class="job-title" title="${E(j.name)}">${E(j.name)}</span><div class="job-meta" title="${E(shortFolder(j))}">${E(shortFolder(j))}</div><span class="engine-badge">${E(engineName(j))}</span>${j.status==='error'?`<span class="attention-note">${E(j.detail)}</span>`:''}</div><div class="job-progress"><div class="job-state"><span class="pill ${E(j.status)}">${E(labels[j.status]||j.status)}</span><span>${j.status==='running'?(j.profile_mode?'Working…':percent.toFixed(1)+'%'):''}</span></div><div class="progress"><i style="width:${percent}%"></i></div><div class="job-speed">${E(info)}</div></div><div class="job-controls">${active?button('Ⅱ','Pause',`data-job="${j.id}" data-action="pause"`):j.status!=='done'?button('▶','Resume / retry',`data-job="${j.id}" data-action="retry"`):button('▤','Open destination',`data-job-folder="${E(join(j.folder,j.subdir))}"`)}${button('⋯','Details and log',`data-detail="${j.id}"`)}${button('×','Remove from queue',`data-job="${j.id}" data-action="remove"`)}</div></article>`;
-  }).join('');
-  reconcileJobs(rowsHTML);updateQueueSelection();
-}
-function renderTorrents(){
-  $('#torrentAlert').hidden=!state.torrent_error;$('#torrentAlert').textContent=state.torrent_error;
-  if(!state.torrents.length){$('#torrents').innerHTML=empty('⇄','No torrents yet.','Add a magnet link or upload a .torrent file. Files download directly into your chosen Storage folder.');return;}
-  const status=['Paused','Verify queued','Verifying','Queued','Downloading','Seed queued','Seeding'];
-  $('#torrents').innerHTML=state.torrents.map(t=>`<article class="job torrent-job">${[4,6].includes(t.status)?'<span class="torrent-active-dot" title="Active: downloading or seeding" aria-label="Active torrent"></span>':''}<div class="source-icon torrent">⇄</div><div class="torrent-info"><div class="job-title">${E(t.name)}</div><div class="job-meta">${bytes(t.totalSize)} <b>·</b> Peers ${t.peersConnected||0} · ↓ ${t.peersSendingToUs||0} · ↑ ${t.peersGettingFromUs||0} <b>·</b> Ratio ${Number(t.uploadRatio||0).toFixed(2)}</div>${t.errorString?`<p class="form-error">${E(t.errorString)}</p>`:''}</div><div class="job-progress"><div class="job-state"><span class="pill ${t.status===4?'running':''}">${E(status[t.status]||'Waiting')}</span><span>${(100*t.percentDone).toFixed(1)}%</span></div><div class="progress"><i style="width:${100*t.percentDone}%"></i></div><div class="job-speed">↓ ${bytes(t.rateDownload)}/s · ↑ ${bytes(t.rateUpload)}/s</div></div><div class="job-controls">${button(t.status===0?'▶':'Ⅱ',t.status===0?'Resume':'Pause',`data-torrent="${E(t.hashString)}" data-action="${t.status===0?'resume':'pause'}"`)}${button('▤','Select files',`data-torrent-files="${E(t.hashString)}"`)}${button('×','Remove torrent, keep files',`data-torrent="${E(t.hashString)}" data-action="remove"`)}</div></article>`).join('');
-}
-async function setPage(next){
-  page=next; for(const name of ['queue','torrents','files','tools','speed','settings'])$('#'+name+'Page').hidden=name!==next;
-  $$('[data-page]').forEach(b=>b.classList.toggle('active',b.dataset.page===next));
-  $('#pageCrumb').textContent=next==='queue'?'DOWNLOADS':next.toUpperCase();
-  if(!state)return;
-  if(next==='queue')renderJobs();if(next==='torrents')renderTorrents();if(next==='files')await loadFiles();if(next==='settings')renderSettings();if(next==='speed')renderSpeed();if(next==='tools'){renderTools();renderProfileJobs();}
-}
-let sizeSortPoll,fileLoadController,previewPoll,previewAttempts=0,fileHistory=[''],fileHistoryIndex=0,fileSearchTimer;
-function fileNavigate(path,history=true){if(history&&fileHistory[fileHistoryIndex]!==path){fileHistory.splice(fileHistoryIndex+1);fileHistory.push(path);fileHistoryIndex=fileHistory.length-1;}filePath=path;$('#fileSearch').value='';return loadFiles();}
-$('#filesBack').onclick=()=>action(()=>{if(fileHistoryIndex>0)return fileNavigate(fileHistory[--fileHistoryIndex],false);});
-$('#filesForward').onclick=()=>action(()=>{if(fileHistoryIndex+1<fileHistory.length)return fileNavigate(fileHistory[++fileHistoryIndex],false);});
-$('#fileSearch').oninput=()=>{clearTimeout(fileSearchTimer);fileSearchTimer=setTimeout(()=>{fileOffset=0;action(loadFiles);},250);};
-async function loadFiles(){
-  clearTimeout(previewPoll);clearTimeout(sizeSortPoll);previewAttempts=0;
-  if(fileLoadController)fileLoadController.abort();fileLoadController=new AbortController();
-  if(loadedFilePath!==filePath){fileOffset=0;loadedFilePath=filePath;selectedFiles.clear();}
-  const request=++fileRequest;
-  const bits=filePath?filePath.split('/'):[];$('#filePath').innerHTML=['<button class="text-button" data-file-folder="">Zedair</button>',...bits.map((n,i)=>`<span>/</span><button class="text-button" data-file-folder="${E(bits.slice(0,i+1).join('/'))}">${E(n)}</button>`)].join('');$('#filesUp').disabled=!filePath;$('#filesBack').disabled=fileHistoryIndex===0;$('#filesForward').disabled=fileHistoryIndex+1>=fileHistory.length;
-  try{const result=await api('folders?path='+encodeURIComponent(filePath)+'&search='+encodeURIComponent($('#fileSearch').value)+'&offset='+fileOffset+'&limit='+filePageSize+'&sort='+fileSort.split('-')[0]+'&order='+fileSort.split('-')[1],undefined,{signal:fileLoadController.signal});if(request!==fileRequest)return;
-    fileEntries=result.entries;fileTotal=result.total??result.entries.length;
-    if(!fileEntries.length&&fileOffset){fileOffset=Math.max(0,fileOffset-filePageSize);return loadFiles();}
-    for(const entry of fileEntries){const key=join(filePath,entry.name);if(selectedFiles.has(key)&&selectedFiles.get(key)!==entry.stamp)selectedFiles.delete(key);}
-    renderFiles();schedulePreviewPoll();
-    if(result.sizes_pending){$('#fileList').insertAdjacentHTML('afterbegin','<p class="hint">Scanning folder sizes…</p>');sizeSortPoll=setTimeout(()=>{if(page==='files'&&request===fileRequest)action(loadFiles);},2000);}
-    if(result.sizes_error)$('#fileList').insertAdjacentHTML('afterbegin',`<p class="form-error">${E(result.sizes_error)}</p>`);
-  }catch(error){if(request===fileRequest)$('#fileList').innerHTML=empty('!','Storage unavailable',error.message);}
-}
-function schedulePreviewPoll(){
-  clearTimeout(previewPoll);
-  if(page==='files'&&fileEntries.some(e=>e.thumbnail_state==='pending')&&previewAttempts<60)previewPoll=setTimeout(refreshFilePreviews,5000);
-}
-async function refreshFilePreviews(){
-  if(page!=='files')return;
-  if(document.hidden||$('dialog[open]')){schedulePreviewPoll();return;}
-  const request=fileRequest,path=filePath,names=fileEntries.filter(e=>e.thumbnail_state==='pending').map(e=>e.name);
-  if(!names.length)return;
-  previewAttempts++;
-  try{
-    const r=await api('thumbnails?path='+encodeURIComponent(path)+names.map(n=>'&name='+encodeURIComponent(n)).join(''));
-    if(request!==fileRequest||page!=='files')return;
-    for(const update of r.entries){
-      const entry=fileEntries.find(e=>e.name===update.name);if(!entry)continue;Object.assign(entry,update);
-      const tile=$$('[data-preview-file]',$('#fileList')).find(el=>el.dataset.previewFile===join(path,entry.name));
-      const box=tile?.querySelector(':scope > span');if(!box)continue;
-      if(entry.thumbnail){box.classList.remove('placeholder');box.innerHTML=`<img ${fileView==='list'?'class="row-thumbnail"':''} src="/api/thumbnail?path=${encodeURIComponent(join(path,entry.name))}&v=${encodeURIComponent(entry.thumbnail_version)}" loading="lazy" decoding="async" alt="${E(entry.name)}">`;}
-      else if(entry.thumbnail_state==='unavailable'){box.innerHTML='<small>Preview unavailable</small>';}
-    }
-  }catch(error){/* A temporary disconnect does not discard the visible folder. */}
-  if(request===fileRequest)schedulePreviewPoll();
-}
-function renderFiles(){
-  $('#fileSort').value=fileSort;$('#filePageSize').value=String(filePageSize);$('#deleteFolder').disabled=!filePath;
-  $('#fileList').classList.toggle('file-grid',fileView==='grid');
-  $$('[data-file-view]').forEach(b=>{b.classList.toggle('selected',b.dataset.fileView===fileView);b.setAttribute('aria-pressed',String(b.dataset.fileView===fileView));});
-  $('#filesCount').textContent=fileTotal+' items';$('#filesPrev').disabled=fileOffset===0;$('#filesNext').disabled=fileOffset+filePageSize>=fileTotal;
-  $('#filesPageLabel').textContent=fileTotal?`${fileOffset+1}–${Math.min(fileOffset+filePageSize,fileTotal)} of ${fileTotal}`:'No files';
-  $('#fileList').innerHTML=fileEntries.length?fileEntries.map(entry=>{
-    const path=join(filePath,entry.name),attrs=entry.directory?`data-file-folder="${E(path)}"`:`data-preview-file="${E(path)}" data-preview-kind="${E(entry.preview)}"`;
-    const icon=entry.thumbnail?`<img class="row-thumbnail" src="/api/thumbnail?path=${encodeURIComponent(path)}&v=${encodeURIComponent(entry.thumbnail_version||entry.stamp)}" loading="lazy" alt="">`:entry.directory?'▰':entry.preview==='video'?'<small title="Preview pending">…</small>':entry.preview==='image'?'▧':entry.preview==='audio'?'♫':'▤';
-    const selection=entry.directory?'':`<label class="file-select"><input type="checkbox" data-select-file="${E(path)}" data-stamp="${E(entry.stamp)}" aria-label="Select ${E(entry.name)}" ${selectedFiles.has(path)?'checked':''}></label>`;
-    const actions=entry.directory?`<div class="file-actions"><button class="secondary compact" data-rename-folder="${E(path)}" data-stamp="${E(entry.stamp)}">Rename</button></div>`:`<div class="file-actions">${entry.preview==='image'?`<button class="secondary compact" data-set-cover="${E(path)}" data-stamp="${E(entry.stamp)}">Set folder cover</button>`:''}<button class="secondary compact" data-rename-file="${E(path)}" data-stamp="${E(entry.stamp)}">Rename</button><a class="secondary compact" href="/api/file?path=${encodeURIComponent(path)}" download aria-label="Download ${E(entry.name)}">Download</a><button class="secondary compact danger" data-delete-file="${E(path)}" data-stamp="${E(entry.stamp)}" aria-label="Delete ${E(entry.name)}">Delete</button></div>`;
-    if(fileView==='grid'){
-      const media=entry.thumbnail?`<span class="file-thumb"><img src="/api/thumbnail?path=${encodeURIComponent(path)}&v=${encodeURIComponent(entry.thumbnail_version||entry.stamp)}" loading="lazy" decoding="async" alt="${E(entry.name)}"></span>`:entry.preview==='image'?`<span class="file-thumb"><span class="thumb-fallback">▧</span><img src="/api/preview?path=${encodeURIComponent(path)}" loading="lazy" decoding="async" alt="${E(entry.name)}"></span>`:`<span class="file-thumb placeholder"><span>${icon}</span><small>${entry.directory?'FOLDER':entry.preview==='video'?(entry.thumbnail_state==='unavailable'?'PREVIEW UNAVAILABLE':'CREATING PREVIEW…'):entry.preview==='audio'?'AUDIO':'FILE'}</small></span>`;
-      const tag=entry.directory||entry.preview?'button':'div';
-      return `<article class="file-card ${selectedFiles.has(path)?'is-selected':''}">${selection}<${tag} class="file-tile" ${tag==='button'?attrs:''}>${media}<strong>${E(entry.name)}</strong><small>${entry.directory?(entry.size_scanned?bytes(entry.size)+' in folder':'Open folder'):bytes(entry.size)}</small></${tag}>${actions}</article>`;
-    }
-    if(entry.directory)return `<div class="file-entry folder-entry"><button class="file-row" ${attrs}><span>${icon}</span><strong>${E(entry.name)}</strong><small>${entry.size_scanned?bytes(entry.size)+' · ':''}Open folder →</small></button>${actions}</div>`;
-    const tag=entry.preview?'button':'div';return `<div class="file-entry ${selectedFiles.has(path)?'is-selected':''}">${selection}<${tag} class="file-row" ${tag==='button'?attrs:''}><span>${icon}</span><strong>${E(entry.name)}${entry.preview?'<span class="file-preview-label"> · Preview</span>':''}</strong><small>${bytes(entry.size)}</small></${tag}>${actions}</div>`;
-  }).join(''):empty('▤','This folder is empty.','');
-  renderSelection();
-}
-$('#fileSort').value=fileSort;
-$('#fileSort').onchange=()=>{fileSort=$('#fileSort').value;localStorage.setItem('zedair-file-sort',fileSort);fileOffset=0;loadFiles();};
-$('#filePageSize').value=String(filePageSize);
-$('#filePageSize').onchange=()=>{filePageSize=Number($('#filePageSize').value);localStorage.setItem('zedair-page-size',String(filePageSize));fileOffset=0;loadFiles();};
-$('#filesPrev').onclick=()=>{fileOffset=Math.max(0,fileOffset-filePageSize);loadFiles();};
-$('#filesNext').onclick=()=>{fileOffset+=filePageSize;loadFiles();};
-document.addEventListener('error',event=>{if(event.target.matches?.('.file-thumb img'))event.target.remove();},true);
-async function loadFolders(){
-  $('#folderPath').textContent='Zedair/'+folderPath;$('#folderUp').disabled=!folderPath;
-  const result=await api('folders?path='+encodeURIComponent(folderPath)+'&sort=name&order=asc');
-  const dirs=result.entries.filter(e=>e.directory);
-  $('#folderList').innerHTML=dirs.length?dirs.map(e=>`<button class="file-row" data-folder="${E(join(folderPath,e.name))}"><span>▰</span><strong>${E(e.name)}</strong><small>→</small></button>`).join(''):empty('▤','No subfolders.','Use this folder, or create one below.');
-}
-const platformNames={youtube:'YouTube',facebook:'Facebook',reddit:'Reddit',instagram:'Instagram',x:'X / Twitter',threads:'Threads',other:'Other websites'};
-function selectSettingsTab(tab){
-  settingsTab=tab; if(tab==='cleaner')action(loadCleaner); if(tab==='system'){renderSystem();action(loadSchedules);}if(tab==='backup')action(loadCloud);if(tab==='activity')action(()=>loadActivity());if(tab==='engines'){action(()=>loadPackages());action(loadPlugins);}if(tab==='usage')action(loadUsage); $$('[data-settings-tab]').forEach(b=>b.classList.toggle('selected',b.dataset.settingsTab===tab));
-  $$('[data-settings-panel]').forEach(p=>p.hidden=p.dataset.settingsPanel!==tab);
-}
-function renderSettings(){
-  action(loadTimezone);if(timezoneLoaded)$('#globalTimezone').value=state.settings.timezone;
-  $$('.schedule-zone').forEach(el=>el.textContent='Time · '+state.settings.timezone);
-  $('#engineVersions').innerHTML=Object.entries(state.engine_versions||{}).map(([key,value])=>`<p><strong>${E(key)}</strong> · ${E(value)}</p>`).join('');
-  buildSettingControls();
-  Object.entries(state.settings).forEach(([k,v])=>{const field=$(`[name="${k}"]`,$('#settingsForm'));if(field&&!savingSettings.has(k)&&field!==document.activeElement){if(field.type==='checkbox')field.checked=Boolean(v);else if(field.type==='range')setRange(field,v);else field.value=v;}});
-  $('#telegramTokenStatus').textContent=state.settings.telegram_token_set?'Token saved · hidden':'No token saved';
-  if(document.activeElement!==$('#rapidApiProvider'))$('#rapidApiProvider').value=JSON.stringify(state.settings.instagram_rapidapi_provider||{},null,2);
-  const rapidCount=state.settings.instagram_rapidapi_key_count||0;
-  if($('#rapidApiSavedKeys'))$('#rapidApiSavedKeys').innerHTML=(state.settings.instagram_rapidapi_saved_keys||[]).map((k,i)=>`<span>Key ${i+1} <code>${E(k)}</code></span>`).join('')||'<span>No saved API keys</span>';
-  if($('#rapidApiKeyCount'))$('#rapidApiKeyCount').textContent=rapidCount?`${rapidCount} key(s) saved`:'No keys saved';
-  selectSettingsTab(settingsTab);renderPlatform();
-}
-function renderPlatform(){
-  const key=selectedPlatform,p=state.platforms[key],c=state.cookie_status[key];
-  $('#platformTabs').innerHTML=Object.entries(platformNames).map(([k,n])=>`<button class="${k===key?'selected':''}" data-platform="${k}">${n}</button>`).join('');
-  const check=(name,label)=>`<label class="check"><input type="checkbox" name="${name}" ${p[name]?'checked':''}>${label}</label>`;
-  const select=(name,label,choices)=>`<label>${label}<select name="${name}">${choices.map(([v,t])=>`<option value="${v}" ${p[name]===v?'selected':''}>${t}</option>`).join('')}</select></label>`;
-  let fields=check('enabled','Enable this platform')+`<label>Platform folder<input name="folder" value="${E(p.folder)}" placeholder="${key==='other'?'Automatic website domain':'Folder name'}" maxlength="150" ${key==='other'?'':'required'}><small>Default destination.</small></label>`;
-  if('quality' in p)fields+=select('quality','Default video quality',[['best','Best available'],['4320','Up to 8K'],['2160','Up to 4K'],['1080','Up to 1080p'],['720','Up to 720p'],['480','Up to 480p'],['audio','Audio only']]);
-  if('container' in p)fields+=select('container','Default video file format',[['auto','Automatic · any format'],['mp4','MP4 only']]);
-  if('subtitles' in p)fields+=check('subtitles','English / Malayalam subtitles');
-  if(key==='youtube')fields+=check('playlist','Include playlists by default')+`<label>Playlist item limit<input type="number" name="playlist_limit" min="1" max="500" value="${p.playlist_limit}" required></label>`;
-  if(key==='instagram')fields+=check('require_cookies','Require session cookies before downloading')+check('warn_images','Warn if original image resolution is unavailable')+`<label>Delay between requests (seconds)<input type="number" name="sleep_request" min="6" max="60" value="${p.sleep_request}" required></label>`;
-  if(key==='x')fields+=select('api','X video API',[['graphql','GraphQL (recommended)'],['legacy','Legacy'],['syndication','Syndication · public posts']])+`<p class="hint">Videos and GIFs only.</p>`;
-  const raw=key==='instagram'?['sessionid','csrftoken','ds_user_id']:key==='facebook'?['c_user','xs','datr','fr']:key==='x'?['auth_token','ct0']:[];
-  const manual=raw.length?`<form id="sessionForm" novalidate autocomplete="off"><h3>Paste session values</h3><p class="hint">From your browser’s cookies for ${key==='x'?'x.com':key==='facebook'?'facebook.com':'instagram.com'}. Values only. Replaces saved cookies.</p>${raw.map(n=>`<label>${n}${(key==='instagram'&&n!=='sessionid')||(key==='facebook'&&['datr','fr'].includes(n))?' (optional)':''}<input type="password" name="${n}" autocomplete="new-password" spellcheck="false" maxlength="8192" ${key==='x'||n==='sessionid'||['c_user','xs'].includes(n)?'required':''}></label>`).join('')}<button class="secondary" type="submit">Save private session</button></form>`:'';
-  $('#platformEditor').innerHTML=`<div class="platform-editor"><form id="platformForm" novalidate><h3>${platformNames[key]} defaults</h3>${fields}<button class="primary" type="submit">Save platform settings</button></form><div><h3>Website authentication</h3><div class="cookie-status"><strong>${c.usable?'Session stored':c.present?'Cookies need attention':'No session stored'}</strong><small>${c.present?`${c.count} cookies · ${c.expired} expired`:'Public downloads may work without cookies.'}${c.updated?' · Saved '+E(appDate(c.updated)):''} · Login not verified</small></div><div class="cookie-actions"><button class="secondary" data-cookie="${key}">${c.present?'Replace':'Import'} cookies.txt</button>${c.present?`<button class="secondary danger" data-cookie-delete="${key}">Remove session</button>`:''}</div>${manual}</div></div>`;
-}
-async function showDetail(id){
-  $('#detailDialog').classList.remove('torrent-detail');
-  const j=await api('job?id='+encodeURIComponent(id));$('#detailTitle').textContent=j.name;
-  $('#detailBody').innerHTML=`<p class="detail-label">SOURCE URL</p><p class="detail-value">${E(j.url)}</p>${j.filename?`<p class="detail-label">CUSTOM FILENAME</p><p class="detail-value">${E(j.filename)}</p>`:''}<p class="detail-label">DESTINATION</p><p class="detail-value">${E(shortFolder(j))}</p><p class="detail-label">ENGINE</p><p class="detail-value">${E(engineName(j))}</p><p class="detail-label">VIDEO OPTIONS</p><p class="detail-value">${E(j.quality==='best'?'Highest available':j.quality)} · ${j.kind==='video'&&!j.profile_mode&&j.quality!=='audio'?(j.container==='mp4'?'MP4 only':'Automatic format'):'Platform media format'}</p><p class="detail-label">STATUS</p><p class="detail-value">${E(labels[j.status])} · ${j.attempts} attempt(s)</p><p class="detail-value">${E(j.detail)}</p>${j.error_kind==='auth'?'<button class="secondary" data-open-platforms>Open platform settings</button>':''}<p class="detail-label">RECENT ENGINE OUTPUT</p><a class="secondary diagnostic-log-link" href="/api/job/log?id=${encodeURIComponent(j.id)}" download>Download diagnostic log</a><pre class="log">${E(j.log||j.last_error||j.detail||'No engine output yet.')}</pre><div class="dialog-footer"><button class="secondary" data-job="${j.id}" data-action="first">Move to front</button><button class="secondary danger" data-job="${j.id}" data-action="remove">Remove from queue</button>${['video','threads'].includes(j.kind)&&!j.profile_mode&&!['running','done'].includes(j.status)?`<button class="secondary" data-job="${j.id}" data-action="refresh">Refresh source &amp; resume</button>`:''}<button class="primary" data-job-folder="${E(join(j.folder,j.subdir))}">Open folder</button></div>`;
-  openDialog('detailDialog');
-}
-async function showTorrentFiles(id){
-  $('#detailDialog').classList.add('torrent-detail');
-  const torrent=await api('torrent?id='+encodeURIComponent(id));$('#detailTitle').textContent=torrent.name;
-  if(!torrent.files.length){$('#detailBody').innerHTML='<p class="hint">Start the torrent to fetch its file list.</p>';}
-  else{$('#detailBody').innerHTML=`<p class="hint">Unchecked files stop downloading; existing data stays.</p><form id="torrentFilesForm" novalidate data-id="${E(id)}"><div class="torrent-files">${torrent.files.map((f,i)=>`<label><input type="checkbox" name="file" value="${i}" ${torrent.fileStats?.[i]?.wanted!==false?'checked':''}><span class="torrent-file-info"><strong>${E(f.name)}</strong><small>${bytes(f.length)} · ${f.length?(100*f.bytesCompleted/f.length).toFixed(0):100}% downloaded</small></span></label>`).join('')}</div><div class="dialog-footer"><button type="button" class="secondary" data-torrent="${E(id)}" data-action="verify">Verify existing data</button><button class="primary" type="submit">Save file selection</button></div></form>`;}
-  if(torrent.folder!==undefined)$('#detailBody').insertAdjacentHTML('afterbegin',`<button class="secondary torrent-folder-link" type="button" data-job-folder="${E(torrent.folder)}">Open downloaded files folder ↗</button>`);
-  $('#detailBody').insertAdjacentHTML('afterbegin','<nav class="torrent-detail-tabs"><button type="button" class="secondary selected" data-torrent-tab="files">Files</button><button type="button" class="secondary" data-torrent-tab="trackers">Trackers &amp; peers</button></nav>');
-  appendTorrentTrackers(torrent,id);
-  $('.torrent-trackers').hidden=true;
-  openDialog('detailDialog');
-}
-$('#authForm').addEventListener('submit',async event=>{event.preventDefault();const form=event.target;const button=$('button[type=submit]',form);button.disabled=true;$('#authError').textContent='';try{const data=Object.fromEntries(new FormData(form));await api(form.dataset.setup==='true'?'setup':'login',data);form.reset();await showAuth();}catch(error){$('#authError').textContent=error.message;if($('#auth').hidden&&!state)startDesk();}finally{button.disabled=false;}});
-$('#downloadForm').addEventListener('submit',event=>{event.preventDefault();action(async()=>{const form=event.target,data=Object.fromEntries(new FormData(form));data.urls=cleanLinks(data.urls);data.filename=form.filename.value.trim();data.folder_selected=form.folder_selected.checked;data.browser_fallback=form.browser_fallback.checked;data.playlist=form.playlist.checked;data.subtitles=form.subtitles.checked;const result=await api('jobs',data);const lanes=new Set(data.urls.map(url=>{const name=suggestedPlatform(url).toLowerCase();return ['instagram','threads'].includes(name)?name:'base';}));queueLane=lanes.size===1?[...lanes][0]:'base';filter='all';queueOffset=0;selectedJobs.clear();$('#searchJobs').value='';$$('[data-queue-lane]').forEach(b=>{b.classList.toggle('selected',b.dataset.queueLane===queueLane);b.setAttribute('aria-pressed',String(b.dataset.queueLane===queueLane));});$$('[data-filter]').forEach(b=>b.classList.toggle('selected',b.dataset.filter==='all'));closeDialog($('#downloadDialog'));form.urls.value='';updateLinkCount();toast(`${result.ids.length} download(s) queued${result.skipped?`; ${result.skipped} duplicate(s) skipped`:''}.`);await refresh();});});
-let torrentBatchBusy=false;
-const torrentFileInput=$('#torrentForm [name=torrent]');
-torrentFileInput.onchange=()=>{
-  const count=torrentFileInput.files.length;
-  $('#torrentFileCount').textContent=count?count+' file'+(count===1?'':'s')+' selected (maximum 20)':'No files selected';
+  } catch (err) {
+    errEl.textContent = err.message;
+    errEl.hidden = false;
+  }
 };
-$('#torrentForm').addEventListener('submit',event=>{event.preventDefault();action(async()=>{
-  if(torrentBatchBusy)return;
-  const form=event.target,files=[...form.torrent.files],magnet=form.magnet.value.trim();
-  if(magnet&&files.length)throw Error('Choose torrent files or paste a magnet link, not both.');
-  if(!magnet&&!files.length)throw Error('Paste a magnet link or choose up to 20 .torrent files.');
-  if(files.length>20)throw Error('Select up to 20 torrent files at a time.');
-  const items=magnet?[{name:'Magnet link'}]:files,base={folder:form.folder.value,paused:form.paused.checked};
-  const controls=$$('input,textarea,[data-browse],button[type=submit]',form);
-  torrentBatchBusy=true;controls.forEach(el=>el.disabled=true);
-  $('#torrentBatchResults').innerHTML=items.map((item,i)=>`<div class="torrent-batch-row" id="torrent-batch-${i}"><strong>${E(item.name)}</strong><span>Waiting</span></div>`).join('');
-  let added=0,skipped=0,failed=0;
-  try{
-    for(let i=0;i<items.length;i++){
-      const row=$('#torrent-batch-'+i),status=$('span',row),data={...base};
-      try{
-        row.dataset.status='running';status.textContent='Adding '+(i+1)+' of '+items.length+'…';
-        if(magnet)data.magnet=magnet;
-        else{
-          const file=items[i];
-          if(!/\.torrent$/i.test(file.name)||!file.size||file.size>8*1024*1024)throw Error('Choose a .torrent file between 1 byte and 8 MiB.');
-          const array=new Uint8Array(await file.arrayBuffer());let binary='';
-          for(let n=0;n<array.length;n+=8192)binary+=String.fromCharCode(...array.subarray(n,n+8192));
-          data.metainfo=btoa(binary);
-        }
-        let result=await api('torrents',data);
-        if(result.status==='duplicate'){
-          if(result.can_fresh===false){
-            await uiMessage('This magnet already exists. Upload its .torrent file to download a fresh copy; the existing torrent is unchanged.',{title:'Torrent already exists',accept:'OK'});
-            skipped++;row.dataset.status='skipped';status.textContent='Skipped · upload the .torrent file for a fresh copy';continue;
-          }
-          status.textContent='Already exists · waiting for your decision';
-          const message='“'+result.name+'” already exists. Download a fresh copy into Zedair/'+result.folder+'? This stops and replaces the existing queue entry, then downloads again in the new folder. Files in Zedair/'+result.old_folder+' are kept untouched. Current file selections are retained.';
-          const confirmed=await uiMessage(message,{title:'Torrent already exists',accept:result.paused?'Create paused copy':'Download fresh copy'});
-          if(!confirmed){
-            try{await api('torrents/duplicate-dismiss',{token:result.token});}catch{}
-            skipped++;row.dataset.status='skipped';status.textContent='Skipped · existing torrent unchanged';continue;
-          }
-          status.textContent='Preparing fresh copy…';
-          result=await api('torrents/fresh-copy',{token:result.token,confirm:true,metainfo:data.metainfo});
-        }
-        if(result.status!=='added')throw Error('Torrent engine did not confirm this addition.');
-        added++;row.dataset.status='done';status.textContent=result.paused?'Added paused':'Added to download queue';
-        if(result.fresh)status.textContent+=' · fresh copy: Zedair/'+result.folder;
-      }catch(error){failed++;row.dataset.status='error';status.textContent='Failed: '+error.message;}
-    }
-    toast(added+' added · '+skipped+' skipped · '+failed+' failed',failed?(added?'warning':'error'):'success');
-    form.torrent.value='';form.magnet.value='';torrentFileInput.onchange();
-    await setPage('torrents');await refresh();
-  }finally{torrentBatchBusy=false;controls.forEach(el=>el.disabled=false);}
-});});
-async function saveConnectionSettings({telegramOnly=false}={}){
-  const form=$('#settingsForm'),data={},names=['telegram_bot_token','telegram_chat_id','telegram_admin_id'];
-  if(!telegramOnly)names.push('tracker_domains','instagram_rapidapi_keys');
-  for(const name of names)data[name]=form.elements[name].value;
-  await api('settings',data);
-  // A completed save must not erase edits made while its request was in flight.
-  if(form.elements.telegram_bot_token.value===data.telegram_bot_token)form.elements.telegram_bot_token.value='';
-  if(data.telegram_bot_token.trim())state.settings.telegram_token_set=true;
-  $('#telegramTokenStatus').textContent=state.settings.telegram_token_set?'Token saved · hidden':'No token saved';
-}
-$('#settingsForm').addEventListener('submit',event=>{event.preventDefault();action(async()=>{await saveConnectionSettings();toast('Connection settings saved.');await refresh();});});
-$('#saveRapidApiKeys')?.addEventListener('click',()=>action(async()=>{const value=$('#settingsForm').elements.instagram_rapidapi_keys.value;await api('settings',{instagram_rapidapi_keys:value});$('#settingsForm').elements.instagram_rapidapi_keys.value='';toast('RapidAPI keys saved.');await refresh();renderSettings();}));
-$('#passwordForm').addEventListener('submit',event=>{event.preventDefault();action(async()=>{await api('password',Object.fromEntries(new FormData(event.target)));event.target.reset();toast('Password changed. Sign in again on each device.');await showAuth();});});
-$('#folderCreate').addEventListener('submit',event=>{event.preventDefault();action(async()=>{const path=join(folderPath,event.target.elements.name.value.trim());await api('folders',{path});event.target.reset();folderPath=path;await loadFolders();});});
-$('#folderUp').onclick=()=>action(async()=>{folderPath=parent(folderPath);await loadFolders();});
-$('#chooseFolder').onclick=()=>{if(folderTarget==='downloadForm')folderEdited=true;if(folderTarget==='downloadForm')$('#downloadForm [name=folder_selected]').checked=true;$('#'+folderTarget+' [name=folder]').value=folderPath;closeDialog($('#folderDialog'));};
-$('#filesUp').onclick=()=>action(async()=>{await fileNavigate(parent(filePath));});
-$('#refreshFiles').onclick=()=>action(loadFiles);
-$('#newFileFolder').onclick=()=>action(async()=>{const name=await uiMessage('Create inside Zedair/'+filePath,{title:'New folder',accept:'Create folder',input:true});if(!name)return;await api('folders',{path:join(filePath,name.trim())});await loadFiles();});
-$('#holdBtn').onclick=()=>action(async()=>{await api('hold',{hold:!state.settings.hold});await refresh();});
-$('#unplugBtn').onclick=()=>action(async()=>{await api('hold',{hold:true});await refresh();toast('Queue held. Run the stop and unmount commands before unplugging.','warning');});
-$('#logoutBtn').onclick=()=>action(async()=>{await api('logout',{});await showAuth();});
-$('#themeBtn').onclick=()=>{document.body.classList.toggle('dark');localStorage.setItem('zedair-theme',document.body.classList.contains('dark')?'dark':'light');};
-if(localStorage.getItem('zedair-theme')==='dark')document.body.classList.add('dark');
-$('#searchJobs').addEventListener('input',()=>{selectedJobs.clear();queueOffset=0;renderJobs();});
-$('#clearHistory').onclick=()=>action(async()=>{if(!await uiMessage('Clear completed and cancelled jobs from history? Downloaded files will stay on the Storage.'))return;await api('history/clear',{lane:queueLane});await refresh();});
-$('#cookieFile').addEventListener('change',event=>action(async()=>{const file=event.target.files[0];if(!file)return;if(file.size>1024*1024)throw Error('Cookie file must be smaller than 1 MiB.');await api('cookies',{slot:cookieSlot,content:await file.text()});event.target.value='';await refresh();renderSettings();toast('Cookie file imported. It will be used by new download attempts.');}));
-document.addEventListener('click',event=>{
-  const el=event.target.closest('button');if(!el)return;
-  action(async()=>{
-    if(el.dataset.fileView){fileView=el.dataset.fileView;localStorage.setItem('zedair-file-view',fileView);renderFiles();}
-    if(el.dataset.toolPlatform){toolPlatform=el.dataset.toolPlatform;renderTools();}
-    if(el.hasAttribute('data-tool-cookies')){selectedPlatform=toolPlatform;settingsTab='platforms';await setPage('settings');}
-    if(el.dataset.profileRetry){const limit=Number($('#profile-limit-'+el.dataset.profileRetry).value);await api('profiles/retry',{id:el.dataset.profileRetry,scroll_limit:limit});await refresh();}
-    if(el.dataset.settingsTab)selectSettingsTab(el.dataset.settingsTab);
-    if(el.dataset.platform){selectedPlatform=el.dataset.platform;renderPlatform();}
-    if(el.hasAttribute('data-open-platforms')){closeDialog($('#detailDialog'));settingsTab='platforms';await setPage('settings');}
-    if(el.dataset.deleteFile){if(!await uiMessage('Permanently delete Zedair/'+el.dataset.deleteFile+' from the Storage? This cannot be undone.'))return;await api('file/delete',{path:el.dataset.deleteFile,stamp:el.dataset.stamp,confirm:true});selectedFiles.delete(el.dataset.deleteFile);await loadFiles();toast('File deleted.');}
-    if(el.dataset.renameFolder)openOrganize('rename',[{path:el.dataset.renameFolder,stamp:el.dataset.stamp,directory:true}]);
-    if(el.dataset.renameFile)openOrganize('rename',[{path:el.dataset.renameFile,stamp:el.dataset.stamp}]);
-    if(el.dataset.previewFile)showPreview(el.dataset.previewFile,el.dataset.previewKind);
-    if(el.dataset.speedReport)showSpeedReport(el.dataset.speedReport);
-    if(el.dataset.theme!==undefined)$('#themeBtn').click();
-    if(el.dataset.logout!==undefined)$('#logoutBtn').click();
-    if(el.dataset.close!==undefined)closeDialog(el.closest('dialog'));
-    if(el.dataset.open)openDialog(el.dataset.open);
-    if(el.dataset.page)await setPage(el.dataset.page);
-    if(el.dataset.queueBulk)await selectedQueueAction(el.dataset.queueBulk);
-    if(el.dataset.filter){selectedJobs.clear();queueOffset=0;filter=el.dataset.filter;$$('[data-filter]').forEach(b=>b.classList.toggle('selected',b===el));renderJobs();}
-    if(el.dataset.browse){folderTarget=el.dataset.browse;folderPath=$('#'+folderTarget+' [name=folder]').value.trim();try{await loadFolders();}catch(_){folderPath='';await loadFolders();}openDialog('folderDialog');}
-    if(el.dataset.folder!==undefined){folderPath=el.dataset.folder;await loadFolders();}
-    if(el.dataset.fileFolder!==undefined){await fileNavigate(el.dataset.fileFolder);}
-    if(el.dataset.jobFolder!==undefined){$$('dialog[open]').forEach(closeDialog);filePath=el.dataset.jobFolder;await setPage('files');}
-    if(el.dataset.detail)await showDetail(el.dataset.detail);
-    if(el.dataset.job){if(el.dataset.action==='remove'&&!await uiMessage('Remove this item from the queue? Its transfer will stop. Downloaded files stay on the Storage.',{title:'Remove download',accept:'Remove',danger:true}))return;await api('job/action',{id:el.dataset.job,action:el.dataset.action});if($('#detailDialog').open)closeDialog($('#detailDialog'));await refresh();}
-    if(el.id==='removeCompletedTorrents'){
-      if(!await uiMessage('Remove completed, stopped torrents? Active torrents and downloaded files stay.',{title:'Remove completed torrents',accept:'Remove entries'}))return;
-      el.disabled=true;el.textContent='Removing…';
-      try{const result=await api('torrents/remove-completed',{confirm:true});toast(result.removed?`Removed ${result.removed} completed torrent entries. Files kept.`:'No eligible completed torrents to remove.');await refresh();}
-      finally{el.disabled=false;el.textContent='Remove completed';}
-    }
-    if(el.dataset.torrent){if(el.dataset.action==='remove'&&!await uiMessage('Remove this torrent from the queue? Downloaded files will stay on the Storage.'))return;await api('torrent/action',{id:el.dataset.torrent,action:el.dataset.action});toast('Torrent updated.');await refresh();}
-    if(el.dataset.torrentFiles)await showTorrentFiles(el.dataset.torrentFiles);
-    if(el.dataset.cookie){cookieSlot=el.dataset.cookie;$('#cookieFile').click();}
-    if(el.dataset.cookieDelete){if(!await uiMessage('Remove the saved '+platformNames[el.dataset.cookieDelete]+' session from this laptop?'))return;await api('cookies',{slot:el.dataset.cookieDelete,delete:true});await refresh();renderSettings();toast('Cookie file deleted.');}
+
+async function logout() {
+  await action(async () => {
+    await api('logout', {});
+    state.authenticated = false;
+    updateAuthScreen();
   });
-});
-document.addEventListener('submit',event=>{if(event.target.id==='torrentFilesForm'){event.preventDefault();action(async()=>{const wanted=$$('input:checked',event.target).map(i=>Number(i.value));await api('torrent/action',{id:event.target.dataset.id,action:'files',wanted});closeDialog($('#detailDialog'));toast('File selection saved.');});}});
-document.addEventListener('visibilitychange',()=>{visibilityGeneration++;clearTimeout(timer);if(!document.hidden&&!$('#shell').hidden){refreshFailures=0;setTimeout(()=>refresh(),350);}});
-let startupRetry=null,startupFailures=0;
-async function startDesk(){
-  clearTimeout(startupRetry);
-  try{await showAuth();startupFailures=0;}
-  catch(error){
-    toast('Cannot load Zedair: '+error.message,'error');
-    startupRetry=setTimeout(startDesk,Math.min(30000,5000*++startupFailures));
-  }
 }
-startDesk();
 
-document.addEventListener('submit',event=>{
-  if(event.target.id==='platformForm'){
-    event.preventDefault();action(async()=>{const form=event.target,p=state.platforms[selectedPlatform],values={};for(const [key,value] of Object.entries(p)){const input=form.elements.namedItem(key);if(!input){values[key]=value;continue;}values[key]=typeof value==='boolean'?input.checked:typeof value==='number'?Number(input.value):input.value;}await api('platforms',{platform:selectedPlatform,values});await refresh();renderPlatform();toast('Platform defaults saved.');});
-  }
-  if(event.target.id==='sessionForm'){
-    event.preventDefault();action(async()=>{const form=event.target;await api('cookies',{slot:selectedPlatform,fields:Object.fromEntries(new FormData(form))});form.reset();await refresh();renderPlatform();toast('Private session saved. Retry the affected download when ready.');});
-  }
+$('#logoutBtn').onclick = logout;
+$('#mobileLogoutBtn').onclick = logout;
+$('#accountLogoutBtn').onclick = logout;
+$('#themeBtn').onclick = () => applyTheme(!darkMode);
+$('#mobileThemeBtn').onclick = () => applyTheme(!darkMode);
+$$('[data-theme]').forEach(b => b.onclick = () => applyTheme(!darkMode));
+
+$('#holdToggle').onclick = () => action(async () => {
+  const next = !state.settings?.hold;
+  await api('hold', { hold: next });
+  toast(next ? 'Queue held. New items stay paused.' : 'Queue resumed.', 'info');
+  await refresh();
 });
 
-
-function renderSpeed(){
-  const s=state.speedtest,active=s.status==='running';
-  const display=s.status==='idle'?s.history.find(r=>r.engine==='ookla'&&r.status==='done')||s:s;
-  $('#speedDown').textContent=display.download_mbps??'—';$('#speedUp').textContent=display.upload_mbps??'—';$('#speedLatency').textContent=display.latency_ms??'—';$('#speedJitter').textContent=display.jitter_ms??'—';
-  $('#speedLive').textContent=active?(s.live_mbps??'—'):(display.download_mbps??'—');
-  const phase={starting:'Connecting',latency:'Ping',download:'Download',upload:'Upload',done:'Complete',error:'Failed',cancelled:'Cancelled',idle:'Ready'};
-  $('#speedPhase').textContent=s.status==='idle'&&display!==s?'Last result':phase[s.phase]||'Ready';$('#speedStatus').textContent=s.status==='idle'&&display!==s?'Last completed test · '+appDate(display.finished):s.detail;
-  $('#speedProgress').style.width=(active?s.progress||0:s.status==='done'?100:0)+'%';$('#speedTrack').setAttribute('aria-valuenow',String(active?s.progress||0:s.status==='done'?100:0));
-  $('#startSpeed').disabled=active||!s.installed;$('#startSpeed').textContent=active?'Testing…':'Start test';$('#cancelSpeed').hidden=!active;
-  $('#speedSetup').hidden=s.installed;$('#speedAgreement').hidden=s.consent||!s.installed;
-  $('#speedServer').textContent=display.server?[display.server,display.location,display.isp].filter(Boolean).join(' · '):'Nearby server selected automatically';
-  const transfers=state.jobs.some(j=>j.status==='running')||state.torrents.some(t=>[4,6].includes(t.status));
-  $('#speedWarning').hidden=!transfers;$('#speedWarning').textContent='Transfers are active on the laptop. Hold the queue and wait for them to stop before testing.';
-  const value=v=>v===undefined||v===null?'—':E(v);
-  $('#speedHistory').innerHTML=s.history.length?`<div class="table-scroll"><table><thead><tr><th>Time</th><th>Download</th><th>Upload</th><th>Ping</th><th>Status / method</th><th>Report</th></tr></thead><tbody>${s.history.map(r=>`<tr><td>${E(appDate(r.finished))}</td><td>${value(r.download_mbps)} Mbps</td><td>${value(r.upload_mbps)} Mbps</td><td>${value(r.latency_ms)} ms</td><td>${r.engine==='legacy-http'?'<span class="legacy-label">Legacy estimate · unreliable</span>':E(r.status==='done'?'Completed · Ookla':r.status)}</td><td><button class="secondary compact" data-speed-report="${E(r.id)}">View</button></td></tr>`).join('')}</tbody></table></div>`:'<p class="hint">No speed tests.</p>';
-}
-function showSpeedReport(id){
-  const r=state.speedtest.history.find(x=>x.id===id);if(!r)return;
-  $('#detailTitle').textContent='Speed test report';
-  const metric=(label,value,unit)=>`<div><span>${label}</span><strong>${value??'—'} <small>${unit}</small></strong></div>`;
-  $('#detailBody').innerHTML=`<p class="detail-value">${E(appDate(r.finished))} · ${E(r.status||'done')}</p>${r.engine==='legacy-http'?'<p class="notice">Legacy test · excluded from current results.</p>':''}<div class="speed-report-grid">${metric('Download',E(r.download_mbps??'—'),'Mbps')}${metric('Upload',E(r.upload_mbps??'—'),'Mbps')}${metric('Ping',E(r.latency_ms??'—'),'ms')}${metric('Jitter',E(r.jitter_ms??'—'),'ms')}</div><p class="detail-label">SERVER / NETWORK</p><p class="detail-value">${E([r.server,r.location,r.isp].filter(Boolean).join(' · ')||'Not recorded')}</p><p class="detail-label">TEST DETAILS</p><p class="detail-value">Duration: ${E(r.duration_seconds??'—')} s · Download data: ${bytes(r.download_bytes)} · Upload data: ${bytes(r.upload_bytes)}${r.packet_loss!==undefined?' · Packet loss: '+E(r.packet_loss)+'%':''}</p><p class="hint">${E(r.detail||'')}</p>${r.result_url?`<a class="secondary" href="${E(r.result_url)}" target="_blank" rel="noopener noreferrer">Open Ookla result</a>`:''}`;
-  openDialog('detailDialog');
-}
-async function showPreview(path,kind){
-  clearPreview();previewPath=path;previewKind=kind;const request=++previewRequest;
-  if(!['image','video','audio'].includes(kind))return;
-  $('#previewTitle').textContent=path.split('/').pop();$('#previewError').hidden=true;
-  const url='/api/preview?path='+encodeURIComponent(path);
-  $('#previewDownload').href='/api/file?path='+encodeURIComponent(path);
-  $('#previewBody').innerHTML='<div class="preview-stage"></div>';
-  const element=document.createElement(kind==='image'?'img':kind);element.src=url;
-  if(kind==='image')element.alt=path.split('/').pop();else{element.controls=true;element.preload='metadata';element.setAttribute('playsinline','');}
-  element.addEventListener(kind==='image'?'load':'loadedmetadata',fitPreview,{once:true});
-  element.addEventListener('error',()=>$('#previewError').hidden=false,{once:true});
-  $('.preview-stage').appendChild(element);openDialog('previewDialog');fitPreview();
-  $('#previewPrev').disabled=true;$('#previewNext').disabled=true;
-  try{const adjacent=await adjacentPreview(path,0);if(request!==previewRequest)return;$('#previewPrev').disabled=!adjacent.previous;$('#previewNext').disabled=!adjacent.next;}catch(error){toast(error.message,'error');}
-}
-function clearPreview(){const media=$('video,audio',$('#previewBody'));if(media){media.pause();media.removeAttribute('src');media.load();}$('#previewBody').replaceChildren();}
-$('#previewDialog').addEventListener('close',()=>{previewRequest++;clearPreview();});
-$('#startSpeed').onclick=()=>action(async()=>{if(!state.speedtest.consent&&!$('#acceptSpeedTerms').checked)throw Error('Review and accept the Ookla agreement before starting.');await api('speedtest',{action:'start',accept_terms:$('#acceptSpeedTerms').checked});await refresh();});
-$('#cancelSpeed').onclick=()=>action(async()=>{await api('speedtest',{action:'cancel'});await refresh();});
-
-function renderTools(){
-  const facebook=toolPlatform==='facebook';
-  $$('[data-tool-platform]').forEach(b=>b.classList.toggle('selected',b.dataset.toolPlatform===toolPlatform));
-  $('#profileToolTitle').textContent=facebook?'Facebook profile · experimental':'Instagram profile';
-  $('#profileToolHint').textContent=facebook?'Available profile media.':'Posts, reels and carousels.';
-  $('#profileTarget').placeholder=facebook?'Username, numeric ID or Facebook profile URL':'@username or Instagram profile URL';
-  const chosen=$('#profileForm [name=folder]').value.trim();$('#profileDestination').textContent='Saves to Zedair/'+(chosen||((facebook?'Facebook':'Instagram')+'/<username>'));
-  $('#imagesOnlyField').hidden=facebook;$('#avatarMode').hidden=facebook;if(facebook&&['avatar','images'].includes($('#profileForm [name=mode]:checked').value))$('#profileForm [value=everything]').checked=true;
-  $('#facebookScrollField').hidden=!facebook;$('#facebookInstall').hidden=!facebook||state.tools?.facebook_browser;
-  $('#startProfile').disabled=facebook&&!state.tools?.facebook_browser;
-  const session=state.cookie_status[toolPlatform];$('#profileSessionNotice').hidden=session?.usable;
-  $('#profileSessionNotice').textContent='Add your '+(facebook?'Facebook':'Instagram')+' session in Settings before queuing a profile.';
-
-}
-function renderProfileJobs(){
-  const jobs=state.jobs.filter(j=>j.profile_mode);
-  $('#profileJobs').innerHTML=jobs.length?jobs.map(j=>{
-    const active=['queued','running','retry','blocked'].includes(j.status),facebook=j.cookie_profile==='facebook';
-    return `<article class="profile-job"><div><strong>${E(j.name)}</strong><span class="pill ${E(j.status)}">${E(labels[j.status]||j.status)}</span><p class="hint">${E(j.profile_mode)}${j.images_only?' · images only':''} · ${j.items||0} files saved</p><p class="job-meta">${E(shortFolder(j))}</p><p class="profile-job-detail">${E(j.detail)}${facebook?' · Facebook completeness is unverified.':''}</p></div><div class="profile-job-actions">${active?button('Ⅱ','Pause profile',`data-job="${j.id}" data-action="pause"`):!['done','cancelled'].includes(j.status)?facebook?`<label>Scroll limit<input id="profile-limit-${j.id}" type="number" min="10" max="10000" value="${j.scroll_limit}"></label><button class="secondary compact" data-profile-retry="${j.id}">Resume / retry</button>`:`<button class="secondary compact" data-job="${j.id}" data-action="retry">Resume / retry</button>`:''}${button('▤','Open profile folder',`data-job-folder="${E(join(j.folder,j.subdir))}"`)}${button('⋯','Profile details and log',`data-detail="${j.id}"`)}${button('×','Remove profile job',`data-job="${j.id}" data-action="remove"`)}</div></article>`;
-  }).join(''):empty('▦','No profile jobs yet.','Choose a profile and the media you want to collect.');
-}
-$('#profileForm').addEventListener('submit',event=>{event.preventDefault();action(async()=>{
-  const form=event.target,result=await api('profiles',{platform:toolPlatform,profile:form.profile.value,mode:form.mode.value,folder:form.folder.value,scroll_limit:Number(form.scroll_limit.value)});
-  toast('Profile queued → '+result.destination);await refresh();renderProfileJobs();
-});});
-
-let systemBusy=false;
-async function renderSystem(){
-  if(systemBusy)return;systemBusy=true;
-  try{
-    const data=await api('system');
-    const gauge=(title,pct,detail,critical=90)=>{const known=Number.isFinite(pct),value=known?Math.max(0,Math.min(100,pct)):0;return `<article class="usage-card"><div class="usage-ring" role="img" aria-label="${E(title)}: ${known?value.toFixed(1)+' percent':'unavailable'}" data-level="${known?(value>=critical?'critical':value>=Math.min(70,critical-10)?'warning':'normal'):'unknown'}" style="--usage:${value}%"><strong>${known?Math.round(value)+'<small>%</small>':'—'}</strong></div><h3>${E(title)}</h3><p>${E(detail)}</p></article>`;};
-    const size=d=>d?`${bytes(d.used)} / ${bytes(d.total)}`:'Unavailable';
-    $('#systemGauges').innerHTML=gauge('CPU',data.cpu_percent,data.cpu_percent===null?'Waiting for next sample':`${data.cores} logical cores · whole laptop`,state.settings.alert_cpu_percent)+gauge('RAM used',data.memory?.percent,data.memory?`${size(data.memory)} used\n${bytes(data.memory.available)} available (cache reclaimable)\n${bytes(data.memory.free)} free (unused)`:'Unavailable',state.settings.alert_ram_percent)+gauge('Swap',data.swap?.percent,data.swap?.total?size(data.swap):'No swap configured')+gauge('System disk',data.system_disk?.percent,size(data.system_disk),state.settings.alert_disk_percent)+gauge('External Storage',data.ssd?.percent,data.ssd?size(data.ssd):'Storage unavailable');
-    $('#systemDetails').innerHTML=`<div><span>Uptime</span><strong>${data.uptime_seconds===null?'Unavailable':Math.floor(data.uptime_seconds/86400)+'d '+Math.floor(data.uptime_seconds%86400/3600)+'h '+Math.floor(data.uptime_seconds%3600/60)+'m'}</strong></div><div><span>Load average · 1 / 5 / 15 min</span><strong>${data.load?.map(x=>x.toFixed(2)).join(' / ')||'Unavailable'}</strong></div><div><span>CPU temperature</span><strong>${data.temperature_c===null?'Sensor unavailable':data.temperature_c.toFixed(1)+' °C'}</strong></div><div><span>RAM available · includes reclaimable cache</span><strong>${data.memory?bytes(data.memory.available):'Unavailable'}</strong></div><div><span>RAM free · completely unused</span><strong>${Number.isFinite(data.memory?.free)?bytes(data.memory.free):'Unavailable'}</strong></div><div><span>RAM buffers/cache</span><strong>${Number.isFinite(data.memory?.buffers_cache)?bytes(data.memory.buffers_cache):'Unavailable'}</strong></div><p class="memory-explanation">Available includes reclaimable cache; Free is unused RAM.</p>`;
-    if($('#showProcesses').checked)await loadProcesses();
-    $('#systemUpdated').textContent='Updated '+appDate(data.sampled_at);$('#systemError').hidden=true;
-  }catch(error){$('#systemError').textContent='Unable to read laptop usage: '+error.message;$('#systemError').hidden=false;$('#systemUpdated').textContent='Readings may be stale';}
-  finally{systemBusy=false;}
+function setConnectionStatus(ok) {
+  const badge = $('#connection');
+  if (!badge) return;
+  badge.classList.toggle('offline', !ok);
+  badge.textContent = ok ? 'Connected' : 'Reconnecting…';
 }
 
-async function adjacentPreview(path,direction){return api('folders?path='+encodeURIComponent(parent(path))+'&sort='+fileSort.split('-')[0]+'&order='+fileSort.split('-')[1]+'&adjacent='+encodeURIComponent(path.split('/').pop())+'&direction='+direction);}
-async function stepPreview(direction){if(previewBusy)return;previewBusy=true;try{const path=previewPath;const result=await adjacentPreview(path,direction);if(path!==previewPath||!$('#previewDialog').open)return;if(result.entry)await showPreview(join(parent(path),result.entry.name),result.entry.preview);}catch(error){toast(error.message,'error');}finally{previewBusy=false;}}
-$('#previewPrev').onclick=()=>stepPreview(-1);$('#previewNext').onclick=()=>stepPreview(1);
-document.addEventListener('keydown',event=>{if(!$('#previewDialog').open||!['ArrowLeft','ArrowRight'].includes(event.key)||event.target.matches('input,textarea,select'))return;event.preventDefault();stepPreview(event.key==='ArrowLeft'?-1:1);});
+function renderOverview() {
+  const s = state.storage || {};
+  $('#storageSummary').textContent = s.ready ? `External Storage: ${bytes(s.free)} free` : `External Storage: unavailable`;
+  $('#storageBanner').hidden = !!s.ready;
+  if (!s.ready) $('#storageBanner').textContent = s.reason || 'External Storage is not ready.';
 
-function renderSelection(){
-  $('#deleteSelected').disabled=!selectedFiles.size;
-  const count=selectedFiles.size;$('#selectionCount').textContent=count+' selected';
-  for(const id of ['moveSelected','copySelected','clearSelection'])$('#'+id).disabled=!count;
-  const visible=fileEntries.filter(e=>!e.directory);const n=visible.filter(e=>selectedFiles.has(join(filePath,e.name))).length;
-  $('#selectPageFiles').checked=!!visible.length&&n===visible.length;$('#selectPageFiles').indeterminate=n>0&&n<visible.length;$('#selectPageFiles').disabled=!visible.length;
+  const held = !!state.settings?.hold;
+  $('#holdBanner').hidden = !held;
+  $('#holdStatus').textContent = held ? 'Held' : 'Active';
+  $('#holdToggle').textContent = held ? 'Resume Queue' : 'Pause Queue';
+
+  const resNotice = state.queue_resource_notice || '';
+  $('#queueResourceBanner').hidden = !resNotice;
+  $('#queueResourceBanner').textContent = resNotice;
+
+  $('#appVersion').textContent = 'v' + (state.version || '3.0.0');
+
+  const jobs = state.jobs || [];
+  const running = jobs.filter(j => j.status === 'running');
+  const waiting = jobs.filter(j => ['queued', 'retry', 'blocked'].includes(j.status));
+  const doneBytes = jobs.reduce((acc, j) => acc + (Number(j.bytes) || 0), 0);
+
+  $('#stats').innerHTML = `
+    <div class="stat-card"><span>Downloading Now</span><strong>${running.length}</strong></div>
+    <div class="stat-card"><span>Waiting / Retry</span><strong>${waiting.length}</strong></div>
+    <div class="stat-card"><span>Active Queue Session</span><strong>${bytes(doneBytes)}</strong></div>
+  `;
+
+  const agg = $('#aggregateSpeed');
+  if (running.length >= 2) {
+    const sumSpeed = running.reduce((a, j) => a + (Number(j.speed) || 0), 0);
+    agg.textContent = `${running.length} active · ${rate(sumSpeed)}`;
+    agg.hidden = false;
+  } else {
+    agg.hidden = true;
+  }
+
+  const speedHoldBtn = $('#speedHoldBtn');
+  if (speedHoldBtn) {
+    speedHoldBtn.hidden = held;
+    speedHoldBtn.textContent = 'Hold Queue';
+  }
 }
-document.addEventListener('change',event=>{const el=event.target;if(!el.matches('[data-select-file]'))return;
-  if(el.checked&&selectedFiles.size>=100){el.checked=false;toast('Select up to 100 files at a time.','warning');return;}
-  if(el.checked)selectedFiles.set(el.dataset.selectFile,el.dataset.stamp);else selectedFiles.delete(el.dataset.selectFile);
-  el.closest('article,.file-entry')?.classList.toggle('is-selected',el.checked);renderSelection();
+
+/* Queue rendering with keyed DOM reconciliation */
+function laneJobs() {
+  return (state.jobs || []).filter(j => (j.queue_lane || 'base') === queueLane);
+}
+
+function matchesFilter(job, name) {
+  if (name === 'all') return true;
+  if (name === 'active') return job.status === 'running';
+  if (name === 'waiting') return (job.status === 'queued' || job.status === 'blocked') && !job.attempts;
+  if (name === 'retrying') return job.status === 'retry' || ((job.status === 'queued' || job.status === 'blocked') && job.attempts > 0);
+  if (name === 'paused') return job.status === 'paused';
+  if (name === 'error') return job.status === 'error';
+  if (name === 'done') return job.status === 'done' || job.status === 'cancelled';
+  return true;
+}
+
+function progressSummary(job) {
+  if (job.status !== 'running') return '';
+  if (job.progress_unknown) {
+    const parts = [];
+    if (job.items > 0) parts.push(`${job.items} item${job.items === 1 ? '' : 's'} saved`);
+    if (job.bytes > 0) parts.push(bytes(job.bytes));
+    if (job.speed > 0) parts.push(rate(job.speed));
+    return parts.length ? parts.join(' · ') : (job.detail || 'Downloading…');
+  }
+  if (job.transfer_state === 'merging') return 'Merging / finishing · ETA —';
+  if (job.transfer_state === 'waiting') return 'Waiting for data · ETA —';
+  return `${rate(job.speed)} · ETA ${eta(job.eta)} · current file`;
+}
+
+function jobStatusBadge(job) {
+  const map = {
+    running: ['ok', 'Running'],
+    queued: ['accent', 'Queued'],
+    retry: ['warn', 'Retrying'],
+    blocked: ['warn', 'Blocked'],
+    paused: ['', 'Paused'],
+    error: ['err', 'Attention'],
+    done: ['ok', 'Done'],
+    cancelled: ['', 'Cancelled'],
+  };
+  const [cls, text] = map[job.status] || ['', job.status];
+  return `<span class="badge ${cls}">${E(text)}</span>`;
+}
+
+function renderJobRow(el, job) {
+  el.dataset.progressJob = job.id;
+  el.className = 'job-row';
+  let domain = '?';
+  try { domain = new URL(job.url).hostname.replace(/^www\./, '')[0]?.toUpperCase() || '?'; } catch {}
+
+  let iconBox = el.querySelector('.source-icon');
+  if (!iconBox) {
+    iconBox = document.createElement('div');
+    iconBox.className = 'source-icon';
+    const img = document.createElement('img');
+    img.className = 'queue-favicon';
+    img.alt = '';
+    img.decoding = 'async';
+    img.onload = () => iconBox.classList.add('favicon-loaded');
+    img.onerror = () => iconBox.classList.remove('favicon-loaded');
+    img.src = '/api/favicon?id=' + encodeURIComponent(job.id);
+    const fb = document.createElement('span');
+    fb.className = 'source-fallback';
+    fb.textContent = domain;
+    iconBox.append(img, fb);
+  } else {
+    iconBox.querySelector('.source-fallback').textContent = domain;
+  }
+
+  let chk = el.querySelector('[data-select-job]');
+  if (!chk) {
+    chk = document.createElement('input');
+    chk.type = 'checkbox';
+    chk.dataset.selectJob = job.id;
+  }
+  chk.checked = selectedJobs.has(job.id);
+
+  let main = el.querySelector('.job-main');
+  if (!main) {
+    main = document.createElement('div');
+    main.className = 'job-main';
+  }
+  const dest = [job.folder, job.subdir].filter(Boolean).join('/') || 'Auto';
+  const showBar = job.status === 'running';
+  const indet = !!job.progress_unknown;
+  const pct = Math.max(0, Math.min(100, Number(job.progress) || 0));
+  const detailText = job.detail || (job.status === 'done' ? 'Completed' : '');
+  main.innerHTML = `
+    <div class="job-title-line">
+      ${jobStatusBadge(job)}
+      <span class="job-title" title="${E(job.name || job.url)}">${E(job.name || job.url)}</span>
+    </div>
+    <div class="job-meta">
+      <span>Folder: ${E(dest)}</span>
+      <span>${E(job.quality || 'best')} · ${E(job.container || 'auto')}</span>
+      ${detailText ? `<span>${E(detailText)}</span>` : ''}
+    </div>
+    ${showBar ? `<div class="progress-bar ${indet ? 'indeterminate' : ''}"><span style="width:${indet ? 38 : pct}%"></span></div>` : ''}
+    <div class="job-speed" ${showBar ? '' : 'hidden'}>${E(progressSummary(job))}</div>
+  `;
+
+  let ctrls = el.querySelector('.job-controls');
+  if (!ctrls) {
+    ctrls = document.createElement('div');
+    ctrls.className = 'job-controls';
+  }
+  const canPause = ['running', 'queued', 'retry', 'blocked'].includes(job.status);
+  const canResume = job.status === 'paused';
+  const canRetry = ['error', 'retry', 'cancelled'].includes(job.status);
+  const canBrowser = canRetry && ['video', 'threads'].includes(job.kind) && !job.profile_mode;
+  ctrls.innerHTML = `
+    ${canPause ? `<button type="button" class="small-btn" data-job-act="pause" data-id="${E(job.id)}">Pause</button>` : ''}
+    ${canResume ? `<button type="button" class="small-btn primary" data-job-act="resume" data-id="${E(job.id)}">Resume</button>` : ''}
+    ${canRetry ? `<button type="button" class="small-btn primary" data-job-act="retry" data-id="${E(job.id)}">Retry</button>` : ''}
+    ${canBrowser ? `<button type="button" class="small-btn" data-job-act="browser" data-id="${E(job.id)}">Browser</button>` : ''}
+    <button type="button" class="small-btn" data-detail="${E(job.id)}">Details</button>
+    <button type="button" class="small-btn danger-outline" data-job-act="remove" data-id="${E(job.id)}">Remove</button>
+  `;
+
+  if (el.children.length !== 4) {
+    el.replaceChildren(chk, iconBox, main, ctrls);
+  }
+}
+
+function updateToolbarVisibility(scoped) {
+  const names = ['all', 'active', 'waiting', 'retrying', 'paused', 'error', 'done'];
+  names.forEach(n => {
+    const el = $('#count-' + n);
+    if (el) el.textContent = scoped.filter(j => matchesFilter(j, n)).length;
+  });
+  $('#pauseAll').hidden = !['all', 'active'].includes(filter);
+  $('#pauseWaiting').hidden = filter !== 'waiting';
+  $('#clearWaiting').hidden = filter !== 'waiting';
+  $('#pauseRetrying').hidden = filter !== 'retrying';
+  $('#startAll').hidden = filter !== 'paused';
+  $('#retryAll').hidden = filter !== 'error';
+  $('#clearTab').hidden = !['retrying', 'paused', 'error', 'done'].includes(filter);
+  $('#clearHistory').hidden = filter !== 'done';
+}
+
+function renderJobs(fastOnly = false) {
+  const scoped = laneJobs();
+  updateToolbarVisibility(scoped);
+  const term = ($('#searchJobs').value || '').trim().toLowerCase();
+  const visibleIds = new Set(scoped.map(j => j.id));
+  for (const id of [...selectedJobs]) {
+    if (!visibleIds.has(id)) selectedJobs.delete(id);
+  }
+  const filtered = scoped.filter(j => {
+    if (!matchesFilter(j, filter)) return false;
+    if (!term) return true;
+    return [j.name, j.url, j.folder, j.subdir, j.detail].some(v => String(v || '').toLowerCase().includes(term));
+  });
+
+  if (fastOnly) {
+    filtered.forEach(job => {
+      const row = $(`#jobs [data-progress-job="${CSS.escape(job.id)}"]`);
+      if (row) renderJobRow(row, job);
+    });
+    return;
+  }
+
+  const totalPages = Math.max(1, Math.ceil(filtered.length / queuePageSize));
+  if (queuePage > totalPages) queuePage = totalPages;
+  const pageItems = filtered.slice((queuePage - 1) * queuePageSize, queuePage * queuePageSize);
+
+  const container = $('#jobs');
+  const existing = new Map($$('[data-progress-job]', container).map(el => [el.dataset.progressJob, el]));
+  if (!pageItems.length) {
+    container.innerHTML = '<div class="sub-card muted">No queue entries match this filter.</div>';
+  } else {
+    const emptyNode = container.querySelector('.sub-card');
+    if (emptyNode) emptyNode.remove();
+    const desired = [];
+    for (const job of pageItems) {
+      let row = existing.get(job.id);
+      if (!row) row = document.createElement('div');
+      renderJobRow(row, job);
+      desired.push(row);
+    }
+    for (const [id, node] of existing) {
+      if (!pageItems.some(j => j.id === id)) node.remove();
+    }
+    desired.forEach((node, idx) => {
+      if (container.children[idx] !== node) container.insertBefore(node, container.children[idx] || null);
+    });
+  }
+
+  const selBar = $('#queueSelectBar');
+  selBar.hidden = filtered.length === 0;
+  $('#selectQueuePage').checked = pageItems.length > 0 && pageItems.every(j => selectedJobs.has(j.id));
+  $('#queueSelectionCount').textContent = `${selectedJobs.size} selected`;
+  $('#selectedQueueActions').hidden = selectedJobs.size < 2;
+
+  const pager = $('#queuePager');
+  pager.hidden = totalPages <= 1;
+  $('#queuePageInfo').textContent = `Page ${queuePage} of ${totalPages} (${filtered.length} total)`;
+  $('#queuePrev').disabled = queuePage <= 1;
+  $('#queueNext').disabled = queuePage >= totalPages;
+
+  if (typeof renderQueuePolicies === 'function') renderQueuePolicies();
+}
+
+$('#searchJobs').addEventListener('input', () => { queuePage = 1; renderJobs(); });
+$('#queuePageSize').onchange = e => { queuePageSize = Number(e.target.value) || 20; queuePage = 1; renderJobs(); };
+$('#queuePrev').onclick = () => { if (queuePage > 1) { queuePage--; renderJobs(); } };
+$('#queueNext').onclick = () => { queuePage++; renderJobs(); };
+
+$$('[data-queue-lane]').forEach(b => b.onclick = () => {
+  queueLane = b.dataset.queueLane;
+  queuePage = 1;
+  selectedJobs.clear();
+  $$('[data-queue-lane]').forEach(x => x.classList.toggle('selected', x === b));
+  renderJobs();
 });
-$('#selectPageFiles').onchange=event=>{for(const e of fileEntries.filter(e=>!e.directory)){const path=join(filePath,e.name);if(event.target.checked&&selectedFiles.size<100)selectedFiles.set(path,e.stamp);else if(!event.target.checked)selectedFiles.delete(path);}renderFiles();};
-$('#clearSelection').onclick=()=>{selectedFiles.clear();renderFiles();};
-function openOrganize(action,items){
-  organizeItems=items;const form=$('#organizeForm');form.elements.action.value=action;form.elements.name.value=items[0].path.split('/').pop();form.folder.value=parent(items[0].path);
-  $('#organizeTitle').textContent=action==='rename'?(items[0].directory?'Rename folder':'Rename file'):action==='move'?'Move files':'Copy files';$('#organizeSource').textContent=items.length===1?items[0].path:items.length+' selected files';
-  $('#renameField small').hidden=!!items[0].directory;$('#renameField').hidden=action!=='rename';$('#moveField').hidden=action==='rename';$('#organizeResult').hidden=true;$('#organizeSubmit').textContent=action==='rename'?'Rename':action==='move'?'Move':'Copy';openDialog('organizeDialog');
+
+$$('[data-filter]').forEach(b => b.onclick = () => {
+  filter = b.dataset.filter;
+  queuePage = 1;
+  selectedJobs.clear();
+  $$('[data-filter]').forEach(x => x.classList.toggle('selected', x === b));
+  renderJobs();
+});
+
+$('#selectQueuePage').onchange = e => {
+  const checked = e.target.checked;
+  const rows = $$('#jobs [data-select-job]');
+  rows.forEach(box => {
+    box.checked = checked;
+    if (checked) selectedJobs.add(box.dataset.selectJob);
+    else selectedJobs.delete(box.dataset.selectJob);
+  });
+  $('#queueSelectionCount').textContent = `${selectedJobs.size} selected`;
+  $('#selectedQueueActions').hidden = selectedJobs.size < 2;
+};
+
+$('#jobs').addEventListener('change', e => {
+  const box = e.target.closest('[data-select-job]');
+  if (!box) return;
+  if (box.checked) selectedJobs.add(box.dataset.selectJob);
+  else selectedJobs.delete(box.dataset.selectJob);
+  const pageBoxes = $$('#jobs [data-select-job]');
+  $('#selectQueuePage').checked = pageBoxes.length > 0 && pageBoxes.every(b => b.checked);
+  $('#queueSelectionCount').textContent = `${selectedJobs.size} selected`;
+  $('#selectedQueueActions').hidden = selectedJobs.size < 2;
+});
+
+$('#jobs').addEventListener('click', e => {
+  const actBtn = e.target.closest('[data-job-act]');
+  if (actBtn) {
+    const id = actBtn.dataset.id, act = actBtn.dataset.jobAct;
+    action(async () => {
+      if (act === 'remove' && !await uiMessage('Remove this item from queue? Downloaded files remain safe.', { title: 'Remove queue item', accept: 'Remove', danger: true })) return;
+      await api('job/action', { id, action: act });
+      toast(`Queue item updated (${act}).`, 'success');
+      await refresh();
+    });
+    return;
+  }
+  const detailBtn = e.target.closest('[data-detail]');
+  if (detailBtn) showDetail(detailBtn.dataset.detail);
+});
+
+$$('[data-queue-bulk]').forEach(btn => btn.onclick = () => action(async () => {
+  const act = btn.dataset.queueBulk;
+  const ids = [...selectedJobs];
+  if (ids.length < 2) return;
+  if (act === 'remove' && !await uiMessage(`Remove ${ids.length} selected queue entries? Downloaded and partial files remain untouched.`, { title: 'Remove selected items', accept: 'Remove', danger: true })) return;
+  const res = await api('jobs/selected', { action: act, ids, confirm: act === 'remove' });
+  if (res.held && act === 'start') {
+    toast('Queue is held; items queued to resume once unheld.', 'warning');
+  } else {
+    toast(`${res.count} queue item(s) updated.`, 'success');
+  }
+  selectedJobs.clear();
+  await refresh();
+}));
+
+$('#pauseAll').onclick = () => action(async () => {
+  const r = await api('jobs/pause-all', { lane: queueLane });
+  toast(`${r.count} active download(s) pausing.`, 'info');
+  await refresh();
+});
+$('#startAll').onclick = () => action(async () => {
+  const r = await api('jobs/start-all', { lane: queueLane });
+  toast(`${r.count} download(s) queued to resume.`, 'success');
+  await refresh();
+});
+$('#retryAll').onclick = () => action(async () => {
+  const r = await api('jobs/retry-all', { lane: queueLane });
+  toast(`Queued ${r.retried} failed item(s) for retry.`, 'success');
+  await refresh();
+});
+$('#clearHistory').onclick = () => action(async () => {
+  if (!await uiMessage('Clear completed entries in this lane? Downloaded files stay.', { title: 'Clear finished history', accept: 'Clear', danger: true })) return;
+  await api('history/clear', { lane: queueLane });
+  toast('Finished entries cleared.', 'success');
+  await refresh();
+});
+
+async function showDetail(jid) {
+  await action(async () => {
+    const job = await api('job?id=' + encodeURIComponent(jid));
+    $('#detailTitle').textContent = job.name || 'Download Details';
+    const dest = [job.folder, job.subdir].filter(Boolean).join('/') || 'Root';
+    $('#detailContent').innerHTML = `
+      <div class="tools-grid">
+        <div class="about-kv"><span>Status</span><strong>${E(job.status)}</strong></div>
+        <div class="about-kv"><span>Engine / Kind</span><strong>${E(job.engine || job.kind || 'auto')}</strong></div>
+        <div class="about-kv"><span>Destination</span><strong>${E(dest)}</strong></div>
+        <div class="about-kv"><span>Attempts</span><strong>${E(job.attempts)} · ${E(appDate(job.updated))}</strong></div>
+      </div>
+      <div class="about-kv"><span>Source URL</span><strong style="word-break:break-all">${E(job.url)}</strong></div>
+      <a class="diagnostic-log-link" href="/api/job/log?id=${encodeURIComponent(job.id)}" download="download-${E(job.id)}.log">Download diagnostic log</a>
+      <pre class="log">${E(job.last_error || job.detail || 'No diagnostic output recorded yet.')}</pre>
+      <div class="dialog-footer">
+        <div class="spacer"></div>
+        ${['error', 'retry', 'cancelled'].includes(job.status) ? `<button type="button" class="primary" id="detailRetryBtn">Retry Now</button>` : ''}
+        <button type="button" data-close>Close</button>
+      </div>
+    `;
+    $('#detailRetryBtn')?.addEventListener('click', () => action(async () => {
+      await api('job/action', { id: job.id, action: 'retry' });
+      closeDialog($('#detailDialog'));
+      toast('Queued for retry.', 'success');
+      await refresh();
+    }));
+    openDialog('detailDialog');
+  });
 }
-for(const action of ['move','copy'])$('#'+action+'Selected').onclick=()=>openOrganize(action,[...selectedFiles].map(([path,stamp])=>({path,stamp})));
-$('#organizeForm').onsubmit=event=>{event.preventDefault();action(async()=>{
-  const form=event.target,submit=$('#organizeSubmit'),label=submit.textContent;submit.disabled=true;submit.textContent='Working…';
-  try{
-    const data=Object.fromEntries(new FormData(form));let result;
-    if(data.action==='rename'){result=await api(organizeItems[0].directory?'folders/rename':'file/manage',{...data,...organizeItems[0]});selectedFiles.delete(organizeItems[0].path);}
-    else{result=await api('files/manage',{...data,files:organizeItems});for(const item of result.results)selectedFiles.delete(item.source);}
+
+function cleanLinks(raw) {
+  const matches = String(raw || '').match(/https?:\/\/[^\s"'<>]+/gi) || [];
+  const unique = [];
+  const seen = new Set();
+  for (let m of matches) {
+    m = m.replace(/[.,;!?)]+$/, '');
+    try {
+      const u = new URL(m);
+      if (!seen.has(u.href)) { seen.add(u.href); unique.push(u.href); }
+    } catch {}
+  }
+  return unique;
+}
+
+$('#downloadForm [name=urls]').addEventListener('input', e => {
+  const links = cleanLinks(e.target.value);
+  $('#linkCount').textContent = `${links.length} link${links.length === 1 ? '' : 's'}`;
+});
+
+$('#downloadForm').onsubmit = async ev => {
+  ev.preventDefault();
+  const fd = new FormData(ev.currentTarget);
+  const urls = cleanLinks(fd.get('urls'));
+  if (!urls.length) { toast('Add at least one valid HTTP/HTTPS URL.', 'warning'); return; }
+  await action(async () => {
+    const res = await api('jobs', {
+      urls,
+      folder: String(fd.get('folder') || '').trim(),
+      quality: fd.get('quality'),
+      container: fd.get('container'),
+      cookie_profile: fd.get('cookie_profile'),
+      filename: String(fd.get('filename') || '').trim(),
+      playlist: !!fd.get('playlist'),
+      subtitles: !!fd.get('subtitles'),
+    });
+    closeDialog($('#downloadDialog'));
+    ev.currentTarget.reset();
+    $('#linkCount').textContent = '0 links';
+    toast(`Queued ${res.ids.length} download(s) → ${res.destination}.`, 'success');
+    await refresh();
+  });
+};
+
+/* Torrents */
+function torrentStateLabel(status) {
+  return { 0: 'Stopped', 1: 'Check wait', 2: 'Checking', 3: 'Queued', 4: 'Downloading', 5: 'Seed wait', 6: 'Seeding' }[status] || 'Active';
+}
+
+function renderTorrents() {
+  const errEl = $('#torrentErrorBanner');
+  errEl.hidden = !state.torrent_error;
+  if (state.torrent_error) errEl.textContent = state.torrent_error;
+
+  const list = $('#torrentList');
+  const items = state.torrents || [];
+  if (!items.length) {
+    list.innerHTML = '<div class="sub-card muted">No active or recent torrents in Transmission.</div>';
+    return;
+  }
+  const existing = new Map($$('[data-torrent-id]', list).map(el => [el.dataset.torrentId, el]));
+  const empty = list.querySelector('.sub-card');
+  if (empty) empty.remove();
+
+  const ordered = [];
+  for (const t of items) {
+    let row = existing.get(t.hashString);
+    if (!row) {
+      row = document.createElement('div');
+      row.className = 'torrent-job';
+      row.dataset.torrentId = t.hashString;
+    }
+    const pct = Math.round((Number(t.percentDone) || 0) * 100);
+    const active = [2, 4, 6].includes(t.status);
+    row.innerHTML = `
+      <div class="source-icon"><span class="source-fallback">BT</span></div>
+      <div class="torrent-info">
+        <div class="job-title-line">
+          <span class="badge ${t.status === 4 ? 'ok' : t.error ? 'err' : ''}">${E(torrentStateLabel(t.status))}</span>
+          <span class="job-title" title="${E(t.name)}">${E(t.name)}</span>
+        </div>
+        <div class="job-meta">
+          <span>${pct}% of ${bytes(t.totalSize || 0)}</span>
+          ${t.rateDownload ? `<span>↓ ${rate(t.rateDownload)}</span>` : ''}
+          ${t.rateUpload ? `<span>↑ ${rate(t.rateUpload)}</span>` : ''}
+          <span>Ratio ${(Number(t.uploadRatio) || 0).toFixed(2)}</span>
+        </div>
+        ${active || pct < 100 ? `<div class="progress-bar"><span style="width:${pct}%"></span></div>` : ''}
+      </div>
+      <div class="job-controls">
+        ${t.status === 0
+          ? `<button type="button" class="small-btn primary" data-t-act="resume" data-id="${E(t.hashString)}">Start</button>`
+          : `<button type="button" class="small-btn" data-t-act="pause" data-id="${E(t.hashString)}">Pause</button>`}
+        <button type="button" class="small-btn" data-t-files="${E(t.hashString)}">Files</button>
+        <button type="button" class="small-btn danger-outline" data-t-act="remove" data-id="${E(t.hashString)}">Remove</button>
+      </div>
+    `;
+    ordered.push(row);
+  }
+  for (const [id, node] of existing) {
+    if (!items.some(t => t.hashString === id)) node.remove();
+  }
+  ordered.forEach((node, idx) => {
+    if (list.children[idx] !== node) list.insertBefore(node, list.children[idx] || null);
+  });
+}
+
+$('#torrentList').addEventListener('click', e => {
+  const act = e.target.closest('[data-t-act]');
+  if (act) {
+    const id = act.dataset.id, op = act.dataset.tAct;
+    action(async () => {
+      if (op === 'remove' && !await uiMessage('Remove this torrent from queue? Downloaded files remain untouched.', { title: 'Remove torrent', accept: 'Remove', danger: true })) return;
+      await api('torrent/action', { id, action: op });
+      toast('Torrent updated.', 'success');
+      await refresh();
+    });
+    return;
+  }
+  const filesBtn = e.target.closest('[data-t-files]');
+  if (filesBtn) showTorrentFiles(filesBtn.dataset.tFiles);
+});
+
+$('#removeCompletedTorrents').onclick = () => action(async () => {
+  if (!await uiMessage('Remove completed stopped torrents from the queue? Your downloaded files stay intact on External Storage.', { title: 'Clear completed torrents', accept: 'Remove Completed', danger: true })) return;
+  const r = await api('torrents/remove-completed', { confirm: true });
+  toast(`Removed ${r.removed} completed torrent(s).`, 'success');
+  await refresh();
+});
+
+async function showTorrentFiles(id) {
+  await action(async () => {
+    const t = await api('torrent?id=' + encodeURIComponent(id));
+    $('#detailTitle').textContent = t.name || 'Torrent Details';
+    const files = t.files || [];
+    const stats = t.fileStats || [];
+    const trackers = t.trackerStats || [];
+    $('#detailContent').innerHTML = `
+      <div class="torrent-detail stack">
+        <div class="section-head">
+          <div class="segmented" role="tablist">
+            <button type="button" data-torrent-tab="files" class="selected">Files (${files.length})</button>
+            <button type="button" data-torrent-tab="trackers">Trackers (${trackers.length})</button>
+          </div>
+          <div class="dialog-actions">
+            <button type="button" class="torrent-folder-link" data-open-folder="${E(t.folder || '')}">Open Folder</button>
+            <button type="button" class="small-btn" data-td-act="verify">Verify Data</button>
+            <button type="button" class="small-btn" data-td-act="announce">Reannounce</button>
+          </div>
+        </div>
+        <form id="torrentFilesForm" class="stack">
+          <div class="list compact-list">
+            ${files.length ? files.map((f, idx) => `
+              <label class="torrent-detail-row">
+                <input type="checkbox" name="wanted" value="${idx}" ${stats[idx]?.wanted !== false ? 'checked' : ''}>
+                <span class="torrent-detail-label">${E(f.name)}<br><small class="muted">${bytes(f.bytesCompleted || 0)} / ${bytes(f.length || 0)}</small></span>
+              </label>
+            `).join('') : '<div class="sub-card muted">Waiting for torrent metadata. Start briefly to fetch file list.</div>'}
+          </div>
+          <div class="dialog-footer">
+            <div class="spacer"></div>
+            <button type="submit" class="primary" ${files.length ? '' : 'disabled'}>Save File Selection</button>
+          </div>
+        </form>
+        <div class="torrent-trackers stack" hidden>
+          ${trackers.length ? trackers.map(tr => `
+            <div class="sub-card">
+              <div style="word-break:break-all"><strong>${E(tr.host || tr.announce || 'Tracker')}</strong></div>
+              <div class="muted">Seeds: ${tr.seederCount ?? 0} · Leechers: ${tr.leecherCount ?? 0} · ${E(tr.lastAnnounceResult || 'Pending')}</div>
+            </div>
+          `).join('') : '<div class="sub-card muted">No tracker statistics reported yet.</div>'}
+        </div>
+      </div>
+    `;
+
+    $('#torrentFilesForm').onsubmit = ev => action(async () => {
+      ev.preventDefault();
+      const wanted = $$('#torrentFilesForm [name=wanted]:checked').map(c => Number(c.value));
+      await api('torrent/action', { id, action: 'files', wanted });
+      toast('Torrent file selection saved.', 'success');
+      closeDialog($('#detailDialog'));
+    });
+
+    $$('[data-td-act]', $('#detailContent')).forEach(btn => btn.onclick = () => action(async () => {
+      await api('torrent/action', { id, action: btn.dataset.tdAct });
+      toast(`Torrent ${btn.dataset.tdAct} requested.`, 'info');
+    }));
+
+    const folderLink = $('.torrent-folder-link', $('#detailContent'));
+    if (folderLink) folderLink.onclick = () => {
+      closeDialog($('#detailDialog'));
+      showPage('files');
+      navigateFolder(folderLink.dataset.openFolder || '', true);
+    };
+    openDialog('detailDialog');
+  });
+}
+
+$('#torrentFiles').onchange = e => {
+  const count = e.target.files?.length || 0;
+  $('#torrentFileCount').textContent = `${count} file${count === 1 ? '' : 's'} selected`;
+};
+
+function readFileBase64(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result).split(',')[1] || '');
+    reader.onerror = () => reject(new Error('Could not read torrent file'));
+    reader.readAsDataURL(file);
+  });
+}
+
+$('#torrentForm').onsubmit = async ev => {
+  ev.preventDefault();
+  const fd = new FormData(ev.currentTarget);
+  const magnet = String(fd.get('magnet') || '').trim();
+  const files = [...($('#torrentFiles').files || [])];
+  const folder = String(fd.get('folder') || '').trim();
+  const paused = !!fd.get('paused');
+  if (!magnet && !files.length) { toast('Provide a magnet link or select .torrent files.', 'warning'); return; }
+  if (files.length > 20) { toast('Select up to 20 torrent files per batch.', 'warning'); return; }
+
+  const batchList = $('#torrentBatchList');
+  if (magnet) {
+    await action(async () => {
+      const r = await api('torrents', { magnet, folder, paused });
+      if (r.status === 'duplicate') toast(`Torrent already queued: ${r.name}`, 'warning');
+      else toast(`Added torrent: ${r.name}`, 'success');
+      closeDialog($('#torrentDialog'));
+      ev.currentTarget.reset();
+      $('#torrentFileCount').textContent = '0 files selected';
+      await refresh();
+    });
+    return;
+  }
+
+  batchList.hidden = false;
+  batchList.innerHTML = files.map((f, i) => `<div id="torrent-batch-${i}" class="sub-card torrent-batch-row" data-status="pending"><strong>${E(f.name)}</strong> <span class="muted">Pending…</span></div>`).join('');
+  $('#torrentFiles').disabled = true;
+
+  try {
+    for (let i = 0; i < files.length; i++) {
+      const row = $('#torrent-batch-' + i);
+      try {
+        const metainfo = await readFileBase64(files[i]);
+        const r = await api('torrents', { metainfo, folder, paused });
+        if (r.status === 'duplicate' && r.can_fresh) {
+          const fresh = await uiMessage(`"${r.name}" already exists in External Storage (${r.old_folder || 'Root'}).\n\nIf confirmed, a fresh copy downloads into "${r.folder}" and your old files are kept untouched.`, {
+            title: 'Duplicate torrent detected', accept: 'Download Fresh Copy',
+          });
+          if (fresh) {
+            await api('torrents/fresh-copy', { token: r.token, metainfo, confirm: true });
+            row.dataset.status = 'done';
+            row.querySelector('span').textContent = 'Added to download queue (fresh copy)';
+          } else {
+            await api('torrents/duplicate-dismiss', { token: r.token });
+            row.dataset.status = 'skipped';
+            row.querySelector('span').textContent = 'Skipped (kept untouched)';
+          }
+        } else if (r.status === 'duplicate') {
+          row.dataset.status = 'skipped';
+          row.querySelector('span').textContent = 'Skipped (already in queue)';
+        } else {
+          row.dataset.status = 'done';
+          row.querySelector('span').textContent = 'Added to download queue';
+        }
+      } catch (err) {
+        row.dataset.status = 'error';
+        row.querySelector('span').textContent = err.message || 'Failed';
+      }
+    }
+    await refresh();
+  } finally {
+    $('#torrentFiles').disabled = false;
+  }
+};
+
+/* File Explorer */
+function navigateFolder(path, pushHistory = true) {
+  currentFolder = path || '';
+  filePage = 1;
+  selectedFiles.clear();
+  if (pushHistory && fileHistory[fileHistoryPos] !== currentFolder) {
+    fileHistory.splice(fileHistoryPos + 1);
+    fileHistory.push(currentFolder);
+    fileHistoryPos = fileHistory.length - 1;
+  }
+  loadFiles();
+}
+
+function renderBreadcrumbs() {
+  const parts = currentFolder ? currentFolder.split('/') : [];
+  let acc = '';
+  const items = [`<button type="button" class="crumb-btn" data-file-folder="">External Storage</button>`];
+  for (const p of parts) {
+    acc = acc ? acc + '/' + p : p;
+    items.push(`<span class="muted">/</span><button type="button" class="crumb-btn" data-file-folder="${E(acc)}">${E(p)}</button>`);
+  }
+  $('#filePath').innerHTML = items.join('');
+  $('#deleteFolder').hidden = !currentFolder;
+  $('#filesBack').disabled = fileHistoryPos <= 0;
+  $('#filesForward').disabled = fileHistoryPos >= fileHistory.length - 1;
+  $('#filesUp').disabled = !currentFolder;
+}
+
+function entryRelPath(name) {
+  return currentFolder ? `${currentFolder}/${name}` : name;
+}
+
+function entryIcon(e) {
+  if (e.directory) return svgIcon('folder', 26);
+  if (e.preview === 'video') return svgIcon('video', 24);
+  if (e.preview === 'image') return svgIcon('image', 24);
+  return svgIcon('file', 24);
+}
+
+function renderFiles(data) {
+  currentEntries = data.entries || [];
+  $$('[data-file-view]').forEach(x => x.classList.toggle('selected', x.dataset.fileView === fileView));
+  renderBreadcrumbs();
+  $('#filesCount').textContent = `${data.total ?? currentEntries.length} items`;
+
+  const container = $('#fileList');
+  container.className = fileView === 'list' ? 'file-list-view' : 'file-grid';
+  if (!currentEntries.length) {
+    container.innerHTML = '<div class="sub-card muted">This folder is empty.</div>';
+  } else if (fileView === 'list') {
+    container.innerHTML = currentEntries.map(e => {
+      const rel = entryRelPath(e.name);
+      const thumbSrc = e.directory
+        ? (e.thumbnail ? `/api/thumbnail?path=${encodeURIComponent(rel)}&v=${encodeURIComponent(e.thumbnail_version || '')}` : '')
+        : e.preview === 'image' ? `/api/preview?path=${encodeURIComponent(rel)}`
+        : e.thumbnail ? `/api/thumbnail?path=${encodeURIComponent(rel)}&v=${encodeURIComponent(e.thumbnail_version || '')}` : '';
+      return `
+        <div class="file-row">
+          ${e.directory ? '<span></span>' : `<input type="checkbox" data-select-file="${E(e.name)}" ${selectedFiles.has(e.name) ? 'checked' : ''}>`}
+          <div class="file-row-thumb">${thumbSrc ? `<img src="${E(thumbSrc)}" alt="" loading="lazy">` : entryIcon(e)}</div>
+          <button type="button" class="file-row-main" ${e.directory ? `data-file-folder="${E(rel)}"` : `data-preview-file="${E(e.name)}"`}>
+            <span>${svgIcon(e.directory ? 'folder' : e.preview === 'video' ? 'video' : 'file', 16)}</span>
+            <span class="file-row-name">${E(e.name)}</span>
+          </button>
+          <span class="file-row-size">${e.directory ? (e.size_scanned ? bytes(e.size) : 'Folder') : bytes(e.size)}</span>
+          <span class="file-row-date">${E(appDateShort(e.date))}</span>
+          <div class="row-actions">
+            ${e.directory
+              ? `<button type="button" class="small-btn" data-rename-folder="${E(rel)}" data-stamp="${E(e.stamp)}">Rename</button>`
+              : `${currentFolder && e.preview === 'image' ? `<button type="button" class="small-btn" data-set-cover="${E(e.name)}">Cover</button>` : ''}<button type="button" class="small-btn" data-manage-file="rename" data-name="${E(e.name)}" data-stamp="${E(e.stamp)}">Rename</button>
+                 <a class="btn-like small-btn" href="/api/file?path=${encodeURIComponent(rel)}" download>Get</a>`}
+          </div>
+        </div>
+      `;
+    }).join('');
+  } else {
+    container.innerHTML = currentEntries.map(e => {
+      const rel = entryRelPath(e.name);
+      const thumbSrc = e.directory
+        ? (e.thumbnail ? `/api/thumbnail?path=${encodeURIComponent(rel)}&v=${encodeURIComponent(e.thumbnail_version || '')}` : '')
+        : e.preview === 'image' ? `/api/preview?path=${encodeURIComponent(rel)}`
+        : e.thumbnail ? `/api/thumbnail?path=${encodeURIComponent(rel)}&v=${encodeURIComponent(e.thumbnail_version || '')}` : '';
+      return `
+        <article class="file-card">
+          ${e.directory ? '' : `<input type="checkbox" class="file-card-check" data-select-file="${E(e.name)}" ${selectedFiles.has(e.name) ? 'checked' : ''}>`}
+          <button type="button" class="file-thumb ${thumbSrc ? '' : 'placeholder'}" ${e.directory ? `data-file-folder="${E(rel)}"` : `data-preview-file="${E(e.name)}"`}>
+            ${thumbSrc ? `<img src="${E(thumbSrc)}" alt="" loading="lazy">` : `<span>${entryIcon(e)}</span>`}
+          </button>
+          <button type="button" class="file-card-btn" ${e.directory ? `data-file-folder="${E(rel)}"` : `data-preview-file="${E(e.name)}"`}>
+            <span class="file-name">${E(e.name)}</span>
+            <span class="file-meta">${e.directory ? (e.size_scanned ? bytes(e.size) : 'Folder') : `${bytes(e.size)} · ${appDateShort(e.date)}`}</span>
+          </button>
+          <div class="file-card-actions">
+            ${e.directory
+              ? `<button type="button" class="small-btn" data-rename-folder="${E(rel)}" data-stamp="${E(e.stamp)}">Rename</button>`
+              : `${currentFolder && e.preview === 'image' ? `<button type="button" class="small-btn" data-set-cover="${E(e.name)}">Cover</button>` : ''}<button type="button" class="small-btn" data-manage-file="rename" data-name="${E(e.name)}" data-stamp="${E(e.stamp)}">Rename</button>
+                 <a class="btn-like small-btn" href="/api/file?path=${encodeURIComponent(rel)}" download>Get</a>`}
+          </div>
+        </article>
+      `;
+    }).join('');
+  }
+
+  const fileRows = currentEntries.filter(e => !e.directory);
+  $('#fileSelectBar').hidden = fileRows.length === 0;
+  $('#selectAllFiles').checked = fileRows.length > 0 && fileRows.every(e => selectedFiles.has(e.name));
+  $('#fileSelectionCount').textContent = `${selectedFiles.size} selected`;
+  $('#selectedFileActions').hidden = selectedFiles.size === 0;
+
+  const totalPages = Math.max(1, Math.ceil((data.total || 0) / filePageSize));
+  $('#filesPager').hidden = totalPages <= 1;
+  $('#filesPageInfo').textContent = `Page ${filePage} of ${totalPages}`;
+  $('#filesPrev').disabled = filePage <= 1;
+  $('#filesNext').disabled = filePage >= totalPages;
+
+  const pendingVideos = currentEntries.filter(e => !e.directory && e.preview === 'video' && e.thumbnail_state === 'pending');
+  if (pendingVideos.length) pollVideoThumbnails(pendingVideos.map(e => e.name));
+}
+
+async function pollVideoThumbnails(names) {
+  const folderAtCall = currentFolder;
+  try {
+    const qs = names.slice(0, 40).map(n => 'name=' + encodeURIComponent(n)).join('&');
+    const r = await api(`thumbnails?path=${encodeURIComponent(folderAtCall)}&${qs}`);
+    if (currentFolder !== folderAtCall || currentPage !== 'files') return;
+    let changed = false;
+    for (const item of r.entries || []) {
+      const target = currentEntries.find(e => e.name === item.name);
+      if (target && item.thumbnail && !target.thumbnail) {
+        target.thumbnail = true;
+        target.thumbnail_state = 'ready';
+        target.thumbnail_version = item.thumbnail_version;
+        changed = true;
+      }
+    }
+    if (changed) loadFiles(false);
+    else if ((r.entries || []).some(x => x.thumbnail_state === 'pending')) {
+      setTimeout(() => { if (currentPage === 'files' && currentFolder === folderAtCall) pollVideoThumbnails(names); }, 1800);
+    }
+  } catch {}
+}
+
+async function loadFiles() {
+  if (!state.authenticated) return;
+  const [sort, order] = fileSort.split('-');
+  const offset = (filePage - 1) * filePageSize;
+  try {
+    const res = await api(`folders?path=${encodeURIComponent(currentFolder)}&offset=${offset}&limit=${filePageSize}&sort=${sort}&order=${order}&search=${encodeURIComponent(fileSearch)}`);
+    renderFiles(res);
+  } catch (err) {
+    $('#fileList').innerHTML = `<div class="inline-alert error">${E(err.message)}</div>`;
+  }
+}
+
+$('#fileSearch').addEventListener('input', e => { fileSearch = e.target.value; filePage = 1; loadFiles(); });
+$('#fileSort').onchange = e => { fileSort = e.target.value; filePage = 1; loadFiles(); };
+$('#filePageSize').onchange = e => { filePageSize = Number(e.target.value) || 24; filePage = 1; loadFiles(); };
+$('#filesPrev').onclick = () => { if (filePage > 1) { filePage--; loadFiles(); } };
+$('#filesNext').onclick = () => { filePage++; loadFiles(); };
+$('#filesBack').onclick = () => { if (fileHistoryPos > 0) { fileHistoryPos--; navigateFolder(fileHistory[fileHistoryPos], false); } };
+$('#filesForward').onclick = () => { if (fileHistoryPos < fileHistory.length - 1) { fileHistoryPos++; navigateFolder(fileHistory[fileHistoryPos], false); } };
+$('#filesUp').onclick = () => {
+  if (!currentFolder) return;
+  const parts = currentFolder.split('/'); parts.pop();
+  navigateFolder(parts.join('/'), true);
+};
+$('#refreshFiles').onclick = () => loadFiles();
+
+$$('[data-file-view]').forEach(b => b.onclick = () => {
+  fileView = b.dataset.fileView;
+  localStorage.setItem('zdl_file_view', fileView);
+  $$('[data-file-view]').forEach(x => x.classList.toggle('selected', x === b));
+  loadFiles();
+});
+
+$('#newFolder').onclick = () => openDialog('folderDialog');
+$('#folderForm').onsubmit = async ev => {
+  ev.preventDefault();
+  const name = String(new FormData(ev.currentTarget).get('name') || '').trim();
+  if (!name) return;
+  const rel = currentFolder ? `${currentFolder}/${name}` : name;
+  await action(async () => {
+    await api('folders', { path: rel });
+    closeDialog($('#folderDialog'));
+    ev.currentTarget.reset();
+    toast('Folder created.', 'success');
     await loadFiles();
-    if(result.error){organizeItems=organizeItems.filter(item=>!result.results.some(r=>r.source===item.path));$('#organizeResult').hidden=false;$('#organizeResult').textContent=result.results.length+' completed; '+result.remaining+' remaining. '+result.error;}
-    else{closeDialog($('#organizeDialog'));toast(data.action==='rename'?'Renamed.':result.results.length+' files '+(data.action==='move'?'moved.':'copied.'));}
-  }finally{submit.disabled=false;submit.textContent=label;}
-});};
-$('#deleteFolder').onclick=()=>action(async()=>{
-  if(!filePath)return;const path=filePath,info=await api('folders/inspect',{path});
-  if(!await uiMessage('Permanently delete Zedair/'+path+' and all subfolders? This includes '+info.files+' files ('+bytes(info.bytes)+'). This cannot be undone.',{title:'Delete folder',accept:'Delete folder',danger:true}))return;
-  await api('folders/delete',{path,stamp:info.stamp,confirm:true});filePath=parent(path);selectedFiles.clear();await loadFiles();toast('Folder deleted.');
-});
-$('#profileForm [name=folder]').addEventListener('input',renderTools);
-function fitPreview(){
-  const media=$('img,video,audio',$('#previewBody'));if(!media)return;
-  const width=media.naturalWidth||media.videoWidth,height=media.naturalHeight||media.videoHeight;
-  const available=Math.max(160,innerHeight-240),ratio=width&&height?width/height:16/9;
-  $('#previewDialog').style.width=Math.max(280,Math.min(innerWidth-32,1200,available*ratio+40))+'px';
-}
-window.addEventListener('resize',fitPreview);
-// Use the application's status UI instead of native validation popups.
-for(const form of $$('form'))form.noValidate=true;
-document.addEventListener('submit',event=>{const form=event.target;form.noValidate=true;if(!form.checkValidity()){event.preventDefault();event.stopImmediatePropagation();const field=$(':invalid',form);toast(field?.validationMessage||'Check the form fields.','warning');field?.focus();}},true);
-
-// Maintenance uses the same authenticated, CSRF-protected API as other settings.
-$('#pauseAll').onclick=()=>action(async()=>{
-  const button=$('#pauseAll');if(button.disabled)return;button.disabled=true;button.textContent='Pausing…';
-  try{const r=await api('jobs/pause-all',{lane:queueLane});toast(r.count?`${r.count} active download(s) pausing.`:'No active downloads to pause.');await refresh();}
-  finally{button.disabled=false;button.textContent='Pause All';}
-});
-$('#startAll').onclick=()=>action(async()=>{
-  const button=$('#startAll');if(button.disabled)return;button.disabled=true;button.textContent='Starting…';
-  try{const r=await api('jobs/start-all',{lane:queueLane});toast((r.count?`${r.count} paused download(s) queued to resume.`:'No paused downloads ready to resume.')+(r.skipped?` ${r.skipped} still stopping; try again shortly.`:'')+(r.held?' Queue is held; release Hold queue to start transfers.':''),r.skipped||r.held?'warning':'success');await refresh();}
-  finally{button.disabled=false;button.textContent='Start All';}
-});
-$('#clearWaiting').onclick=()=>action(async()=>{
-  const button=$('#clearWaiting');if(button.disabled)return;
-  if(!await uiMessage('Remove all unstarted entries in this queue? Includes every page. Files stay.',{title:'Clear waiting queue',accept:'Clear All',danger:true}))return;
-  button.disabled=true;button.textContent='Clearing…';
-  try{const r=await api('jobs/clear-waiting',{confirm:true,lane:queueLane});toast(r.count?`${r.count} waiting queue entries removed. Files kept.`:'No waiting downloads to clear.');await refresh();}
-  finally{button.disabled=false;button.textContent='Clear All';}
-});
-$('#retryAll').onclick=()=>action(async()=>{const button=$('#retryAll');if(button.disabled)return;button.disabled=true;button.textContent='Queuing retries…';try{const r=await api('jobs/retry-all',{lane:queueLane});toast((r.retried?`${r.retried} failed download${r.retried===1?'':'s'} queued for retry.`:'No failed downloads to retry.')+(r.skipped?` ${r.skipped} still stopping; retry again shortly.`:''),r.skipped?'warning':r.retried?'success':'info');await refresh();}finally{button.disabled=false;button.textContent='Retry all failed';}});
-$('#queuePrev').onclick=()=>{queueOffset=Math.max(0,queueOffset-queuePageSize);renderJobs();};
-$('#queueNext').onclick=()=>{queueOffset+=queuePageSize;renderJobs();};
-$('#queuePageSize').onchange=e=>{queuePageSize=Number(e.target.value);queueOffset=0;localStorage.setItem('zedair-queue-page-size',queuePageSize);renderJobs();};
-document.addEventListener('load',e=>{if(e.target.matches?.('.queue-favicon'))e.target.parentElement.classList.add('favicon-loaded');},true);
-document.addEventListener('error',e=>{if(e.target.matches?.('.queue-favicon')){e.target.hidden=true;e.target.parentElement.classList.remove('favicon-loaded');}},true);
-$('#storiesForm').onsubmit=e=>{e.preventDefault();action(async()=>{const r=await api('instagram/stories',Object.fromEntries(new FormData(e.target)));toast('Collection queued → '+r.destination);await refresh();renderProfileJobs();});};
-$('#telegramTest').onclick=()=>action(async()=>{
-  const button=$('#telegramTest');button.disabled=true;
-  try{await settingsSaveChain;await saveConnectionSettings({telegramOnly:true});await api('telegram/test',{});$('#telegramResult').textContent='Test queued…';toast('Connection saved; test queued. Delivery status will appear here.');await refresh();}
-  finally{button.disabled=false;}
-});
-$('#telegramClear').onclick=()=>action(async()=>{await api('settings',{clear_telegram_token:true});await refresh();renderSettings();});
-$('#clearCache').onclick=()=>action(async()=>{const abandon=$('#removeAbandoned').checked;if(abandon&&!await uiMessage('Permanently remove cancelled and orphan partial downloads? Finished files and active jobs are kept.',{danger:true}))return;const r=await api('cache/clear',{remove_abandoned:abandon,confirm:abandon});$('#cacheResult').textContent=`Removed ${r.removed} cached items/folders · ${bytes(r.bytes)} freed`;});
-let usageRequest=0;
-async function loadUsage(){
-  const request=++usageRequest,period=$('#usagePeriod').value;$('#usageRange').hidden=period!=='custom';
-  const params=new URLSearchParams({period});
-  if(period==='custom'){if(!$('#usageStart').value||!$('#usageEnd').value){$('#usageReport').innerHTML='<p class=hint>Choose a date range.</p>';return;}params.set('start',$('#usageStart').value);params.set('end',$('#usageEnd').value);}
-  const r=await api('usage?'+params);if(request!==usageRequest)return;
-  const peak=Math.max(1,...r.series.map(x=>Math.max(x.bytes,x.uploaded||0))),barWidth=600/r.series.length;
-  const short=d=>r.granularity==='hour'?d.slice(11)+':00':r.granularity==='month'?d:d.slice(5);
-  const bars=r.series.map((p,i)=>{const height=140*p.bytes/peak,x=i*barWidth+3;return `<g><title>${E(p.label)} ${E(r.timezone)}: ↓ ${bytes(p.bytes)} · ↑ ${bytes(p.uploaded||0)}</title><rect class="usage-bar" x="${x}" y="${160-height}" width="${Math.max(1,(barWidth-6)/2)}" height="${Math.max(2,height)}" rx="3"/><rect class="usage-upload" x="${x+(barWidth-6)/2}" y="${160-140*(p.uploaded||0)/peak}" width="${Math.max(1,(barWidth-6)/2)}" height="${140*(p.uploaded||0)/peak}" rx="3"/>${i%Math.ceil(r.series.length/8)===0?`<text x="${x}" y="184">${E(short(p.label))}</text>`:''}</g>`;}).join('');
-  $('#usageReport').innerHTML=`<div class="usage-summary"><div><span>↓ Downloaded</span><strong>${bytes(r.total)}</strong></div><div><span class="upload-color">↑ Uploaded</span><strong>${bytes(r.uploaded||0)}</strong></div><div><span>Calendar period</span><strong class="usage-period">${E(r.since)}${r.until!==r.since?' – '+E(r.until):''} <small>${E(r.timezone)}</small></strong></div></div><div class="usage-chart"><div class="chart-caption"><span>Blue: download · Amber: upload</span><span>Peak ${bytes(peak===1?0:peak)}</span></div><svg viewBox="0 0 600 200" role="img" aria-label="Recorded download payload by ${E(r.granularity)}"><line x1="0" y1="162" x2="600" y2="162"/>${bars}</svg></div><h3>By website</h3><div class="domain-list">${r.domains.map((x,i)=>`<div class="domain-row"><span class="domain-rank">${i+1}</span><div><div class="domain-label"><strong>${E(x.domain)}</strong><span>↓ ${bytes(x.bytes)} · ↑ ${bytes(x.uploaded||0)}</span></div><div class="domain-track"><i style="width:${100*x.bytes/Math.max(1,r.total)}%"></i></div></div></div>`).join('')||'<p class="hint empty-usage">No usage recorded for this period.</p>'}</div><p class="hint">${E(r.note)}</p>`;
-}
-$('#usagePeriod').onchange=()=>action(loadUsage);
-$('#usageRange').onsubmit=e=>{e.preventDefault();action(loadUsage);};
-let packageTimer;
-function engineCommandPanel(command,label){return `<details class="engine-command"><summary>${E(label)}</summary><pre class="command"><code>${E(command)}</code></pre><button type="button" class="secondary compact" data-copy-engine>Copy commands</button></details>`;}
-async function loadPackages(check=false){
-  clearTimeout(packageTimer);
-  const r=await api('engines'+(check?'?check=1':''));
-  const order=['yt-dlp','gallery-dl','playwright'],managed=r.packages.filter(p=>order.includes(p.name.toLowerCase())).sort((a,b)=>order.indexOf(a.name)-order.indexOf(b.name));
-  const descriptions={'yt-dlp':'Site-specific video & audio extraction','gallery-dl':'Images, galleries & Instagram collections','playwright':'Rendered playback detection with Chromium'};
-  const status=p=>p.has_update?'New release available':p.version==='Not installed'?'Not installed':p.check_error?'Check unavailable':p.latest_version?'Up to date':'Not checked';
-  $('#packageInventory').innerHTML=`<p class="notice">Stop transfers and services before updating. <a href="#engineTerminalSteps">Terminal commands</a></p><p class="hint">Python ${E(r.python)} · ${r.checking?'Checking stable releases…':r.checked_at?'Checked '+appDate(r.checked_at):'Release check unavailable'}</p>
-    <table class="engine-table"><thead><tr><th>Engine</th><th>Installed</th><th>Latest</th><th>Status</th></tr></thead><tbody>`+
-    managed.map(p=>`<tr><td><strong>${E(p.name)}</strong><small>${E(descriptions[p.name])}</small></td><td data-label="Installed">${E(p.version)}</td><td data-label="Latest">${E(p.latest_version||'—')}</td><td><div class="engine-actions"><span class="engine-status ${p.has_update?'available':''}">${E(status(p))}</span></div>${p.command?engineCommandPanel(p.command,p.version==='Not installed'?'Install commands':'Update commands'):''}</td></tr>`).join('')+
-    `</tbody></table>${r.all_command?engineCommandPanel(r.all_command,'Update all three engines'):''}<details class="package-details"><summary>All Python packages (${r.packages.length})</summary><table><thead><tr><th>Package</th><th>Installed version</th></tr></thead><tbody>${r.packages.map(p=>`<tr><td>${E(p.name)}</td><td>${E(p.version)}</td></tr>`).join('')}</tbody></table></details><h3 class="tools-heading">Ubuntu / system tools</h3><div class="system-tools">${r.system_tools.map(p=>`<div><strong>${E(p.name)}</strong><span>${E(p.version)}</span></div>`).join('')}</div>`;
-  renderTelegramStatus(r.telegram);
-  if(r.checking&&page==='settings'&&settingsTab==='engines')packageTimer=setTimeout(()=>action(()=>loadPackages()),2000);
-}
-$('#loadPackages').onclick=()=>action(()=>loadPackages(true));
-document.addEventListener('click',e=>{const b=e.target.closest('[data-copy-engine]');if(!b)return;action(async()=>{const text=$('code',b.closest('details')).textContent;if(navigator.clipboard&&window.isSecureContext){await navigator.clipboard.writeText(text);toast('Commands copied. Run them yourself in the laptop terminal.');}else{const range=document.createRange();range.selectNodeContents($('code',b.closest('details')));const selection=getSelection();selection.removeAllRanges();selection.addRange(range);toast('Commands selected. Copy them using your browser’s Copy action.','info');}});});
-
-// Keep each icon element alive across polling; update only changed row content.
-function reconcileJobs(html){
-  const list=$('#jobs'),template=document.createElement('template');template.innerHTML=html;
-  const existing=new Map($$('[data-progress-job]',list).map(n=>[n.dataset.progressJob,n]));
-  const wanted=new Set();let cursor=list.firstElementChild;
-  for(const fresh of [...template.content.children]){
-    const key=fresh.dataset.progressJob;wanted.add(key);let row=existing.get(key);
-    if(row&&!row.querySelector('[data-select-job]')){row.replaceWith(fresh);if(cursor===row)cursor=fresh;row=fresh;}
-    if(row){for(let i=1;i<fresh.children.length;i++){if(row.children[i].innerHTML!==fresh.children[i].innerHTML)row.children[i].innerHTML=fresh.children[i].innerHTML;}}
-    else row=fresh;
-    if(row!==cursor)list.insertBefore(row,cursor);cursor=row.nextElementSibling;
-  }
-  for(const node of [...list.children])if(!wanted.has(node.dataset.progressJob))node.remove();
-}
-function cleanLinks(text){const seen=new Set();return (text.match(/https?:\/\/[^\s<>"']+/gi)||[]).map(x=>x.replace(/[.,;!?)\]}]+$/g,'')).filter(x=>{try{const u=new URL(x);u.hash='';if(!u.hostname||u.username||u.password)return false;const key=u.href;if(seen.has(key))return false;seen.add(key);return true;}catch{return false;}});}
-function updateLinkCount(){const n=cleanLinks($('#downloadForm [name=urls]').value).length;const output=$('#linkCount');output.textContent=n+' '+(n===1?'link':'links');output.classList.toggle('over-limit',n>500);}
-$('#downloadForm [name=urls]').addEventListener('input',updateLinkCount);
-for(const dialog of $$('dialog')){
-  let outside=false;
-  const isOutside=e=>{const r=dialog.getBoundingClientRect();return e.target===dialog&&(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom);};
-  dialog.addEventListener('pointerdown',e=>{outside=isOutside(e);});
-  dialog.addEventListener('pointerup',e=>{if(outside&&isOutside(e))closeDialog(dialog);outside=false;});
-  dialog.addEventListener('close',raiseToast);
-  dialog.addEventListener('cancel',()=>{if(dialog.id==='previewDialog')clearPreview();});
-}
-const settingGroups={
-  transferControls:[
-    ['simultaneous_downloads','Concurrent downloads','jobs','Browser downloads: one at a time.'],
-    ['reserve_gib','Keep Storage space free','GiB',''],
-    ['media_kib','Website speed limit','speed','Per download · 0 = unlimited.'],
-    ['torrent_memory_mib','Torrent memory ceiling','MiB','Maximum, not reserved RAM.'],
-    ['torrent_concurrency','Active torrent downloads','count',''],
-    ['torrent_peers_global','Global torrent peer limit','peers',''],
-    ['torrent_peers_per_torrent','Peer limit per torrent','peers',''],
-    ['torrent_down_kib','Torrent download limit','speed','Shared by all torrents.'],
-    ['torrent_up_kib','Torrent upload limit','speed',''],
-    ['seed_ratio','Stop seeding at ratio','×','0 stops seeding after the download.'],
-    ['retry_count','Automatic retries','retries',''],
-    ['playlist_limit','Playlist item limit','items','']],
-  threadsControls:[['threads_gap_min','Gap between jobs · minimum','s'],['threads_gap_max','Gap between jobs · maximum','s'],['threads_cooldown_minutes','Default rate-limit cooldown','min','A longer server Retry-After is respected.']],
-  instagramControls:[['instagram_gap_min','Gap between jobs · minimum','s'],['instagram_gap_max','Gap between jobs · maximum','s'],['instagram_media_min','Gap between media · minimum','s'],['instagram_media_max','Gap between media · maximum','s'],['instagram_cooldown_minutes','Rate-limit cooldown','min']],
-  browserControls:[
-    ['browser_timeout','Discovery budget','s'],['browser_settle','Wait for quality variants','s'],
-    ['browser_min_memory_mib','Minimum memory headroom','MiB'],['browser_max_frames','Frames inspected','frames'],
-    ['browser_candidates','Media candidate limit','candidates'],['refresh_attempts','Automatic link refreshes','attempts'],['http_timeout','HTTP timeout','s']],
-  alertControls:[
-    ['alert_cpu_percent','CPU alert threshold','%'],['alert_ram_percent','RAM alert threshold','%'],
-    ['alert_disk_percent','System disk threshold','%'],['alert_temperature_c','Temperature threshold','°C'],
-    ['alert_sustain_seconds','Usage must stay high for','s'],['alert_cooldown_minutes','Repeat alert cooldown','min']]
-};
-const savingSettings=new Map();let settingsSaveChain=Promise.resolve();
-function buildSettingControls(){
-  if($('#transferControls').children.length)return;
-  for(const [id,entries] of Object.entries(settingGroups))$('#'+id).innerHTML=entries.map(([key,label,unit,note])=>{
-    const spec=state.settings_schema[key];return `<label class="range-control"><span class="range-heading"><span>${E(label)}</span><output id="value-${key}" for="setting-${key}"></output></span><input id="setting-${key}" name="${key}" type="range" min="${spec.min}" max="${spec.max}" step="${spec.step}" data-unit="${E(unit)}" data-autosave><button type="button" class="range-edit" data-adjust-range="setting-${key}">Adjust</button><span class="range-bounds"><span>${spec.min}</span><span>${spec.max}</span></span>${note?`<small>${E(note)}</small>`:''}</label>`;
-  }).join('');
-}
-function rangeValue(field){return field._choices?field._choices[Number(field.value)]:Number(field.value);}
-function rangeLabel(field,value){return field.dataset.unit==='speed'?(value===0?'Unlimited':bytes(value*1024)+'/s'):value+' '+field.dataset.unit;}
-function paintRange(field){const value=rangeValue(field);$('#value-'+field.name).textContent=rangeLabel(field,value);field.setAttribute('aria-valuetext',rangeLabel(field,value));field.style.setProperty('--range-fill',100*(field.value-field.min)/(field.max-field.min||1)+'%');}
-function setRange(field,value){
-  if(field.dataset.unit==='speed'){
-    const min=state.settings_schema[field.name].min;
-    field._choices=[...new Set([min,128,256,512,1024,2048,4096,8192,16384,32768,65536,100000,Number(value)])].filter(x=>x>=min).sort((a,b)=>a-b);
-    field.min=0;field.max=field._choices.length-1;field.step=1;field.value=field._choices.indexOf(Number(value));
-    const bounds=$$('.range-bounds span',field.closest('label'));bounds[0].textContent=min?'1 KiB/s':'Unlimited';bounds[1].textContent='98 MiB/s';
-  }else field.value=value;
-  paintRange(field);
-}
-$('#settingsForm').addEventListener('input',e=>{if(e.target.type==='range')paintRange(e.target);});
-$('#settingsForm').addEventListener('change',e=>{
-  const field=e.target;if(!field.matches('[data-autosave]'))return;
-  const name=field.name,value=field.type==='checkbox'?field.checked:field.tagName==='SELECT'?field.value:rangeValue(field),ticket={};
-  savingSettings.set(name,ticket);$('#settingsSaveStatus').textContent='Saving…';$('#settingsSaveStatus').classList.remove('save-error');
-  settingsSaveChain=settingsSaveChain.then(async()=>{
-    if(savingSettings.get(name)!==ticket)return;
-    const previous=state.settings[name];
-    try{await api('settings',{[name]:value});state.settings[name]=value;}
-    catch(error){if(savingSettings.get(name)===ticket){if(field.type==='checkbox')field.checked=previous;else if(field.tagName==='SELECT')field.value=previous;else setRange(field,previous);}$('#settingsSaveStatus').classList.add('save-error');toast('Could not save '+name.replaceAll('_',' ')+': '+error.message,'error');}
-    finally{if(savingSettings.get(name)===ticket)savingSettings.delete(name);if(!savingSettings.size)$('#settingsSaveStatus').textContent=$('#settingsSaveStatus').classList.contains('save-error')?'Save failed · try again':'Saved automatically';}
   });
+};
+
+$('#deleteFolder').onclick = () => action(async () => {
+  if (!currentFolder) return;
+  const inv = await api('folders/inspect', { path: currentFolder });
+  if (!await uiMessage(`Delete "${currentFolder}" and all ${inv.files} file(s) (${bytes(inv.bytes)})?`, { title: 'Delete Folder', accept: 'Delete Permanently', danger: true })) return;
+  await api('folders/delete', { path: currentFolder, stamp: inv.stamp, confirm: true });
+  toast('Folder deleted.', 'success');
+  const up = currentFolder.split('/'); up.pop();
+  navigateFolder(up.join('/'), true);
 });
 
-function renderTelegramStatus(result){
-  const status=$('#telegramResult');
-  status.textContent=result.pending?'Test queued…':(result.ok?'Last delivery succeeded. ':'')+(result.diagnostics||[]).concat(result.errors||[],result.warnings||[]).join('; ')+(result.sent_at?' · '+appDate(result.sent_at):'');
-  status.classList.toggle('form-error',result.ok===false);
+$('#filesPage').addEventListener('click', e => {
+  const folderBtn = e.target.closest('[data-file-folder]');
+  if (folderBtn && !e.target.closest('[data-rename-folder]')) {
+    navigateFolder(folderBtn.dataset.fileFolder, true);
+    return;
+  }
+  const renameFolderBtn = e.target.closest('[data-rename-folder]');
+  if (renameFolderBtn) {
+    openOrganize('rename-folder', [{ path: renameFolderBtn.dataset.renameFolder, stamp: renameFolderBtn.dataset.stamp }]);
+    return;
+  }
+  const manageBtn = e.target.closest('[data-manage-file]');
+  if (manageBtn) {
+    openOrganize('rename', [{ path: entryRelPath(manageBtn.dataset.name), stamp: manageBtn.dataset.stamp }], manageBtn.dataset.name);
+    return;
+  }
+  const coverBtn = e.target.closest('[data-set-cover]');
+  if (coverBtn && currentFolder) {
+    action(async () => {
+      await api('folders/cover', { path: currentFolder, name: coverBtn.dataset.setCover });
+      toast('Folder cover updated.', 'success');
+      await loadFiles();
+    });
+    return;
+  }
+  const previewBtn = e.target.closest('[data-preview-file]');
+  if (previewBtn) {
+    openExplorerPreview(previewBtn.dataset.previewFile);
+  }
+});
+
+$('#fileList').addEventListener('change', e => {
+  const box = e.target.closest('[data-select-file]');
+  if (!box) return;
+  if (box.checked) selectedFiles.add(box.dataset.selectFile);
+  else selectedFiles.delete(box.dataset.selectFile);
+  const all = $$('#fileList [data-select-file]');
+  $('#selectAllFiles').checked = all.length > 0 && all.every(b => b.checked);
+  $('#fileSelectionCount').textContent = `${selectedFiles.size} selected`;
+  $('#selectedFileActions').hidden = selectedFiles.size === 0;
+});
+
+$('#selectAllFiles').onchange = e => {
+  const on = e.target.checked;
+  $$('#fileList [data-select-file]').forEach(b => {
+    b.checked = on;
+    if (on) selectedFiles.add(b.dataset.selectFile);
+    else selectedFiles.delete(b.dataset.selectFile);
+  });
+  $('#fileSelectionCount').textContent = `${selectedFiles.size} selected`;
+  $('#selectedFileActions').hidden = selectedFiles.size === 0;
+};
+
+let organizeCtx = null;
+function openOrganize(mode, items, initialName = '') {
+  organizeCtx = { mode, items };
+  const rename = mode === 'rename' || mode === 'rename-folder';
+  $('#organizeTitle').textContent = mode === 'rename-folder' ? 'Rename Folder' : mode === 'rename' ? 'Rename File' : mode === 'move' ? `Move ${items.length} File(s)` : `Copy ${items.length} File(s)`;
+  $('#organizeNameWrap').hidden = !rename;
+  $('#organizeFolderWrap').hidden = rename;
+  $('#organizeForm [name=name]').value = rename ? (mode === 'rename-folder' ? items[0].path.split('/').pop() : initialName) : '';
+  $('#organizeForm [name=folder]').value = '';
+  openDialog('organizeDialog');
 }
 
-$$("[data-queue-lane]").forEach(button=>button.onclick=()=>{queueLane=button.dataset.queueLane;selectedJobs.clear();queueOffset=0;$$("[data-queue-lane]").forEach(b=>{b.classList.toggle("selected",b===button);b.setAttribute("aria-pressed",String(b===button));});renderJobs();});
+$('#organizeForm').onsubmit = ev => action(async () => {
+  ev.preventDefault();
+  if (!organizeCtx) return;
+  const { mode, items } = organizeCtx;
+  if (mode === 'rename-folder') {
+    await api('folders/rename', { path: items[0].path, stamp: items[0].stamp, name: $('#organizeForm [name=name]').value.trim() });
+    toast('Folder renamed.', 'success');
+  } else if (mode === 'rename') {
+    await api('file/manage', { action: 'rename', path: items[0].path, stamp: items[0].stamp, name: $('#organizeForm [name=name]').value.trim() });
+    toast('File renamed.', 'success');
+  } else {
+    const folder = $('#organizeForm [name=folder]').value.trim();
+    const res = await api('files/manage', { action: mode, folder, files: items });
+    if (res.error) throw new Error(res.error);
+    selectedFiles.clear();
+    toast(`${res.results.length} file(s) updated.`, 'success');
+  }
+  closeDialog($('#organizeDialog'));
+  await loadFiles();
+});
 
-$('#clearRapidApiKeys').onclick=()=>action(async()=>{if(!await uiMessage('Remove all saved RapidAPI keys?',{danger:true,accept:'Remove'}))return;await api('settings',{clear_rapidapi_keys:true});await refresh();renderSettings();});
+function selectedFileItems() {
+  return [...selectedFiles].map(name => {
+    const e = currentEntries.find(x => x.name === name);
+    return e ? { path: entryRelPath(name), stamp: e.stamp } : null;
+  }).filter(Boolean);
+}
 
-$('#saveRapidApiProvider').onclick=()=>action(async()=>{await api('settings',{instagram_rapidapi_provider:JSON.parse($('#rapidApiProvider').value||'{}')});toast('Provider saved');await refresh();});
+$('#moveSelected').onclick = () => { const items = selectedFileItems(); if (items.length) openOrganize('move', items); };
+$('#copySelected').onclick = () => { const items = selectedFileItems(); if (items.length) openOrganize('copy', items); };
+$('#deleteSelected').onclick = () => action(async () => {
+  const files = selectedFileItems();
+  if (!files.length) return;
+  if (!await uiMessage(`Permanently delete ${files.length} selected file(s)?`, { title: 'Delete Files', accept: 'Delete', danger: true })) return;
+  await api('files/delete', { files, confirm: true });
+  selectedFiles.clear();
+  toast(`Deleted ${files.length} file(s).`, 'success');
+  await loadFiles();
+});
+
+$('#uploadFiles').onchange = async e => {
+  const input = e.target;
+  const list = [...(input.files || [])];
+  if (!list.length) return;
+  const box = $('#uploadProgress');
+  box.hidden = false;
+  box.innerHTML = '';
+  input.disabled = true;
+  try {
+    for (const file of list) {
+      const row = document.createElement('div');
+      row.className = 'upload-row';
+      row.innerHTML = `<strong>${E(file.name)}</strong><span>Starting…</span>`;
+      box.appendChild(row);
+      const statusSpan = row.querySelector('span');
+      try {
+        const started = await api('files/upload', { action: 'start', folder: currentFolder, name: file.name, size: file.size });
+        const chunkBytes = started.chunk_bytes || (4 * 1024 * 1024);
+        const t0 = performance.now();
+        let offset = 0;
+        while (offset < file.size) {
+          const slice = file.slice(offset, offset + chunkBytes);
+          const resp = await fetch('/api/files/upload', {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: {
+              'Content-Type': 'application/octet-stream',
+              'X-Zedair-CSRF': state.csrf,
+              'X-Zedair-Upload': started.id,
+              'X-Zedair-Offset': String(offset),
+            },
+            body: slice,
+          });
+          const body = await resp.json();
+          if (!resp.ok) throw new Error(body.error || 'Upload chunk failed');
+          offset = body.offset;
+          statusSpan.textContent = `${Math.round(100 * offset / file.size)}%`;
+        }
+        await api('files/upload', { action: 'finish', id: started.id });
+        const secs = Math.max(0.05, (performance.now() - t0) / 1000);
+        statusSpan.textContent = file.size > 0 ? `Uploaded · ${rate(file.size / secs)} average` : 'Uploaded';
+      } catch (err) {
+        statusSpan.textContent = err.message || 'Failed';
+      }
+    }
+    await loadFiles();
+  } finally {
+    input.value = '';
+    input.disabled = false;
+  }
+};
+
+/* Unified Preview Theater */
+function renderPreviewItem() {
+  const item = previewList[previewIndex];
+  if (!item) return;
+  $('#previewTitle').textContent = item.title || item.name || 'Preview';
+  $('#previewMeta').textContent = item.meta || '';
+  $('#previewCounter').textContent = previewList.length > 1 ? `${previewIndex + 1} of ${previewList.length}` : '1 of 1';
+  $('#previewPrev').disabled = previewIndex <= 0;
+  $('#previewNext').disabled = previewIndex >= previewList.length - 1;
+  const dl = $('#previewDownload');
+  if (item.downloadUrl) { dl.hidden = false; dl.href = item.downloadUrl; }
+  else dl.hidden = true;
+
+  const stage = $('#previewStage');
+  stage.innerHTML = '';
+  if (item.kind === 'video') {
+    const vid = document.createElement('video');
+    vid.controls = true;
+    vid.autoplay = true;
+    vid.playsInline = true;
+    vid.src = item.src;
+    stage.appendChild(vid);
+  } else if (item.kind === 'text') {
+    const pre = document.createElement('pre');
+    pre.className = 'preview-code';
+    pre.textContent = 'Loading…';
+    stage.appendChild(pre);
+    fetch(item.src, { credentials: 'same-origin' })
+      .then(r => r.ok ? r.text() : Promise.reject(new Error(`HTTP ${r.status}`)))
+      .then(txt => { pre.textContent = txt; })
+      .catch(err => { pre.textContent = err.message; });
+  } else {
+    const img = document.createElement('img');
+    img.alt = item.title || '';
+    img.src = item.src;
+    stage.appendChild(img);
+  }
+}
+
+function openExplorerPreview(name) {
+  const media = currentEntries.filter(e => !e.directory && e.preview);
+  const idx = media.findIndex(e => e.name === name);
+  if (idx < 0) {
+    window.location.href = `/api/file?path=${encodeURIComponent(entryRelPath(name))}`;
+    return;
+  }
+  previewList = media.map(e => {
+    const rel = entryRelPath(e.name);
+    return {
+      name: e.name,
+      title: e.name,
+      meta: `${bytes(e.size)} · ${appDateShort(e.date)}`,
+      kind: e.preview === 'video' ? 'video' : 'image',
+      src: `/api/preview?path=${encodeURIComponent(rel)}`,
+      downloadUrl: `/api/file?path=${encodeURIComponent(rel)}`,
+    };
+  });
+  previewIndex = idx;
+  renderPreviewItem();
+  openDialog('previewDialog');
+}
+
+window.openExternalPreview = function (items, startIndex = 0) {
+  if (!items || !items.length) return;
+  previewList = items;
+  previewIndex = Math.max(0, Math.min(startIndex, items.length - 1));
+  renderPreviewItem();
+  openDialog('previewDialog');
+};
+
+$('#previewPrev').onclick = () => { if (previewIndex > 0) { previewIndex--; renderPreviewItem(); } };
+$('#previewNext').onclick = () => { if (previewIndex < previewList.length - 1) { previewIndex++; renderPreviewItem(); } };
+$('#previewDialog').addEventListener('close', () => { $('#previewStage').innerHTML = ''; });
+document.addEventListener('keydown', e => {
+  if (!$('#previewDialog').open) return;
+  if (e.key === 'ArrowLeft') { e.preventDefault(); $('#previewPrev').click(); }
+  if (e.key === 'ArrowRight') { e.preventDefault(); $('#previewNext').click(); }
+});
+
+/* Speed Test */
+function renderSpeed() {
+  const sp = state.speedtest || {};
+  const running = sp.status === 'running';
+  const latest = (sp.history || []).find(r => r.status === 'done') || {};
+  const dlVal = running && sp.phase === 'download' && sp.live_mbps != null ? sp.live_mbps : (sp.download_mbps ?? latest.download_mbps);
+  const ulVal = running && sp.phase === 'upload' && sp.live_mbps != null ? sp.live_mbps : (sp.upload_mbps ?? latest.upload_mbps);
+  const pingVal = sp.latency_ms ?? sp.ping_ms ?? latest.ping_ms;
+  const jitterVal = sp.jitter_ms ?? latest.jitter_ms;
+
+  $('#speedLivePanel').innerHTML = `
+    <div class="speed-panel-grid">
+      <div class="section-head">
+        <div>
+          <h3>${E(running ? `Testing (${sp.phase || 'starting'})…` : sp.installed ? 'Ready for Speed Test' : 'Ookla Speedtest Engine Not Installed')}</h3>
+          <p class="muted">${E(sp.detail || '')}</p>
+        </div>
+        <div class="row-actions">
+          ${running
+            ? `<button type="button" id="speedCancelBtn" class="danger-outline">Stop Test</button>`
+            : `<button type="button" id="speedStartBtn" class="primary" ${sp.installed ? '' : 'disabled'}>Run Speed Test</button>`}
+        </div>
+      </div>
+      ${running ? `<div class="progress-bar"><span style="width:${Math.round(Number(sp.progress) || 0)}%"></span></div>` : ''}
+      ${!sp.consent ? `<label class="switch-row"><input id="speedConsentCheck" type="checkbox"><span>I accept Ookla’s Speedtest CLI license, EULA, and privacy policy before running a test.</span></label>` : ''}
+      <div class="speed-readouts">
+        <div class="speed-metric"><span>Download</span><strong>${dlVal != null ? `${Number(dlVal).toFixed(1)} Mbps` : '—'}</strong></div>
+        <div class="speed-metric"><span>Upload</span><strong>${ulVal != null ? `${Number(ulVal).toFixed(1)} Mbps` : '—'}</strong></div>
+        <div class="speed-metric"><span>Ping</span><strong>${pingVal != null ? `${Number(pingVal).toFixed(1)} ms` : '—'}</strong></div>
+        <div class="speed-metric"><span>Jitter</span><strong>${jitterVal != null ? `${Number(jitterVal).toFixed(1)} ms` : '—'}</strong></div>
+      </div>
+      ${!sp.installed ? `<div class="inline-alert warn">Install the official engine on the host: <code>sudo bash /opt/zedair/install-speedtest.sh</code></div>` : ''}
+    </div>
+  `;
+
+  $('#speedStartBtn')?.addEventListener('click', () => action(async () => {
+    const consent = !!sp.consent || !!$('#speedConsentCheck')?.checked;
+    await api('speedtest', { action: 'start', accept_terms: consent });
+    toast('Speed test started.', 'info');
+    await refresh();
+  }));
+  $('#speedCancelBtn')?.addEventListener('click', () => action(async () => {
+    await api('speedtest', { action: 'cancel' });
+    toast('Stopping speed test…', 'info');
+    await refresh();
+  }));
+
+  const hist = sp.history || [];
+  const doneHist = hist.filter(h => h.status === 'done' && h.download_mbps != null);
+  const avgDl = doneHist.length ? doneHist.reduce((a, b) => a + b.download_mbps, 0) / doneHist.length : null;
+  const peakDl = doneHist.length ? Math.max(...doneHist.map(h => h.download_mbps)) : null;
+  const avgUl = doneHist.length ? doneHist.reduce((a, b) => a + (b.upload_mbps || 0), 0) / doneHist.length : null;
+  const avgPing = doneHist.length ? doneHist.reduce((a, b) => a + (b.ping_ms || 0), 0) / doneHist.length : null;
+
+  $('#speedSummaryStats').innerHTML = `
+    <div class="stat-card"><span>Avg Download</span><strong>${avgDl != null ? `${avgDl.toFixed(1)}` : '—'}</strong><span>Mbps (${doneHist.length} runs)</span></div>
+    <div class="stat-card"><span>Peak Download</span><strong>${peakDl != null ? `${peakDl.toFixed(1)}` : '—'}</strong><span>Mbps</span></div>
+    <div class="stat-card"><span>Avg Upload</span><strong>${avgUl != null ? `${avgUl.toFixed(1)}` : '—'}</strong><span>Mbps</span></div>
+    <div class="stat-card"><span>Avg Ping</span><strong>${avgPing != null ? `${avgPing.toFixed(1)}` : '—'}</strong><span>ms</span></div>
+  `;
+
+  const rows = hist.filter(h => speedFilter === 'all' ? true : speedFilter === 'done' ? h.status === 'done' : h.status !== 'done');
+  const totalPages = Math.max(1, Math.ceil(rows.length / speedPageSize));
+  if (speedPage > totalPages) speedPage = totalPages;
+  const slice = rows.slice((speedPage - 1) * speedPageSize, speedPage * speedPageSize);
+
+  const histEl = $('#speedHistory');
+  if (!slice.length) {
+    histEl.innerHTML = '<div class="sub-card muted">No speed test history for this filter.</div>';
+  } else {
+    histEl.innerHTML = `
+      <div class="table-wrap">
+        <table class="data-table">
+          <thead><tr><th>Date</th><th>Download</th><th>Upload</th><th>Ping</th><th>Server / Engine</th><th>Status</th></tr></thead>
+          <tbody>
+            ${slice.map(h => `
+              <tr>
+                <td>${E(appDate(h.finished || h.started))}</td>
+                <td><strong>${h.download_mbps != null ? `${Number(h.download_mbps).toFixed(1)} Mbps` : '—'}</strong></td>
+                <td>${h.upload_mbps != null ? `${Number(h.upload_mbps).toFixed(1)} Mbps` : '—'}</td>
+                <td>${h.ping_ms != null ? `${Number(h.ping_ms).toFixed(1)} ms` : '—'}</td>
+                <td>${E(h.server_name || h.isp || h.engine || 'ookla')}</td>
+                <td><span class="badge ${h.status === 'done' ? 'ok' : h.status === 'error' ? 'err' : ''}">${E(h.status || 'done')}</span></td>
+              </tr>
+            `).join('')}
+          </tbody>
+        </table>
+      </div>
+    `;
+  }
+  $('#speedPager').hidden = totalPages <= 1;
+  $('#speedPageInfo').textContent = `Page ${speedPage} of ${totalPages}`;
+  $('#speedPrev').disabled = speedPage <= 1;
+  $('#speedNext').disabled = speedPage >= totalPages;
+}
+
+$('#speedHoldBtn').onclick = () => $('#holdToggle').click();
+$$('[data-speed-filter]').forEach(b => b.onclick = () => {
+  speedFilter = b.dataset.speedFilter;
+  speedPage = 1;
+  $$('[data-speed-filter]').forEach(x => x.classList.toggle('selected', x === b));
+  renderSpeed();
+});
+$('#speedPrev').onclick = () => { if (speedPage > 1) { speedPage--; renderSpeed(); } };
+$('#speedNext').onclick = () => { speedPage++; renderSpeed(); };
+
+/* Tools */
+function renderTools() {
+  const fbReady = !!state.tools?.facebook_browser;
+  const plat = $('#profilePlatform').value;
+  $('#fbToolWarning').hidden = !(plat === 'facebook' && !fbReady);
+  if (plat === 'facebook' && !fbReady) {
+    $('#fbToolWarning').textContent = 'Facebook profile browser collector not installed. Run sudo bash /opt/zedair/install-facebook.sh on the host.';
+  }
+  const profileJobs = (state.jobs || []).filter(j => !!j.profile_mode);
+  $('#profileJobsSummary').textContent = `${profileJobs.filter(j => j.status === 'running').length} active · ${profileJobs.length} total`;
+  $('#profileJobs').innerHTML = profileJobs.length ? profileJobs.slice(0, 20).map(j => `
+    <div class="job-row">
+      <div class="job-main">
+        <div class="job-title-line">${jobStatusBadge(j)}<span class="job-title">${E(j.name || j.url)}</span></div>
+        <div class="job-meta"><span>Mode: ${E(j.profile_mode)}</span><span>${j.items || 0} saved</span><span>${E(j.detail || '')}</span></div>
+      </div>
+      <div class="job-controls">
+        ${['paused', 'error', 'blocked'].includes(j.status) && j.profile_username ? `<button type="button" class="small-btn primary" data-prof-retry="${E(j.id)}" data-limit="${j.scroll_limit || 2000}">Retry Depth</button>` : ''}
+        <button type="button" class="small-btn" data-prof-detail="${E(j.id)}">Details</button>
+      </div>
+    </div>
+  `).join('') : '<div class="sub-card muted">No profile collection jobs yet.</div>';
+}
+
+$('#profilePlatform').onchange = () => renderTools();
+$('#profileForm').onsubmit = ev => action(async () => {
+  ev.preventDefault();
+  const fd = new FormData(ev.currentTarget);
+  const res = await api('profiles', {
+    platform: fd.get('platform'),
+    profile: String(fd.get('profile') || '').trim(),
+    mode: fd.get('mode'),
+    scroll_limit: Number(fd.get('scroll_limit') || 2000),
+    folder: String(fd.get('folder') || '').trim(),
+  });
+  ev.currentTarget.reset();
+  toast(`Profile queued → ${res.destination}.`, 'success');
+  await refresh();
+});
+
+$('#storiesForm').onsubmit = ev => action(async () => {
+  ev.preventDefault();
+  const fd = new FormData(ev.currentTarget);
+  const res = await api('instagram/stories', {
+    mode: fd.get('mode'),
+    profile: String(fd.get('profile') || '').trim(),
+    folder: String(fd.get('folder') || '').trim(),
+  });
+  ev.currentTarget.reset();
+  toast(`Collection queued → ${res.destination}.`, 'success');
+  await refresh();
+});
+
+$('#profileJobs').addEventListener('click', e => {
+  const rBtn = e.target.closest('[data-prof-retry]');
+  if (rBtn) {
+    action(async () => {
+      const val = await uiMessage('Scroll limit (10–10000) for retrying this profile feed:', {
+        title: 'Retry Profile Depth', prompt: true, defaultValue: rBtn.dataset.limit || '2000', accept: 'Retry Profile',
+      });
+      if (val === null) return;
+      await api('profiles/retry', { id: rBtn.dataset.profRetry, scroll_limit: Number(val) });
+      toast('Profile queued to continue.', 'success');
+      await refresh();
+    });
+    return;
+  }
+  const dBtn = e.target.closest('[data-prof-detail]');
+  if (dBtn) showDetail(dBtn.dataset.profDetail);
+});
+
+/* Settings -> General */
+function settingGroups() {
+  return [
+    {
+      title: 'Concurrency & Bandwidth',
+      items: [
+        ['simultaneous_downloads', 'Simultaneous media downloads', ''],
+        ['media_kib', 'Media speed cap (0 = unlimited)', ' KiB/s', true],
+        ['torrent_down_kib', 'Torrent download cap (0 = unlimited)', ' KiB/s', true],
+        ['torrent_up_kib', 'Torrent upload cap', ' KiB/s', true],
+        ['seed_ratio', 'Target torrent seed ratio (0 = seed indefinitely)', '', true],
+      ],
+    },
+    {
+      title: 'Storage & Retry Policy',
+      items: [
+        ['reserve_gib', 'External Storage reserve headroom', ' GiB', true],
+        ['playlist_limit', 'Max playlist items per URL', ' items', true],
+        ['retry_count', 'Automatic transient retries', ' attempts', true],
+        ['http_timeout', 'HTTP connection timeout', 's'],
+      ],
+    },
+    {
+      title: 'Social Pacing & Cooldowns',
+      items: [
+        ['instagram_gap_min', 'Instagram delay min', 's'],
+        ['instagram_gap_max', 'Instagram delay max', 's'],
+        ['instagram_media_min', 'Instagram post gap min', 's'],
+        ['instagram_media_max', 'Instagram post gap max', 's'],
+        ['instagram_cooldown_minutes', 'Instagram rate-limit wait', ' min'],
+        ['threads_gap_min', 'Threads delay min', 's'],
+        ['threads_gap_max', 'Threads delay max', 's'],
+        ['threads_cooldown_minutes', 'Threads rate-limit wait', ' min'],
+      ],
+    },
+    {
+      title: 'Browser Extractor & Torrents',
+      items: [
+        ['torrent_concurrency', 'Max active torrents', ''],
+        ['torrent_memory_mib', 'Transmission RAM ceiling', ' MiB'],
+        ['torrent_peers_global', 'Global torrent peer limit', ' peers'],
+        ['torrent_peers_per_torrent', 'Peers per torrent', ' peers'],
+        ['browser_timeout', 'Browser extractor timeout', 's'],
+        ['browser_settle', 'Browser media settle wait', 's'],
+        ['browser_min_memory_mib', 'Min free RAM for browser launch', ' MiB'],
+        ['browser_memory_wait', 'Browser memory wait timeout', 's'],
+        ['browser_max_frames', 'Max inspected frames', ''],
+        ['browser_candidates', 'Max network candidates', ''],
+        ['refresh_attempts', 'URL refresh retry count', ''],
+      ],
+    },
+  ];
+}
+
+function buildRangeRow(key, label, unit = '') {
+  const meta = state.settings_schema?.[key] || { min: 0, max: 100, step: 1 };
+  const val = state.settings?.[key] ?? meta.min;
+  return `
+    <div class="range-row">
+      <div class="range-head">
+        <label for="set-${E(key)}">${E(label)}</label>
+        <div class="row-actions">
+          <strong id="value-${E(key)}">${E(val)}${E(unit)}</strong>
+          <button type="button" class="small-btn touch-adjust" data-adjust-range="set-${E(key)}">Adjust</button>
+        </div>
+      </div>
+      <input id="set-${E(key)}" name="${E(key)}" type="range" min="${meta.min}" max="${meta.max}" step="${meta.step || 1}" value="${E(val)}" data-unit="${E(unit)}">
+    </div>
+  `;
+}
+
+function buildGeneralFormOnce() {
+  if (settingsLoaded || !Object.keys(state.settings_schema || {}).length) return;
+  settingsLoaded = true;
+  const groupsHtml = settingGroups().map(g => `
+    <div class="card panel-card stack">
+      <h3>${E(g.title)}</h3>
+      ${g.items.map(([k, label, unit]) => buildRangeRow(k, label, unit)).join('')}
+    </div>
+  `).join('');
+
+  $('#generalSettingGroups').innerHTML = groupsHtml + `
+    <div class="card panel-card stack" style="grid-column:1/-1">
+      <h3>Extractor Privacy &amp; Ad Filtering</h3>
+      <div class="switch-grid">
+        <label class="switch-row"><input type="checkbox" name="auto_cookies"><span>Auto-attach domain cookies</span></label>
+        <label class="switch-row"><input type="checkbox" name="block_trackers"><span>Block ad/tracker hosts during browser fallback</span></label>
+      </div>
+      <div>
+        <label for="set-tracker_domains">Blocked Ad / Tracker Hostnames (comma-separated)</label>
+        <input id="set-tracker_domains" name="tracker_domains" value="${E(state.settings?.tracker_domains || '')}">
+      </div>
+    </div>
+  `;
+
+  $('#telegramAlertRanges').innerHTML = [
+    ['alert_cpu_percent', 'Critical CPU alert threshold', '%'],
+    ['alert_ram_percent', 'Critical RAM alert threshold', '%'],
+    ['alert_disk_percent', 'System disk usage threshold', '%'],
+    ['alert_temperature_c', 'CPU temperature threshold', '°C'],
+    ['alert_sustain_seconds', 'Sustain duration before firing alert', 's'],
+    ['alert_cooldown_minutes', 'Alert repeat cooldown', ' min'],
+  ].map(([k, l, u]) => buildRangeRow(k, l, u)).join('');
+
+  const form = $('#settingsForm');
+  form.addEventListener('change', async e => {
+    const t = e.target;
+    if (!t.name) return;
+    if (['telegram_bot_token', 'telegram_chat_id', 'telegram_admin_id'].includes(t.name)) return;
+    const val = t.type === 'checkbox' ? t.checked : t.type === 'range' ? (Number.isInteger(Number(t.step || 1)) ? parseInt(t.value, 10) : parseFloat(t.value)) : t.value;
+    $('#settingsSaveStatus').textContent = 'Saving…';
+    try {
+      await api('settings', { [t.name]: val });
+      $('#settingsSaveStatus').textContent = 'Saved automatically';
+      await refresh();
+    } catch (err) {
+      $('#settingsSaveStatus').textContent = err.message || 'Error saving';
+      toast(err.message, 'error');
+    }
+  });
+  form.addEventListener('input', e => {
+    const t = e.target;
+    if (t.type === 'range' && t.name) {
+      const disp = $('#value-' + t.name);
+      if (disp) disp.textContent = `${t.value}${t.dataset.unit || ''}`;
+    }
+  });
+}
+
+function syncGeneralSettingsValues() {
+  buildGeneralFormOnce();
+  const s = state.settings || {};
+  $$('#settingsForm input[name]').forEach(inp => {
+    if (['telegram_bot_token', 'telegram_chat_id', 'telegram_admin_id'].includes(inp.name)) {
+      if (document.activeElement !== inp) inp.value = inp.name === 'telegram_bot_token' ? '' : (s[inp.name] || '');
+      return;
+    }
+    if (document.activeElement === inp) return;
+    if (inp.type === 'checkbox') inp.checked = !!s[inp.name];
+    else if (s[inp.name] !== undefined) inp.value = s[inp.name];
+    const disp = $('#value-' + inp.name);
+    if (disp && s[inp.name] !== undefined) disp.textContent = `${s[inp.name]}${inp.dataset.unit || ''}`;
+  });
+  $('#telegramTokenState').textContent = s.telegram_token_set ? 'Bot token stored safely (leave blank to keep existing).' : 'No bot token stored yet.';
+  const last = state.telegram_result || {};
+  const box = $('#telegramStatusBox');
+  if (last.errors?.length || last.warnings?.length || last.delivered?.length) {
+    box.hidden = false;
+    box.className = 'inline-alert ' + (last.errors?.length ? 'error' : 'ok');
+    box.textContent = last.errors?.length ? last.errors.join(' · ') : `Delivered to ${last.delivered.join(', ')}${last.warnings?.length ? ' (' + last.warnings.join('; ') + ')' : ''}`;
+  } else {
+    box.hidden = true;
+  }
+  loadTimezones();
+}
+
+async function loadTimezones() {
+  if (timezonesLoaded || !state.authenticated) return;
+  try {
+    const r = await api('timezones');
+    timezonesLoaded = true;
+    $('#globalTimezone').innerHTML = (r.timezones || ['Asia/Kolkata', 'UTC']).map(z => `<option value="${E(z)}">${E(z)}</option>`).join('');
+    $('#globalTimezone').value = appTz();
+  } catch {}
+}
+
+$('#globalTimezone').onchange = e => action(async () => {
+  await api('settings', { timezone: e.target.value });
+  toast('Timezone updated.', 'success');
+  await refresh();
+});
+
+function gatherTelegramConnectionPayload() {
+  return {
+    telegram_bot_token: $('#telegramToken').value.trim(),
+    telegram_chat_id: $('#telegramChatId').value.trim(),
+    telegram_admin_id: $('#telegramAdminId').value.trim(),
+  };
+}
+
+$('#settingsForm').onsubmit = ev => {
+  ev.preventDefault();
+  action(async () => {
+    await api('settings', gatherTelegramConnectionPayload());
+    $('#telegramToken').value = '';
+    toast('Connection settings saved.', 'success');
+    await refresh();
+  });
+};
+
+$('#telegramTest').onclick = () => action(async () => {
+  await api('settings', gatherTelegramConnectionPayload());
+  $('#telegramToken').value = '';
+  await api('telegram/test', {});
+  toast('Connection saved; test queued.', 'success');
+  await refresh();
+});
+
+$('#telegramClearToken').onclick = () => action(async () => {
+  if (!await uiMessage('Clear saved Telegram bot token?', { title: 'Clear Telegram Token', accept: 'Clear Token', danger: true })) return;
+  await api('settings', { clear_telegram_token: true });
+  toast('Telegram bot token removed.', 'success');
+  await refresh();
+});
+
+/* Settings -> Platforms & Cookies */
+function renderPlatform() {
+  $$('[data-platform]').forEach(b => b.classList.toggle('selected', b.dataset.platform === currentPlatform));
+  const p = state.platforms?.[currentPlatform] || {};
+  const pf = $('#platformForm');
+  pf.elements.enabled.checked = p.enabled !== false;
+  pf.elements.require_cookies.checked = !!p.require_cookies;
+  pf.elements.videos.value = p.videos || 'best';
+  pf.elements.container.value = p.container || 'mp4';
+  pf.elements.folder.value = p.folder || '';
+
+  const cStat = state.cookie_status?.[currentPlatform] || {};
+  const cBadge = $('#cookieStatusBadge');
+  cBadge.textContent = cStat.usable ? 'Active Session' : cStat.exists ? 'Needs Refresh' : 'No Session';
+  cBadge.className = 'badge ' + (cStat.usable ? 'ok' : cStat.exists ? 'warn' : '');
+  $('#sessionTokenWrap').hidden = !['instagram', 'reddit'].includes(currentPlatform);
+  $('#cookieSessionLabel').innerHTML = currentPlatform === 'reddit' ? 'Reddit Session (<code>reddit_session</code>)' : 'Instagram Session (<code>sessionid</code>)';
+  $('#cookieSessionId').value = '';
+  $('#cookieText').value = '';
+
+  const rapidCard = $('#rapidApiCard');
+  rapidCard.hidden = currentPlatform !== 'instagram';
+  const s = state.settings || {};
+  $('#rapidMode').value = s.instagram_rapidapi_mode || 'off';
+  $('#rapidProvider').value = s.instagram_rapidapi_provider || '';
+  $('#rapidSaveThumb').checked = !!s.instagram_rapidapi_save_thumb;
+  $('#rapidApiSavedCount').textContent = `${s.instagram_rapidapi_key_count || 0} keys`;
+  $('#rapidKeysSaved').textContent = (s.instagram_rapidapi_saved_keys || []).length ? 'Saved: ' + s.instagram_rapidapi_saved_keys.join(', ') : 'No RapidAPI keys saved.';
+}
+
+$$('[data-platform]').forEach(b => b.onclick = () => { currentPlatform = b.dataset.platform; renderPlatform(); });
+
+$('#platformForm').onsubmit = ev => action(async () => {
+  ev.preventDefault();
+  const fd = new FormData(ev.currentTarget);
+  await api('platforms', {
+    platform: currentPlatform,
+    values: {
+      enabled: !!fd.get('enabled'),
+      require_cookies: !!fd.get('require_cookies'),
+      videos: fd.get('videos'),
+      container: fd.get('container'),
+      folder: String(fd.get('folder') || '').trim(),
+    },
+  });
+  toast('Platform defaults saved.', 'success');
+  await refresh();
+});
+
+$('#cookieFileInput').onchange = async e => {
+  const f = e.target.files?.[0];
+  if (!f) return;
+  $('#cookieText').value = await f.text();
+  e.target.value = '';
+};
+
+$('#sessionForm').onsubmit = ev => action(async () => {
+  ev.preventDefault();
+  const txt = $('#cookieText').value.trim();
+  const sid = $('#cookieSessionId').value.trim();
+  if (!txt && !sid) { toast('Paste cookies.txt or enter a session token.', 'warning'); return; }
+  const payload = { slot: currentPlatform };
+  if (txt) payload.cookies_txt = txt;
+  if (sid) payload.fields = currentPlatform === 'reddit' ? { reddit_session: sid } : { sessionid: sid };
+  await api('cookies', payload);
+  toast(`Saved ${currentPlatform} cookies.`, 'success');
+  await refresh();
+});
+
+$('#deleteCookieBtn').onclick = () => action(async () => {
+  if (!await uiMessage(`Clear saved cookies for ${currentPlatform}?`, { title: 'Clear Cookies', accept: 'Clear', danger: true })) return;
+  await api('cookies', { slot: currentPlatform, delete: true });
+  toast(`Cleared ${currentPlatform} cookies.`, 'success');
+  await refresh();
+});
+
+$('#saveRapidApiBtn').onclick = () => action(async () => {
+  await api('settings', {
+    instagram_rapidapi_mode: $('#rapidMode').value,
+    instagram_rapidapi_provider: $('#rapidProvider').value.trim(),
+    instagram_rapidapi_save_thumb: $('#rapidSaveThumb').checked,
+    instagram_rapidapi_keys: $('#rapidKeys').value,
+  });
+  $('#rapidKeys').value = '';
+  toast('Instagram RapidAPI configuration saved.', 'success');
+  await refresh();
+});
+
+$('#clearRapidApiBtn').onclick = () => action(async () => {
+  if (!await uiMessage('Remove all stored RapidAPI keys?', { title: 'Clear API Keys', accept: 'Clear Keys', danger: true })) return;
+  await api('settings', { clear_rapidapi_keys: true });
+  toast('RapidAPI keys cleared.', 'success');
+  await refresh();
+});
+
+/* Settings -> Storage, Account, About */
+function renderStoragePanel() {
+  const s = state.storage || {};
+  const pct = s.total ? Math.round(100 * (s.total - s.free) / s.total) : 0;
+  $('#storageDetailCard').innerHTML = `
+    <div class="tools-grid">
+      <div class="about-kv"><span>Status</span><strong class="${s.ready ? 'ok' : ''}">${E(s.ready ? 'Mounted & Ready' : (s.reason || 'Unavailable'))}</strong></div>
+      <div class="about-kv"><span>Capacity</span><strong>${s.total ? `${bytes(s.free)} free of ${bytes(s.total)} (${pct}% used)` : '—'}</strong></div>
+      <div class="about-kv"><span>Mount Point</span><strong>${E(s.mount || '—')}</strong></div>
+      <div class="about-kv"><span>Media Root</span><strong>${E(s.root || '—')}</strong></div>
+    </div>
+  `;
+}
+
+function renderAbout() {
+  const a = state.about || {};
+  const ver = state.version || a.version || '3.0.0';
+  $('#appVersion').textContent = 'v' + ver;
+  const engines = Object.entries(state.engine_versions || {}).map(([k, v]) => `${k} ${v}`).join(' · ');
+  $('#aboutGrid').innerHTML = `
+    <div class="about-kv"><span>Application</span><strong>ZDL (v${E(ver)})</strong></div>
+    <div class="about-kv"><span>Semantic Version</span><strong>Major ${a.semver?.major ?? 3} · Minor ${a.semver?.minor ?? 0} · Patch ${a.semver?.patch ?? 0}</strong></div>
+    <div class="about-kv"><span>Service Uptime</span><strong>${eta(state.uptime)}</strong></div>
+    <div class="about-kv"><span>Python Runtime</span><strong>${E(a.python || '—')}</strong></div>
+    <div class="about-kv"><span>App Directory</span><strong>${E(a.app_dir || '/opt/zedair')}</strong></div>
+    <div class="about-kv"><span>State Directory</span><strong>${E(a.state_dir || '/var/lib/zedair')}</strong></div>
+    <div class="about-kv"><span>External Storage Root</span><strong>${E(a.storage_root || state.storage?.root || '—')}</strong></div>
+    <div class="about-kv"><span>Core Engines</span><strong>${E(engines || '—')}</strong></div>
+  `;
+}
+
+$('#passwordForm').onsubmit = ev => action(async () => {
+  ev.preventDefault();
+  const fd = new FormData(ev.currentTarget);
+  const old = String(fd.get('old') || '');
+  const password = String(fd.get('password') || '');
+  const confirm = String(fd.get('confirm') || '');
+  if (password !== confirm) { toast('New passwords do not match.', 'warning'); return; }
+  await api('password', { old, password });
+  ev.currentTarget.reset();
+  state.authenticated = false;
+  updateAuthScreen();
+  toast('Password changed. Sign in with your new password.', 'success');
+});
+
+/* State & Fast Progress Loops */
+async function refresh() {
+  if (!state.authenticated) return;
+  try {
+    const snap = await api('state');
+    pollFails = 0;
+    setConnectionStatus(true);
+    Object.assign(state, snap);
+    renderOverview();
+    renderJobs(false);
+    renderTorrents();
+    syncGeneralSettingsValues();
+    if (currentPage === 'speed') renderSpeed();
+    if (currentPage === 'tools') renderTools();
+    if (currentPage === 'settings' && settingsTab === 'storage') renderStoragePanel();
+    if (currentPage === 'settings' && settingsTab === 'about') renderAbout();
+    if (typeof pollTasks === 'function') pollTasks();
+  } catch (err) {
+    pollFails++;
+    if (pollFails >= 2) setConnectionStatus(false);
+  }
+}
+
+async function pollFastProgress() {
+  if (!state.authenticated || document.hidden) return;
+  const hasRunning = (state.jobs || []).some(j => j.status === 'running');
+  if (!hasRunning) return;
+  try {
+    const res = await api('progress');
+    for (const live of res.jobs || []) {
+      const target = state.jobs.find(j => j.id === live.id);
+      if (target) Object.assign(target, live);
+    }
+    renderJobs(true);
+    renderOverview();
+  } catch {}
+}
+
+async function boot() {
+  hydrateIcons();
+  applyTheme(darkMode);
+  attachFolderCombo($('#dlFolder'), $('#folderSuggestionsMenu'));
+  attachFolderCombo($('#torrentFolder'), $('#torrentForm .folder-menu'));
+  attachFolderCombo($('#organizeFolder'), $('#organizeForm .folder-menu'));
+  attachFolderCombo($('#profileFolder'), $('#profileForm .folder-menu'));
+  attachFolderCombo($('#storiesFolder'), $('#storiesForm .folder-menu'));
+
+  const tryAuth = async () => {
+    try {
+      const a = await api('auth');
+      pollFails = 0;
+      setConnectionStatus(true);
+      state.setup = !!a.setup;
+      state.authenticated = !!a.authenticated;
+      state.csrf = a.csrf || '';
+      updateAuthScreen();
+      if (state.authenticated) await refresh();
+    } catch (err) {
+      toast(err.message || 'Connecting to server…', 'warning');
+      setTimeout(tryAuth, 2000);
+    }
+  };
+  await tryAuth();
+  refreshTimer = setInterval(refresh, 2500);
+  fastTimer = setInterval(pollFastProgress, 900);
+}
+
+boot();

@@ -1450,7 +1450,7 @@ class Handler(BaseHTTPRequestHandler):
         elif p.path == '/api/progress':
             jobs=d.rows("SELECT id,status,name,progress,items,engine FROM jobs WHERE status='running' AND remove_requested=0")
             for job in jobs:
-                job.update({k:v for k,v in d.live_progress(job['id']).items() if k in ('progress','name','speed','eta','eta_estimated','transfer_state','detail','engine')})
+                job.update({k:v for k,v in d.live_progress(job['id']).items() if k in ('progress','progress_unknown','bytes','total_bytes','name','speed','eta','eta_estimated','transfer_state','detail','engine')})
             self.reply({'jobs':jobs})
         elif p.path == '/api/folders':
             relative = query.get('path', [''])[0]
