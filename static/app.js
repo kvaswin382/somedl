@@ -230,7 +230,7 @@ function closeDialog(dlg) {
 }
 
 document.addEventListener('click', e => {
-  const closeBtn = e.target.closest('[data-close]');
+  const closeBtn = e.target.closest('[data-close], [data-dialog-cancel]');
   if (closeBtn) {
     const dlg = closeBtn.closest('dialog');
     if (dlg) closeDialog(dlg);
@@ -883,7 +883,7 @@ async function showDetail(jid) {
       <div class="dialog-footer">
         <div class="spacer"></div>
         ${['error', 'retry', 'cancelled'].includes(job.status) ? `<button type="button" class="primary" id="detailRetryBtn">Retry Now</button>` : ''}
-        <button type="button" data-close>Close</button>
+        <button type="button" data-dialog-cancel>Close</button>
       </div>
     `;
     $('#detailRetryBtn')?.addEventListener('click', () => action(async () => {
