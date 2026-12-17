@@ -6,6 +6,7 @@ from playwright.sync_api import sync_playwright,expect
 from server import Desk,Server,Handler,digest
 import platforms
 import maintenance
+import notifications
 
 ARTIFACTS=Path('test-artifacts')
 def screenshot(page,name,keep_toast=False):
@@ -247,7 +248,7 @@ with sync_playwright() as pw:
             assert desk.get_setting('telegram_bot_token')=='456:new_fixture'
             assert desk.get_setting('telegram_chat_id')=='-1001234'
             assert not desk.get_setting('telegram_errors') and not desk.get_setting('telegram_snapshots')
-            assert desk.notices.get_nowait()==('Zedair test notification',None)
+            assert desk.notices.get_nowait()==(notifications.format_test_message(),None)
             assert desk.critical_notices.empty(), 'General test must not send to admin'
             page.locator('[data-settings-tab=engines]').click()
             expect(page.locator('#packageInventory')).to_contain_text('yt-dlp')
@@ -671,33 +672,27 @@ with sync_playwright() as pw:
             page.locator('[data-file-view=grid]').click()
             expect(tile.locator('img')).to_be_visible()
             no_overflow(page);screenshot(page,'video-preview-mobile-dark')
-            # Real button -> asynchronous deletion, visible verification progress -> completed count.
+            # Duplicate detection & cleanup run inside Settings -> Cleaner cleanly off-thread.
             for name in ('duplicate-a.bin','duplicate-b.bin'):(desk.root/name).write_bytes(b'identical fixture bytes')
             page.locator('[data-page=settings]').click();page.locator('[data-settings-tab=storage]').click()
             expect(page.locator('#thumbnailTasks')).not_to_be_visible()
             page.locator('#thumbnailQueueLabel').click();expect(page.locator('#thumbnailTasks')).to_be_visible()
             page.evaluate('() => pollTasks()');expect(page.locator('#thumbnailTasks')).to_be_visible()
             page.locator('#thumbnailQueueLabel').click()
-            page.locator('#scanDuplicates').click()
-            expect(page.locator('[data-review-duplicates]')).to_be_visible(timeout=15000)
-            page.locator('[data-review-duplicates]').click()
-            expect(page.locator('#deleteDuplicates')).to_be_visible()
-            import storage_tools
-            real_protection=storage_tools.protection;release_delete=threading.Event()
-            def waiting_protection(d):
-                if not release_delete.wait(15):raise RuntimeError('UI did not observe deletion progress')
-                return real_protection(d)
-            try:
-                with __import__('unittest.mock').mock.patch('storage_tools.protection',side_effect=waiting_protection):
-                    page.locator('#deleteDuplicates').click();page.locator('#messageAccept').click()
-                    expect(page.locator('#duplicateReport')).to_contain_text('Deletion queued')
-                    progress=page.locator('#storageTasks progress')
-                    expect(progress).to_be_visible();expect(progress).to_have_attribute('value','0')
-                    release_delete.set()
-                    expect(progress).to_have_attribute('value','100',timeout=15000)
-                    expect(page.locator('#storageTasks')).to_contain_text('1 / 1 extra copies deleted')
-            finally:release_delete.set()
+            page.locator('[data-settings-tab=cleaner]').click()
+            page.locator('#cleanerScan').click()
+            expect(page.locator('#cleanerStatus')).to_contain_text('matches',timeout=15000)
+            page.locator('#cleanerKeepOldest').click()
+            expect(page.locator('#cleanerDelete')).to_be_enabled()
+            page.locator('#cleanerDelete').click();page.locator('#messageAccept').click()
+            expect(page.locator('#toast')).to_contain_text('Deleted',timeout=15000)
+            page.wait_for_function('() => true')
             assert len(list(desk.root.glob('duplicate-*.bin')))==1
+            page.locator('[data-cleaner-mode=cache]').click()
+            expect(page.locator('#cleanerCachePanel')).to_contain_text('Safe Caches')
+            page.locator('[data-cleaner-mode=duplicates]').click()
+            page.locator('[data-settings-tab=about]').click()
+            expect(page.locator('#aboutGrid')).to_contain_text('v'+desk.snapshot()['version'])
             # One selection of 20 files: sequential additions, skip/fresh-copy prompts and error continuation.
             submitted=[];torrent_rows={};removals=[]
             old_folder=desk.root/'Torrents';old_folder.mkdir(exist_ok=True);(old_folder/'preserved.bin').write_bytes(b'old torrent data')
@@ -975,6 +970,13 @@ with sync_playwright() as pw:
             page.locator('[data-plugin-domains]').click()
             page.locator('#messageInput').fill('');page.locator('#messageAccept').click()
             expect(page.locator('#pluginList')).to_contain_text('All domains')
+            page.locator('[data-plugin-inspect]').click()
+            expect(page.locator('#pluginCodeDialog')).to_be_visible()
+            expect(page.locator('#pluginCodeBody')).to_contain_text('never run in web server')
+            page.locator('#pluginCodeDialog [data-close]').click()
+            page.locator('#pluginTestUrl').fill('https://example.org/watch/1')
+            page.locator('#pluginTestBtn').click()
+            expect(page.locator('#pluginTestResult')).to_contain_text('fixture.py')
             for width in (390,1360):
                 page.set_viewport_size({'width':width,'height':940});no_overflow(page);screenshot(page,'plugins-'+str(width))
             assert not errors,errors
