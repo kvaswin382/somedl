@@ -173,6 +173,9 @@ with sync_playwright() as pw:
             page.evaluate('() => refresh()')
             expect(page.locator('#aggregateSpeed')).to_be_visible()
             expect(page.locator('#aggregateSpeed')).to_contain_text('2.8 MiB/s')
+            expect(page.locator('#aggregateSpeed')).not_to_contain_text('active')
+            assert page.locator('#aggregateSpeed').evaluate('(el)=>parseFloat(getComputedStyle(el).borderTopLeftRadius)')<=6
+            assert page.locator('#aggregateSpeed').evaluate('(el)=>getComputedStyle(el).color')=='rgb(31, 122, 76)'
             # Full state and fast polling must show the same byte/rate ETA.
             import io,json
             jid=ids[0];saved=dict(desk.live[jid])
@@ -334,6 +337,8 @@ with sync_playwright() as pw:
             page.locator('#themeBtn').click()
             page.set_viewport_size({'width':390,'height':844});page.evaluate('() => scrollTo(0,0)')
             no_overflow(page);screenshot(page,'queue-mobile-dark')
+            assert page.locator('#jobs [data-select-job]').first.evaluate('(el)=>getComputedStyle(el).backgroundColor')!='rgb(255, 255, 255)'
+            assert page.locator('[data-filter=all]').evaluate('(el)=>parseFloat(getComputedStyle(el).borderTopLeftRadius)')<=6
             assert page.locator('.stats strong').first.evaluate('(el)=>parseFloat(getComputedStyle(el).fontSize)')>=25
             assert page.locator('#queuePage .page-heading>button').bounding_box()['width']>=350
             assert page.locator('[data-filter=all]').evaluate('(el)=>parseFloat(getComputedStyle(el).fontSize)')>=12
@@ -636,6 +641,8 @@ with sync_playwright() as pw:
             page.locator('#fileSearch').fill('Renamed fixture')
             expect(page.locator('#filesCount')).to_have_text('1 items')
             page.locator('#fileSearch').fill('');expect(page.locator('#fileList [data-file-folder="Travel photos"]')).to_be_visible()
+            folder_boxes=page.locator('#fileList .file-card').evaluate_all('(els)=>els.slice(0,2).map(el=>{const r=el.getBoundingClientRect();return {x:r.x,y:r.y,w:r.width}})')
+            assert len(folder_boxes)==2 and abs(folder_boxes[0]['y']-folder_boxes[1]['y'])<2 and folder_boxes[1]['x']>folder_boxes[0]['x'], folder_boxes
             no_overflow(page);screenshot(page,'explorer-mobile-dark')
             # Pagination and sort state preserved across Back, Forward, Up, Breadcrumb, and browser Back.
             paged=desk.root/'Paged parent';paged.mkdir()
