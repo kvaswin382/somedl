@@ -144,8 +144,9 @@ def run(spec):
         if any(x in low for x in ('captcha','drm','login required','sign in','verify you are human','verify your age','requested format is not available','429','too many requests')):return code
         if not any(x in low for x in ('unsupported url','unable to extract','no video could be found','no video formats','does not contain a video','authorization failed','unable to download webpage','http error 403','no downloadable media','no supported media')):return code
         if any(p.suffix.lower() in ('.mp4','.mkv','.webm','.mp3','.m4a') for p in Path(spec['dest']).iterdir()):return code
-    args=spec['args'];fmt=args[args.index('-f')+1] if '-f' in args else ''
-    ceiling=re.search(r'height<=(\d+)',fmt);quality=ceiling[1] if ceiling else 'best';mp4='[ext=mp4]' in fmt
+    mp4 = spec.get('container') == 'mp4'
+    fmt = spec['args'][spec['args'].index('-f') + 1] if '-f' in spec['args'] else ''
+    ceiling = re.search(r'height<=(\d+)', fmt); quality = ceiling[1] if ceiling else 'best'
     detected=None
     if not force:
         print('ZEDENGINE page',flush=True)
@@ -154,7 +155,7 @@ def run(spec):
         except Exception as exc:print('Page extraction: '+str(exc),flush=True)
     detected_from_page=detected is not None
     if detected is None:
-        if not profiles.browser_ready():raise ValueError('Browser engine is not installed. Run sudo bash /opt/zedair/install-browser.sh and restart zedair, then retry.')
+        if not profiles.browser_ready():raise ValueError('Browser engine is not installed. Run sudo bash /opt/zedair/install-browser.sh and restart the ZDL service, then retry.')
         print('ZEDENGINE browser',flush=True)
         print('ZEDPROFILE Detecting playback in the browser (up to 75 seconds)…',flush=True)
         detected=detect(spec['url'],spec.get('cookie'),quality,mp4)

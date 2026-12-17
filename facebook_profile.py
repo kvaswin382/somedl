@@ -47,23 +47,98 @@ def canonical_link(value, username, scope='posts'):
     return None
 
 
+def _photo_candidates(node, visited=None):
+    """Extract highest-res image candidates directly on a verified Facebook photo/media node."""
+    if visited is None:
+        visited = set()
+    matches = []
+    if not isinstance(node, dict) or id(node) in visited:
+        return matches
+    visited.add(id(node))
+    for key in ('largest_image', 'image_full', 'full_res_image', 'viewer_image', 'photo_image', 'image', 'large_share_image'):
+        image = node.get(key)
+        if isinstance(image, dict) and media_host(image.get('uri', '')):
+            try:
+                area = int(image.get('width', 0)) * int(image.get('height', 0))
+            except (ValueError, TypeError):
+                area = 0
+            matches.append((area, image['uri']))
+    for wrapper in ('media', 'currMedia'):
+        inner = node.get(wrapper)
+        if isinstance(inner, dict):
+            matches.extend(_photo_candidates(inner, visited))
+    return matches
+
+
 def photo_source(documents, photo_id):
     """Only use image fields belonging to the exact requested photo ID, not thumbnails/avatars."""
-    matches=[]
-    stack=list(documents);visited=0
-    while stack and visited<100000:
-        node=stack.pop();visited+=1
-        if isinstance(node,list):stack.extend(node)
-        elif isinstance(node,dict):
-            if str(node.get('id',''))==photo_id or str(node.get('fbid',''))==photo_id:
-                for key in ('image','photo_image','viewer_image','image_full','largest_image'):
-                    image=node.get(key)
-                    if isinstance(image,dict) and media_host(image.get('uri','')):
-                        try:area=int(image.get('width',0))*int(image.get('height',0))
-                        except (ValueError,TypeError):area=0
-                        matches.append((area,image['uri']))
-            stack.extend(v for v in node.values() if isinstance(v,(dict,list)))
-    return max(matches,default=(0,None))[1]
+    matches = []
+    stack = list(documents)
+    visited = 0
+    while stack and visited < 100000:
+        node = stack.pop()
+        visited += 1
+        if isinstance(node, list):
+            stack.extend(node)
+        elif isinstance(node, dict):
+            ids = {str(node.get(k, '')) for k in ('id', 'fbid', 'legacy_fbid') if node.get(k) is not None}
+            if str(photo_id) in ids:
+                matches.extend(_photo_candidates(node))
+            stack.extend(v for v in node.values() if isinstance(v, (dict, list)))
+        elif isinstance(node, str) and len(node) < 2 * 1024 * 1024:
+            stripped = node.lstrip()
+            if stripped.startswith('for (;;);'):
+                stripped = stripped[9:].lstrip()
+            if stripped.startswith(('{', '[')):
+                try:
+                    stack.append(json.loads(stripped))
+                except ValueError:
+                    pass
+    return max(matches, default=(0, None))[1]
+
+
+def facebook_photos(documents, url):
+    """Extract single-photo or multi-photo post image URLs from Meta page/GraphQL JSON."""
+    parsed = urllib.parse.urlsplit(url)
+    query = urllib.parse.parse_qs(parsed.query)
+    fbid = next((v for v in query.get('fbid', []) if v.isdigit()), '')
+    if not fbid:
+        match = re.search(r'/photos/(?:[^/]+/)*(\d{6,})', parsed.path)
+        if match:
+            fbid = match[1]
+    if fbid:
+        hit = photo_source(documents, fbid)
+        if hit:
+            return [hit]
+    # Exact post multi-photo attachments (e.g., /posts/... or /permalink.php or /share/p/ resolved URL).
+    post_match = re.search(r'/posts/([A-Za-z0-9]+)|/permalink\.php', parsed.path)
+    story_id = next((v for v in query.get('story_fbid', []) if v), '') or (post_match[1] if post_match and post_match[1] else '')
+    if not story_id:
+        return []
+    photos = []
+    stack = list(documents)
+    visited = 0
+    while stack and visited < 100000:
+        node = stack.pop()
+        visited += 1
+        if isinstance(node, list):
+            stack.extend(node)
+        elif isinstance(node, dict):
+            identifiers = ' '.join(str(node.get(k, '')) for k in ('id', 'post_id', 'story_fbid', 'url', 'permalink_url', 'wwwURL'))
+            if story_id in identifiers:
+                for sub_key in ('all_subattachments', 'subattachments', 'attachments'):
+                    container = node.get(sub_key)
+                    items = container.get('nodes', []) if isinstance(container, dict) else (container if isinstance(container, list) else [])
+                    for item in items:
+                        best = max(_photo_candidates(item), default=(0, None))[1]
+                        if best and best not in photos:
+                            photos.append(best)
+                if not photos:
+                    best = max(_photo_candidates(node), default=(0, None))[1]
+                    if best and best not in photos:
+                        photos.append(best)
+            stack.extend(v for v in node.values() if isinstance(v, (dict, list)))
+    return photos
 
 
 def browser_cookies(jar):

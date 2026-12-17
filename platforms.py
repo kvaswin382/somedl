@@ -138,7 +138,7 @@ def _save_cookies(state, slot, data):
         return
     if data.get('fields') is not None:
         if slot not in RAW_FIELDS or not isinstance(data['fields'], dict):
-            raise ValueError('Manual session fields are available for Instagram, Facebook and X')
+            raise ValueError('Manual session fields are available for Instagram, Facebook, Reddit and X')
         fields = {}
         for name in RAW_FIELDS[slot]:
             value = str(data['fields'].get(name, '')).strip()

@@ -59,7 +59,7 @@ def validate_url(url, dns=True):
                 break
             except socket.gaierror as exc:
                 if exc.errno==socket.EAI_AGAIN and attempt<2:time.sleep(0.3*(attempt+1));continue
-                raise ValueError(f'DNS lookup failed for {p.hostname} on the Zedair laptop ({exc.errno}). Other sites may still work. Check this domain with getent ahosts and resolvectl query on the laptop; extraction has not started.') from exc
+                raise ValueError(f'DNS lookup failed for {p.hostname} on this server ({exc.errno}). Other sites may still work. Check this domain with getent ahosts and resolvectl query on the host; extraction has not started.') from exc
     if any(not a.is_global for a in addresses):
         raise ValueError('Local and reserved network destinations are not allowed')
     return url
@@ -74,10 +74,10 @@ def engine_for(url):
     return 'video'
 
 
-def video_format(quality='best',mp4=False):
-    if quality=='audio':return 'ba/b'
-    ceiling=f'[height<={quality}]' if quality in ('4320','2160','1080','720','480') else ''
-    if mp4:return f'bv*{ceiling}+ba/b{ceiling}'
+def video_format(quality='best', mp4=False):
+    if quality == 'audio':
+        return 'ba/b'
+    ceiling = f'[height<={quality}]' if quality in ('4320', '2160', '1080', '720', '480') else ''
     return f'bv*{ceiling}+ba/b{ceiling}'
 
 
@@ -115,38 +115,40 @@ def build_command(job, dest, cookie, settings, state):
             'cache': {'file': str(dest / '.gallery-cache.sqlite3')},
             'output': {'progress': False},
         }
-        lo,hi=sorted((settings.get('instagram_media_min',90),settings.get('instagram_media_max',180)))
-        config['extractor']['instagram'].update({'sleep-request':'10-25','sleep-download':f'{lo}-{hi}','retries':1,'sleep-retries':'60-120'})
+        lo, hi = sorted((settings.get('instagram_media_min', 90), settings.get('instagram_media_max', 180)))
+        ig = config['extractor']['instagram']
+        ig.update({'sleep-request': '10-25', 'sleep-download': f'{lo}-{hi}', 'retries': 1, 'sleep-retries': '60-120'})
         if job.get('profile_mode'):
-            config['extractor']['instagram']['max-posts'] = None
-            config['extractor']['instagram']['include'] = {'posts':['photos'],'reels':['reels'],'everything':['posts','reels'],'avatar':['avatar']}[job['profile_mode']]
-            config['extractor']['archive'] = str(dest/'.profile-downloads-v2.sqlite3')
+            minimum = max(10, prefs['sleep_request'])
+            ig.update({
+                'max-posts': None,
+                'include': {'posts': ['photos'], 'reels': ['reels'], 'everything': ['posts', 'reels'], 'avatar': ['avatar']}[job['profile_mode']],
+                'sleep-request': f'{minimum}-{minimum + 15}',
+                'sleep-429': 60,
+                'timeout': 45,
+                'videos': False if job.get('images_only') or job['profile_mode'] == 'avatar' else 'dash',
+            })
+            config['extractor']['archive'] = str(dest / '.profile-downloads-v2.sqlite3')
             config['extractor']['archive-event'] = ['file']
             config['extractor']['archive-pragma'] = ['journal_mode=WAL']
-        if job.get('profile_mode'):
-            ig=config['extractor']['instagram']
-            minimum=max(10,prefs['sleep_request'])
-            ig.update({'sleep-request':f'{minimum}-{minimum+15}','sleep-download':f'{lo}-{hi}',
-                       'sleep-retries':'60-120','sleep-429':60,'retries':1,'timeout':45,
-                       'videos':False if job.get('images_only') or job['profile_mode']=='avatar' else 'dash'})
-            config['extractor']['postprocessors']=[{'name':'metadata','mode':'json'}]
-            if cookie:ig['cookies']=str(cookie)
-            path=state/('profile-'+job['id']+'.json')
-            path.write_text(json.dumps({'url':url,'dest':str(dest),'mode':job['profile_mode'],
-                'images_only':bool(job.get('images_only')),'config':config}))
+            config['extractor']['postprocessors'] = [{'name': 'metadata', 'mode': 'json'}]
+            if cookie:
+                ig['cookies'] = str(cookie)
+            path = state / ('profile-' + job['id'] + '.json')
+            path.write_text(json.dumps({
+                'url': url, 'dest': str(dest), 'mode': job['profile_mode'],
+                'images_only': bool(job.get('images_only')), 'config': config,
+            }))
             path.chmod(0o600)
-            return [sys.executable,str(Path(__file__).with_name('instagram_profile.py')),str(path)]
+            return [sys.executable, str(Path(__file__).with_name('instagram_profile.py')), str(path)]
         # A single post/reel is intentional; it prevents an accidental whole-account crawl.
-        if not job.get('profile_mode') and not re.search(r'/(p|reel|reels|tv)/[^/]+', urllib.parse.urlsplit(url).path):
+        if not re.search(r'/(p|reel|reels|tv)/[^/]+', urllib.parse.urlsplit(url).path):
             raise ValueError('For Instagram, paste a single post, carousel or reel link')
         config_path = state / ('gallery-' + job['id'] + '.json')
         config_path.write_text(json.dumps(config))
         config_path.chmod(0o600)
         args = [sys.executable, str(Path(__file__).with_name('gallery_meter.py')), '--config-ignore', '--config', str(config_path),
                 '--directory', str(dest), '--write-metadata']
-        if job.get('profile_mode'):
-            # Lowercase --print disables downloads AND can populate the archive.
-            args += ['--Print','after:ZEDITEM {post_shortcode}']
         if cookie:
             args += ['--cookies', str(cookie)]
         return args + ['--', url]
@@ -208,51 +210,125 @@ class JSONScripts(HTMLParser):
     def handle_endtag(self, tag):
         if tag == 'script' and self.inside:
             try:
-                self.documents.append(json.loads(''.join(self.current)))
+                raw = ''.join(self.current).lstrip()
+                if raw.startswith('for (;;);'):
+                    raw = raw[9:].lstrip()
+                self.documents.append(json.loads(raw))
             except (ValueError, RecursionError):
                 pass
             self.inside = False
 
 
-def threads_media(page, shortcode, quality='best'):
-    """Only read the requested post's structured media, never recommendations or OG thumbnails."""
+def _dash_variants(manifest_xml):
+    """Extract video and audio Representation URLs from an inline Meta DASH MPD."""
+    import xml.etree.ElementTree as ET
+    if not isinstance(manifest_xml, str) or '<' not in manifest_xml:
+        return [], ''
+    try:
+        root = ET.fromstring(manifest_xml.strip())
+    except ET.ParseError:
+        return [], ''
+    videos = []
+    audios = []
+    for adapt in root.iter():
+        if not adapt.tag.lower().endswith('adaptationset'):
+            continue
+        parent_mime = (adapt.attrib.get('mimeType') or adapt.attrib.get('contentType') or '').lower()
+        for rep in adapt.iter():
+            if not rep.tag.lower().endswith('representation'):
+                continue
+            mime = (rep.attrib.get('mimeType') or parent_mime).lower()
+            base = next((el.text.strip() for el in rep.iter() if el.tag.lower().endswith('baseurl') and el.text and el.text.strip()), '')
+            if not base.startswith(('http://', 'https://')):
+                continue
+            try:
+                width = int(rep.attrib.get('width') or 0)
+                height = int(rep.attrib.get('height') or 0)
+                bandwidth = int(rep.attrib.get('bandwidth') or 0)
+            except (ValueError, TypeError):
+                width, height, bandwidth = 0, 0, 0
+            if 'audio' in mime or (not width and not height and 'video' not in mime):
+                audios.append({'url': base, 'bandwidth': bandwidth})
+            elif 'video' in mime or width or height:
+                videos.append({'url': base, 'width': width, 'height': height, 'bandwidth': bandwidth})
+    best_audio = max(audios, key=lambda a: a['bandwidth'], default={}).get('url', '')
+    if best_audio:
+        for v in videos:
+            v['audio_url'] = best_audio
+    return videos, best_audio
+
+
+def threads_media_items(page, shortcode, quality='best'):
+    """Extract structured media dicts for the exact Threads post, preserving video+audio and carousels."""
     parser = JSONScripts()
     parser.feed(page)
     matches = []
     stack = list(parser.documents)
-    while stack:
+    visited = 0
+    while stack and visited < 150000:
         node = stack.pop()
+        visited += 1
         if isinstance(node, dict):
             if node.get('code') == shortcode or node.get('shortcode') == shortcode:
-                matches.append(node)
+                target = node.get('media') if isinstance(node.get('media'), dict) and not any(
+                    k in node for k in ('carousel_media', 'video_versions', 'video_dash_manifest', 'image_versions2')
+                ) else node
+                matches.append(target)
             stack.extend(node.values())
         elif isinstance(node, list):
             stack.extend(node)
-        elif isinstance(node,str) and len(node)<2*1024*1024 and node.lstrip().startswith(('{','[')):
-            try:stack.append(json.loads(node))
-            except ValueError:pass
+        elif isinstance(node, str) and len(node) < 2 * 1024 * 1024:
+            stripped = node.lstrip()
+            if stripped.startswith('for (;;);'):
+                stripped = stripped[9:].lstrip()
+            if stripped.startswith(('{', '[')):
+                try:
+                    stack.append(json.loads(stripped))
+                except ValueError:
+                    pass
     found = []
-    matches.sort(key=lambda p:len(p.get('carousel_media') or []),reverse=True)
+    found_score = (-1, -1)
+    matches.sort(key=lambda p: len(p.get('carousel_media') or []), reverse=True)
     for post in matches:
-        carousel=post.get('carousel_media') or []
-        expected=post.get('carousel_media_count',len(carousel) or 1)
-        if isinstance(expected,int) and expected>len(carousel or [post]):continue
-        current=[]
-        for item in carousel or [post]:
-            videos = item.get('video_versions') or []
-            images = (item.get('image_versions2') or {}).get('candidates') or []
-            candidates = videos or images
-            candidates = [c for c in candidates if isinstance(c, dict) and isinstance(c.get('url'), str)]
-            if videos and quality.isdigit():
-                candidates=[c for c in candidates if int(c.get('height') or 0)<=int(quality)]
+        carousel = post.get('carousel_media') or []
+        expected = post.get('carousel_media_count', len(carousel) or 1)
+        if isinstance(expected, int) and expected > len(carousel or [post]):
+            continue
+        if post.get('media_type') == 8 and not carousel:
+            continue
+        current = []
+        items = carousel or [post]
+        for item in items:
+            raw_videos = [c for c in (item.get('video_versions') or []) if isinstance(c, dict) and isinstance(c.get('url'), str)]
+            dash_videos, _ = ([], '') if raw_videos else _dash_variants(item.get('video_dash_manifest'))
+            videos = raw_videos or dash_videos
+            is_video = bool(videos or item.get('video_dash_manifest') or item.get('is_video') or item.get('media_type') == 2)
+            if is_video and not videos:
+                continue  # Never substitute a poster/thumbnail for an unresolved video item.
+            images = [c for c in ((item.get('image_versions2') or {}).get('candidates') or []) if isinstance(c, dict) and isinstance(c.get('url'), str)]
+            candidates = videos if is_video else images
+            if is_video and quality.isdigit():
+                capped = [c for c in candidates if int(c.get('height') or 0) <= int(quality)]
+                candidates = capped or [min(candidates, key=lambda c: int(c.get('height') or 0))]
             if candidates:
-                best = max(candidates, key=lambda c: (int(c.get('width') or 0) * int(c.get('height') or 0), int(c.get('bitrate') or 0)))
-                pair = (html.unescape(best['url']), 'mp4' if videos else 'jpg')
-                if pair not in current:current.append(pair)
-        if len(current)==len(carousel or [post]) and len(current)>len(found):found=current
+                best = max(candidates, key=lambda c: (int(c.get('width') or 0) * int(c.get('height') or 0), int(c.get('bandwidth') or c.get('bitrate') or 0)))
+                entry = {'url': html.unescape(best['url']), 'ext': 'mp4' if is_video else 'jpg'}
+                if best.get('audio_url'):
+                    entry['audio_url'] = html.unescape(best['audio_url'])
+                if not any(x['url'] == entry['url'] for x in current):
+                    current.append(entry)
+        score = (len(current), sum(1 for x in current if x['ext'] == 'mp4'))
+        if len(current) == len(items) and score > found_score:
+            found = current
+            found_score = score
     if not found:
-        raise ValueError('Threads structured data did not contain media for this post; rendered-player discovery is needed (this does not establish that cookies expired).' )
+        raise ValueError('Threads structured data did not contain media for this post; rendered-player discovery is needed (this does not establish that cookies expired).')
     return found
+
+
+def threads_media(page, shortcode, quality='best'):
+    """Only read the requested post's structured media, never recommendations or OG thumbnails."""
+    return [(item['url'], item['ext']) for item in threads_media_items(page, shortcode, quality)]
 
 
 class SafeRedirect(urllib.request.HTTPRedirectHandler):

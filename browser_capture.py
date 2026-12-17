@@ -38,12 +38,43 @@ PLAYER_JS = r'''() => {
 }'''
 
 
-def kind(url,mime=''):
-    path=urlsplit(url).path.lower();mime=mime.lower().split(';')[0]
-    if path.endswith(('.ts','.m4s','.vtt')):return ''
-    if path.endswith(('.m3u8','.mpd')) or mime in ('application/vnd.apple.mpegurl','application/x-mpegurl','application/dash+xml'):return 'manifest'
-    if mime.startswith(('video/','audio/')) or path.endswith(('.mp4','.webm','.m4v','.mov','.mp3','.m4a','.ogg')):return 'video'
+def kind(url, mime=''):
+    parsed = urlsplit(url)
+    path = parsed.path.lower(); mime = mime.lower().split(';')[0]
+    if path.endswith(('.ts', '.m4s', '.vtt')):
+        return ''
+    # Ignore partial DASH byte-range segment fetches so incomplete chunks aren't mistaken for full videos.
+    if 'bytestart=' in parsed.query.lower() or 'byteend=' in parsed.query.lower():
+        return ''
+    if path.endswith(('.m3u8', '.mpd')) or mime in ('application/vnd.apple.mpegurl', 'application/x-mpegurl', 'application/dash+xml'):
+        return 'manifest'
+    if mime.startswith(('video/', 'audio/')) or path.endswith(('.mp4', '.webm', '.m4v', '.mov', '.mp3', '.m4a', '.ogg')):
+        return 'video'
     return ''
+
+
+def _parse_json_doc(raw):
+    text = str(raw or '').lstrip()
+    if text.startswith('for (;;);'):
+        text = text[9:].lstrip()
+    return json.loads(text)
+
+
+def _sync_cookies(context, jar):
+    for c in context.cookies():
+        jar.set_cookie(http.cookiejar.Cookie(
+            0, c['name'], c['value'], None, False, c['domain'], c['domain'].startswith('.'),
+            c['domain'].startswith('.'), c['path'], True, c['secure'],
+            int(c['expires']) if c.get('expires', -1) > 0 else None, c.get('expires', -1) <= 0,
+            None, None, {'HTTPOnly': ''} if c.get('httpOnly') else {}, False,
+        ))
+
+
+def _fb_media_result(photos, page, title, jar):
+    headers = {'referer': page.url, 'user-agent': page.evaluate('navigator.userAgent')}
+    if len(photos) == 1:
+        return {'kind': 'image', 'url': photos[0], 'headers': headers}, title, jar
+    return {'kind': 'collection', 'items': [{'url': u, 'headers': headers} for u in photos]}, title, jar
 
 
 def json_sources(value,base='',depth=0):
@@ -159,41 +190,52 @@ def capture(url,jar,state,quality='best',settings=None,dest=None):
                             errors.append('request: '+type(exc).__name__);r.abort()
                     context.route('**/*',route)
                     context.route_web_socket('**/*',lambda ws:ws.close())
-                    thread_documents=[];thread_bytes=[0];rate_limited=[False];retry_after=[0]
-                    thread_collection=None;thread_changed=0
+                    meta_documents = []; meta_bytes = [0]; rate_limited = [False]; retry_after = [0]
+                    thread_collection = None; thread_changed = 0
+                    fb_collection = None; fb_changed = 0
+                    page_is_threads = (urlsplit(url).hostname or '').lower().endswith(('threads.com', 'threads.net'))
+                    page_is_facebook = (urlsplit(url).hostname or '').lower().endswith('facebook.com')
                     def response(res):
                         try:
-                            mime=res.headers.get('content-type','');k=kind(res.url,mime)
-                            host=(urlsplit(res.url).hostname or '').lower()
-                            if res.status==429 and (host in ('threads.com','threads.net') or host.endswith(('.threads.com','.threads.net'))):
-                                rate_limited[0]=True
-                                header=res.headers.get('retry-after','')
+                            mime = res.headers.get('content-type', ''); low_mime = mime.lower(); k = kind(res.url, mime)
+                            host = (urlsplit(res.url).hostname or '').lower()
+                            if res.status == 429 and (host in ('threads.com', 'threads.net') or host.endswith(('.threads.com', '.threads.net'))):
+                                rate_limited[0] = True
+                                header = res.headers.get('retry-after', '')
                                 try:
                                     from email.utils import parsedate_to_datetime
-                                    seconds=int(header) if header.isdigit() else int(parsedate_to_datetime(header).timestamp()-time.time())
-                                    retry_after[0]=max(retry_after[0],seconds)
-                                except (TypeError,ValueError,OverflowError):pass
-                            if res.status>=400:
-                                if k or res.request.resource_type=='document':errors.append(f'HTTP {res.status} {urlsplit(res.url).hostname}{urlsplit(res.url).path}')
+                                    seconds = int(header) if header.isdigit() else int(parsedate_to_datetime(header).timestamp() - time.time())
+                                    retry_after[0] = max(retry_after[0], seconds)
+                                except (TypeError, ValueError, OverflowError):
+                                    pass
+                            if res.status >= 400:
+                                if k or res.request.resource_type == 'document':
+                                    errors.append(f'HTTP {res.status} {urlsplit(res.url).hostname}{urlsplit(res.url).path}')
                                 return
-                            if 'json' in mime and (urlsplit(url).hostname or '').endswith(('threads.com','threads.net')) and thread_bytes[0]<2*1024*1024:
-                                if int(res.headers.get('content-length') or 0)<=2*1024*1024:
-                                    body=res.text()
-                                    if len(body)+thread_bytes[0]<=2*1024*1024:
-                                        thread_documents.append(body);thread_bytes[0]+=len(body)
-                            headers={k:v for k,v in res.request.all_headers().items() if k in ('referer','origin','user-agent','authorization')}
-                            length=int(res.headers.get('content-length') or 0)
+                            meta_mime = ('json' in low_mime or 'javascript' in low_mime)
+                            if meta_mime and (page_is_threads or page_is_facebook) and meta_bytes[0] < 2 * 1024 * 1024:
+                                if int(res.headers.get('content-length') or 0) <= 2 * 1024 * 1024:
+                                    body = res.text()
+                                    cleaned = body.lstrip()
+                                    if cleaned.startswith('for (;;);'):
+                                        cleaned = cleaned[9:].lstrip()
+                                    if len(cleaned) + meta_bytes[0] <= 2 * 1024 * 1024 and cleaned.startswith(('{', '[')):
+                                        meta_documents.append(cleaned); meta_bytes[0] += len(cleaned)
+                            headers = {k: v for k, v in res.request.all_headers().items() if k in ('referer', 'origin', 'user-agent', 'authorization')}
+                            length = int(res.headers.get('content-length') or 0)
                             if k:
-                                item={'url':res.url,'kind':k}
-                                if k=='manifest' and 0<length<512000:
-                                    body=res.text();item['master']='#EXT-X-STREAM-INF' in body or '<MPD' in body
-                                add(item,headers)
-                            elif 'json' in mime and 0<length<1024*1024:
+                                item = {'url': res.url, 'kind': k}
+                                if k == 'manifest' and 0 < length < 512000:
+                                    body = res.text(); item['master'] = '#EXT-X-STREAM-INF' in body or '<MPD' in body
+                                add(item, headers)
+                            elif 'json' in low_mime and not (page_is_threads or page_is_facebook) and 0 < length < 1024 * 1024:
                                 # An API bearer token is not authorization to send
                                 # that credential to URLs listed in its JSON.
-                                discovered_headers={k:v for k,v in headers.items() if k!='authorization'}
-                                for item in json_sources(res.json(),res.url):add(item,discovered_headers)
-                        except Exception as exc:errors.append('response: '+type(exc).__name__)
+                                discovered_headers = {k: v for k, v in headers.items() if k != 'authorization'}
+                                for item in json_sources(_parse_json_doc(res.text()), res.url):
+                                    add(item, discovered_headers)
+                        except Exception as exc:
+                            errors.append('response: ' + type(exc).__name__)
                     context.on('response',response)
                     page=context.new_page();context.on('page',lambda p:p.close() if p!=page else None)
                     page.on('dialog',lambda d:d.dismiss())
@@ -222,38 +264,75 @@ def capture(url,jar,state,quality='best',settings=None,dest=None):
                                             if controls.nth(n).is_visible():controls.nth(n).click(timeout=800);break
                                 except Exception as exc:errors.append('player: '+type(exc).__name__)
                             if rate_limited[0]:raise ValueError(f'HTTP 429 Too Many Requests: Threads cooldown required. Retry-After: {retry_after[0]}')
-                            if (urlsplit(page.url).hostname or '') in ('threads.com','www.threads.com','threads.net','www.threads.net'):
-                                post=re.search(r'/(?:post|t)/([\w-]+)',urlsplit(page.url).path)
+                            if (urlsplit(page.url).hostname or '') in ('threads.com', 'www.threads.com', 'threads.net', 'www.threads.net'):
+                                post = re.search(r'/(?:post|t)/([\w-]+)', urlsplit(page.url).path)
                                 if not post:
-                                    canonical=page.locator('link[rel=canonical],meta[property="og:url"]').evaluate_all('(els)=>els.map(e=>e.href||e.content)')
+                                    canonical = page.locator('link[rel=canonical],meta[property="og:url"]').evaluate_all('(els)=>els.map(e=>e.href||e.content)')
                                     for link in canonical:
-                                        parsed=urlsplit(link)
-                                        if parsed.hostname in ('threads.com','www.threads.com','threads.net','www.threads.net'):
-                                            post=re.search(r'/(?:post|t)/([\w-]+)',parsed.path)
-                                            if post:break
+                                        parsed = urlsplit(link)
+                                        if parsed.hostname in ('threads.com', 'www.threads.com', 'threads.net', 'www.threads.net'):
+                                            post = re.search(r'/(?:post|t)/([\w-]+)', parsed.path)
+                                            if post:
+                                                break
                                 if post:
                                     try:
-                                        from media import threads_media
-                                        scripts=page.locator('script[type="application/json"],script[type="application/ld+json"]').evaluate_all('(els)=>{let n=0;return els.map(e=>e.textContent).filter(t=>(n+=t.length)<2000000)}')
-                                        payload=''.join('<script type="application/json">'+v+'</script>' for v in scripts+thread_documents)
-                                        entries=threads_media(payload,post[1],quality)
-                                        if thread_collection is None or len(entries)>len(thread_collection):
-                                            thread_collection=entries;thread_changed=time.monotonic()
-                                        if time.monotonic()-started>=12 and time.monotonic()-thread_changed>=settings['browser_settle']:
-                                            return {'kind':'collection','items':[{'url':u,'headers':{'referer':page.url,'user-agent':page.evaluate('navigator.userAgent')}} for u,e in thread_collection]},title,jar
-                                    except ValueError:pass
-                            if iteration==2:page.mouse.wheel(0,400)
-                            if thread_collection:page.wait_for_timeout(500);iteration+=1;continue
-                            if candidates and time.monotonic()-started>=12 and time.monotonic()-last[0]>=settings['browser_settle']:
-                                if any(c['kind']=='manifest' for c in candidates.values()):break
-                                try:select(list(candidates.values()),active,quality);break
-                                except ValueError:pass
-                            page.wait_for_timeout(500);iteration+=1
-                        for c in context.cookies():
-                            jar.set_cookie(http.cookiejar.Cookie(0,c['name'],c['value'],None,False,c['domain'],c['domain'].startswith('.'),c['domain'].startswith('.'),c['path'],True,c['secure'],int(c['expires']) if c.get('expires',-1)>0 else None,c.get('expires',-1)<=0,None,None,{'HTTPOnly':''} if c.get('httpOnly') else {},False))
-                        if thread_collection:return {'kind':'collection','items':[{'url':u,'headers':{'referer':page.url,'user-agent':page.evaluate('navigator.userAgent')}} for u,e in thread_collection]},title,jar
-                        probe_manifests(list(candidates.values()),jar,time.monotonic()+10)
-                        result=select(list(candidates.values()),active,quality)
+                                        from media import threads_media_items
+                                        scripts = page.locator('script[type="application/json"],script[type="application/ld+json"]').evaluate_all('(els)=>{let n=0;return els.map(e=>e.textContent).filter(t=>(n+=t.length)<2000000)}')
+                                        payload = ''.join('<script type="application/json">' + v + '</script>' for v in scripts + meta_documents)
+                                        entries = threads_media_items(payload, post[1], quality)
+                                        if thread_collection is None or len(entries) > len(thread_collection):
+                                            thread_collection = entries; thread_changed = time.monotonic()
+                                        if time.monotonic() - started >= 12 and time.monotonic() - thread_changed >= settings['browser_settle']:
+                                            _sync_cookies(context, jar)
+                                            ua = page.evaluate('navigator.userAgent')
+                                            return {'kind': 'collection', 'items': [{**x, 'headers': {'referer': page.url, 'user-agent': ua}} for x in thread_collection]}, title, jar
+                                    except ValueError:
+                                        pass
+                            elif (urlsplit(page.url).hostname or '').endswith('facebook.com'):
+                                try:
+                                    from facebook_profile import facebook_photos
+                                    canonical = page.locator('link[rel=canonical],meta[property="og:url"]').evaluate_all('(els)=>els.map(e=>e.href||e.content)')
+                                    fb_target = next((c for c in canonical if isinstance(c, str) and 'facebook.com' in c and ('fbid=' in c or '/photos/' in c or '/posts/' in c or '/permalink.php' in c)), page.url)
+                                    scripts = page.locator('script[type="application/json"],script[type="application/ld+json"]').evaluate_all('(els)=>{let n=0;return els.map(e=>e.textContent).filter(t=>(n+=t.length)<2000000)}')
+                                    docs = []
+                                    for raw in scripts + meta_documents:
+                                        try:
+                                            docs.append(_parse_json_doc(raw))
+                                        except ValueError:
+                                            pass
+                                    photos = facebook_photos(docs, fb_target) or facebook_photos(docs, page.url)
+                                    if photos and (fb_collection is None or len(photos) > len(fb_collection)):
+                                        fb_collection = photos; fb_changed = time.monotonic()
+                                except Exception:
+                                    pass
+                            if iteration == 2:
+                                page.mouse.wheel(0, 400)
+                            if thread_collection:
+                                page.wait_for_timeout(500); iteration += 1; continue
+                            if fb_collection and not candidates and time.monotonic() - started >= 8 and time.monotonic() - fb_changed >= 2:
+                                _sync_cookies(context, jar)
+                                return _fb_media_result(fb_collection, page, title, jar)
+                            if candidates and time.monotonic() - started >= 12 and time.monotonic() - last[0] >= settings['browser_settle']:
+                                if any(c['kind'] == 'manifest' for c in candidates.values()):
+                                    break
+                                try:
+                                    select(list(candidates.values()), active, quality); break
+                                except ValueError:
+                                    pass
+                            page.wait_for_timeout(500); iteration += 1
+                        _sync_cookies(context, jar)
+                        if thread_collection:
+                            ua = page.evaluate('navigator.userAgent')
+                            return {'kind': 'collection', 'items': [{**x, 'headers': {'referer': page.url, 'user-agent': ua}} for x in thread_collection]}, title, jar
+                        if fb_collection and (not candidates or any(x in urlsplit(page.url).path for x in ('/photo', '/photos/'))):
+                            return _fb_media_result(fb_collection, page, title, jar)
+                        probe_manifests(list(candidates.values()), jar, time.monotonic() + 10)
+                        try:
+                            result = select(list(candidates.values()), active, quality)
+                        except ValueError:
+                            if fb_collection:
+                                return _fb_media_result(fb_collection, page, title, jar)
+                            raise
                         # Preserve the exact browser identity used for the request.
                         result.setdefault('headers',{}).setdefault('user-agent',page.evaluate('navigator.userAgent'))
                         return result,title,jar
@@ -264,7 +343,6 @@ def capture(url,jar,state,quality='best',settings=None,dest=None):
                         detail='; '.join(dict.fromkeys(errors[-12:]))
                         raise ValueError(f'{exc}. Observed {len(candidates)} candidates across {len(page.frames)} frames. {detail}') from exc
                     finally:
-                        for c in context.cookies():
-                            jar.set_cookie(http.cookiejar.Cookie(0,c['name'],c['value'],None,False,c['domain'],c['domain'].startswith('.'),c['domain'].startswith('.'),c['path'],True,c['secure'],int(c['expires']) if c.get('expires',-1)>0 else None,c.get('expires',-1)<=0,None,None,{'HTTPOnly':''} if c.get('httpOnly') else {},False))
+                        _sync_cookies(context, jar)
                 finally:browser.close()
         finally:timer.cancel()

@@ -209,31 +209,60 @@ def run(spec):
         return 0
     def save_jar():
         jarfile.touch(mode=0o600);jarfile.chmod(0o600);session.jar.save(str(jarfile),ignore_discard=True,ignore_expires=False)
-    def download(found,title):
-        if found.get('kind')=='collection':
-            for index,item in enumerate(found['items'],1):
-                info=http.inspect(client,item['url'],item.get('headers'),settings['http_timeout'])
-                path=http.transfer(client,info,dest,f'{title} {index:03}',settings.get('media_kib',0),settings['http_timeout'],identity=f'item-{index}')
-                if info['kind']=='video':finish_media(path,spec)
+    def download(found, title, source_url=None):
+        origin_url = source_url or spec['url']
+        if found.get('kind') == 'collection':
+            items = found['items']
+            for index, item in enumerate(items, 1):
+                item_suffix = f' {index:03}' if len(items) > 1 else ''
+                info = http.inspect(client, item['url'], item.get('headers'), settings['http_timeout'])
+                path = http.transfer(client, info, dest, title, settings.get('media_kib', 0), settings['http_timeout'], identity=f'item-{index}', suffix=item_suffix)
+                if item.get('audio_url'):
+                    tracks = dest / '.tracks'
+                    tracks.mkdir(mode=0o700, exist_ok=True)
+                    audio = http.inspect(client, item['audio_url'], item.get('headers'), settings['http_timeout'])
+                    sound = http.transfer(client, audio, tracks, title, settings.get('media_kib', 0), settings['http_timeout'], identity=f'item-{index}-audio', suffix=f'{item_suffix}-audio')
+                    merged = tracks / (path.stem + '.mp4')
+                    mux = subprocess.run(
+                        ['ffmpeg', '-nostdin', '-hide_banner', '-loglevel', 'error', '-y', '-i', str(path), '-i', str(sound),
+                         '-map', '0:v:0', '-map', '1:a:0', '-c', 'copy', '-threads', '1', '-movflags', '+faststart', str(merged)],
+                        capture_output=True, text=True, timeout=300,
+                    )
+                    if mux.returncode:
+                        merged.unlink(missing_ok=True)
+                        raise ValueError('DASH video/audio merge failed: ' + mux.stderr[-1000:])
+                    target_mp4 = path.with_suffix('.mp4')
+                    merged.replace(target_mp4)
+                    if path != target_mp4:
+                        path.unlink(missing_ok=True)
+                    sound.unlink(missing_ok=True)
+                    http.output_register(dest, target_mp4.name)
+                    path = target_mp4
+                if info['kind'] == 'video':
+                    finish_media(path, spec)
             return 0
-        info=found if 'prefix' in found else http.inspect(client,found['url'],found.get('headers'),settings['http_timeout'])
-        if info['kind'] in ('image','file','video','audio'):
-            path=http.transfer(client,info,dest,title,settings.get('media_kib',0),settings['http_timeout'])
-            if info['kind']=='video' or (info['kind']=='audio' and spec.get('quality')=='audio'):finish_media(path,spec)
+        info = found if 'prefix' in found else http.inspect(client, found['url'], found.get('headers'), settings['http_timeout'])
+        if info['kind'] in ('image', 'file', 'video', 'audio'):
+            path = http.transfer(client, info, dest, title, settings.get('media_kib', 0), settings['http_timeout'])
+            if info['kind'] == 'video' or (info['kind'] == 'audio' and spec.get('quality') == 'audio'):
+                finish_media(path, spec)
             return 0
         save_jar()
-        args=media_args(spec,found['url'],jarfile,found.get('headers'),stable=True)
-        if spec.get('quality')!='audio':
+        args = media_args(spec, found['url'], jarfile, found.get('headers'), stable=True)
+        if spec.get('quality') != 'audio':
             # HLS/DASH segments become a normal MP4, with original codecs.
-            if '--remux-video' in args:args[args.index('--remux-video')+1]='mp4'
-            else:args[args.index('--'):args.index('--')]=['--remux-video','mp4']
-        result=execute(args)[0]
-        if result==0 and platforms.platform_for(source)=='facebook':
+            if '--remux-video' in args:
+                args[args.index('--remux-video') + 1] = 'mp4'
+            else:
+                args[args.index('--'):args.index('--')] = ['--remux-video', 'mp4']
+        result = execute(args)[0]
+        if result == 0 and platforms.platform_for(origin_url) == 'facebook':
             for meta in dest.glob('*.info.json'):
                 try:
-                    info=json.loads(meta.read_text());info['title']=title;info['description']=title
-                    http.atomic_json(meta,info)
-                except (ValueError,OSError):pass
+                    info = json.loads(meta.read_text()); info['title'] = title; info['description'] = title
+                    http.atomic_json(meta, info)
+                except (ValueError, OSError):
+                    pass
         return result
     try:
         if platforms.platform_for(spec['url'])=='threads':
@@ -247,7 +276,7 @@ def run(spec):
             found,title,jar=capture(source,session.jar,state,spec.get('quality','best'),settings,dest)
             for c in jar:session.jar.set_cookie(c)
             save_jar()
-            if download(found,spec.get('filename') or title or 'Threads')==0:return completed()
+            if download(found, spec.get('filename') or title or 'Threads', source) == 0: return completed()
             raise ValueError('Threads media transfer did not finish')
         for attempt in range(settings['refresh_attempts']+1):
             save_jar()
@@ -265,7 +294,7 @@ def run(spec):
                 info=http.inspect(client,source,timeout=settings['http_timeout'])
                 if info['kind']!='page':
                     print('ZEDENGINE direct',flush=True)
-                    if download(info,title)==0:return completed()
+                    if download(info,title,source)==0:return completed()
             except Exception as exc:
                 problems.append('HTTP inspection/transfer: '+diagnostic(exc));say(problems[-1])
                 if '429' in str(exc) or 'too many requests' in str(exc).lower():raise PermissionError('HTTP 429: stop requests and wait for the platform cooldown') from exc
@@ -275,15 +304,16 @@ def run(spec):
                     try:
                         from reddit_media import discover as reddit_discover
                         found,post_title=reddit_discover(source,session.jar,settings['http_timeout'])
-                        if download(found,spec.get('filename') or post_title)==0:return completed()
+                        if download(found,spec.get('filename') or post_title,source)==0:return completed()
                     except Exception as exc:problems.append('Reddit public metadata: '+diagnostic(exc));say(problems[-1])
                 if platforms.platform_for(source)=='threads' and info and info.get('html'):
                     try:
                         code=re.search(r'/(?:post|t)/([\w-]+)',urllib.parse.urlsplit(source).path)
                         if code:
-                            items=threads_media(info['html'],code[1],spec.get('quality','best'))
-                            found={'kind':'collection','items':[{'url':u,'headers':{'referer':source}} for u,e in items]}
-                            if download(found,spec.get('filename') or 'Threads '+code[1])==0:return completed()
+                            from media import threads_media_items
+                            items=threads_media_items(info['html'],code[1],spec.get('quality','best'))
+                            found={'kind':'collection','items':[{**x,'headers':{'referer':source}} for x in items]}
+                            if download(found,spec.get('filename') or 'Threads '+code[1],source)==0:return completed()
                     except Exception as exc:problems.append('Threads structured post: '+diagnostic(exc))
                 # Images on supported hosts must reach gallery-dl before video remuxing.
                 prefer_gallery=platforms.platform_for(source)=='reddit' or (urllib.parse.urlsplit(source).hostname or '').endswith(('ibb.co','imgbb.com'))
@@ -308,7 +338,7 @@ def run(spec):
                 from page_media import discover
                 found,page_title,jar=discover(source,str(jarfile),spec.get('quality','best'),False)
                 for c in jar:session.jar.set_cookie(c)
-                if download(found,spec.get('filename') or page_title or title)==0:return completed()
+                if download(found,spec.get('filename') or page_title or title,source)==0:return completed()
             except Exception as exc:
                 problems.append('page: '+diagnostic(exc));say(problems[-1])
                 if '429' in str(exc) or 'too many requests' in str(exc).lower():raise PermissionError('HTTP 429: stop requests and wait for the platform cooldown') from exc
@@ -319,7 +349,7 @@ def run(spec):
                     browser_job.enter_context(browser_download_lease(state));browser_slot=True
                 from browser_capture import capture
                 found,page_title,jar=capture(source,session.jar,state,spec.get('quality','best'),settings,dest)
-                if download(found,spec.get('filename') or page_title or title)==0:return completed()
+                if download(found,spec.get('filename') or page_title or title,source)==0:return completed()
             except Exception as exc:
                 problems.append('browser: '+diagnostic(exc));say(problems[-1])
                 if '429' in str(exc) or 'too many requests' in str(exc).lower():raise PermissionError('HTTP 429: stop requests and wait for the platform cooldown') from exc

@@ -80,6 +80,7 @@ def update_transfer_progress(live,info,stamp):
     seconds=remaining/speed if total and remaining>0 and speed>0 and not finished else None
     if seconds is not None and not math.isfinite(seconds):seconds=None
     live.update(progress=99.9 if finished else min(99.9,done/total*100) if total else 0,
+                progress_unknown=(not finished and not total),
                 bytes=done,total_bytes=total,speed=0 if finished else speed,eta=seconds,
                 eta_estimated=not bool(exact),progress_at=stamp,progress_file=info.get('filename'),
                 transfer_state='finishing' if finished else 'downloading',
@@ -612,14 +613,23 @@ class Desk:
                 engine=line[10:].strip()
                 if engine in ('video','page','browser','direct','gallery','rapidapi'):
                     live.update(engine=engine,speed=0,eta=None,transfer_state='connecting');live.pop('progress_at',None)
-                    for key in ('exact_bytes','counted_bytes','counted_file'):live.pop(key,None)
+                    for key in ('exact_bytes','counted_bytes','counted_file','zedprog_at','progress_unknown','bytes','total_bytes'):live.pop(key,None)
                     self.update_job(jid,engine=engine)
             elif line.startswith('ZEDOWNER '):
                 owner=line[9:].strip()
                 if re.fullmatch(r'[A-Za-z0-9_.]{1,30}',owner):live['owner']=owner
             elif line.startswith('ZEDBYTES '):
                 try:
-                    live['exact_bytes']=True;self.record_usage(jid,int(line[9:]))
+                    delta=int(line[9:])
+                    live['exact_bytes']=True;self.record_usage(jid,delta)
+                    stamp=time.monotonic()
+                    # Derive transfer telemetry from metered wire bytes when an extractor/plugin omits ZEDPROG.
+                    if delta>0 and stamp-live.get('zedprog_at',0)>2.5:
+                        prev_at=live.get('progress_at',stamp);elapsed=max(0.25,stamp-prev_at)
+                        live['bytes']=live.get('bytes',0)+delta
+                        live.update(speed=delta/elapsed if 'progress_at' in live else 0,eta=None,
+                                    progress_unknown=not live.get('total_bytes'),
+                                    progress_at=stamp,transfer_state='downloading',detail='Downloading')
                 except ValueError:pass
             elif line.startswith('ZEDITEMTOTAL '):
                 try:self.write('UPDATE jobs SET items=? WHERE id=?',(max(0,int(line[13:])),jid))
@@ -643,12 +653,21 @@ class Desk:
                     if not live.get('exact_bytes'):
                         old=live.get('counted_bytes',0) if live.get('counted_file')==info.get('filename') else 0
                         self.record_usage(jid,max(0,done-old));live['counted_bytes']=done;live['counted_file']=info.get('filename')
-                    update_transfer_progress(live,info,time.monotonic())
+                    live['zedprog_at']=time.monotonic()
+                    update_transfer_progress(live,info,live['zedprog_at'])
                 except (ValueError, TypeError):
                     pass
             elif line.startswith('ZEDTITLE '):
                 live.update(name=line[9:][:240],speed=0,eta=None,transfer_state='connecting');live.pop('progress_at',None)
             else:
+                # Fallback progress parsing for custom yt-dlp plugins/external downloaders emitting standard lines.
+                pct_match=re.match(r'^\[download\]\s+(\d+(?:\.\d+)?)%',line)
+                if pct_match:
+                    pct=min(99.9,float(pct_match[1]))
+                    live.update(progress=pct,progress_unknown=False,progress_at=time.monotonic(),
+                                transfer_state='downloading',detail=line[:120])
+                elif line.startswith(('[Merger]','[ExtractAudio]','[VideoRemuxer]','[Fixup')):
+                    live.update(speed=0,eta=None,transfer_state='finishing',detail='Merging / finishing')
                 tail.append(line)
                 live['log'] = '\n'.join(tail)[-8000:]
                 if 'warning' in line.lower():

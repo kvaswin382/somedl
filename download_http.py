@@ -124,7 +124,7 @@ def output_register(dest, name):
     atomic_json(path, names)
 
 
-def transfer(client, candidate, dest, name='Download', rate_kib=0, timeout=30, identity='primary', _restart=False):
+def transfer(client, candidate, dest, name='Download', rate_kib=0, timeout=30, identity='primary', _restart=False, suffix=''):
     """One request per attempt. Keep partial + validator across process restarts."""
     dest = Path(dest)
     key = hashlib.sha256(identity.encode()).hexdigest()[:20]
@@ -160,7 +160,7 @@ def transfer(client, candidate, dest, name='Download', rate_kib=0, timeout=30, i
                 response.close()
                 if _restart:raise ValueError('Unsafe resume refused: server returned an invalid range for a full request')
                 print('ZEDPROFILE File identity or range changed; restarting safely without appending.',flush=True)
-                return transfer(client,candidate,dest,name,rate_kib,timeout,identity,_restart=True)
+                return transfer(client,candidate,dest,name,rate_kib,timeout,identity,_restart=True,suffix=suffix)
             total=int(match[3]);kind,ext=meta['kind'],meta['ext'];first=b''
         elif status==200:
             offset=0;total=length
@@ -170,7 +170,10 @@ def transfer(client, candidate, dest, name='Download', rate_kib=0, timeout=30, i
         if kind in ('page','manifest'):
             raise ValueError('Transfer returned a page or playlist instead of file bytes; source needs re-extraction')
         atomic_json(meta_path,{'etag':etag,'total':total,'kind':kind,'ext':ext})
-        target=dest/(filename(Path(name).stem if Path(name).suffix else name)+ext)
+        # Only strip real file extensions (not numeric/caption suffixes like ". 001").
+        raw_suffix = Path(name).suffix.lower()
+        stem = Path(name).stem if (raw_suffix and re.fullmatch(r'\.[a-z][a-z0-9]{0,5}', raw_suffix)) else name
+        target = dest / (filename(stem, suffix=suffix) + ext)
         done=offset;received=0;tick=time.monotonic();start=tick;reported=0
         samples=collections.deque([(start,0)],maxlen=16)
         with partial.open('ab' if offset else 'wb') as out:

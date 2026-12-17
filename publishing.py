@@ -8,13 +8,19 @@ from pathlib import Path
 
 MEDIA = {'.mp4','.mkv','.webm','.mov','.avi','.m4v','.mp3','.m4a','.ogg','.opus','.flac','.wav','.aac','.jpg','.jpeg','.png','.webp','.gif','.avif','.srt','.vtt','.ass','.ts','.m4b'}
 
-def filename(title):
+def filename(title, suffix=''):
+    """Sanitize and bound filenames to <=110 UTF-8 bytes while preserving collection suffixes."""
+    clean_suffix = re.sub(r'[\x00-\x1f<>:"/\\|?*]', '_', str(suffix or ''))
+    clean_suffix = re.sub(r'\s+', ' ', clean_suffix).rstrip(' .')
+    suffix_bytes = len(clean_suffix.encode('utf-8'))
+    max_base_bytes = max(1, 110 - suffix_bytes) if clean_suffix else 110
     title = re.sub(r'[\x00-\x1f<>:"/\\|?*]', '_', str(title))
     title = re.sub(r'\s+', ' ', title).strip(' .')
-    title = title.encode()[:110].decode('utf-8','ignore').rstrip(' .') or 'Download'
-    if re.match(r'^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\.|$)', title, re.I):
-        title = '_' + title
-    return title
+    title = title.encode()[:max_base_bytes].decode('utf-8', 'ignore').rstrip(' .') or 'Download'
+    result = title + clean_suffix
+    if re.match(r'^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\.|$)', result, re.I):
+        result = '_' + result
+    return result
 
 def fingerprint(path):
     size = path.stat().st_size
