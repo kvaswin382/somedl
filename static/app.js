@@ -42,8 +42,9 @@ let filePageSize = 24;
 let fileSort = 'date-desc';
 let fileSearch = '';
 const selectedFiles = new Set();
-const fileHistory = [''];
+const fileHistory = [{ path: '', page: 1, sort: 'date-desc', pageSize: 24, search: '' }];
 let fileHistoryPos = 0;
+const folderViewMemory = new Map();
 let currentEntries = [];
 let lastFilesData = null;
 let filesSeq = 0;
@@ -417,11 +418,11 @@ function attachFolderCombo(inputEl, menuEl, options = {}) {
   inputEl.addEventListener('blur', () => setTimeout(hideMenu, 140));
 }
 
-function showPage(page) {
+function showPage(page, opts = {}) {
   currentPage = page;
   $$('[data-page]').forEach(b => b.classList.toggle('selected', b.dataset.page === page));
   $$('.workspace > .page').forEach(p => { p.hidden = p.id !== page + 'Page'; });
-  if (page === 'files') loadFiles();
+  if (page === 'files' && !opts.skipLoad) loadFiles();
   if (page === 'speed') renderSpeed();
   if (page === 'tools') renderTools();
   if (page === 'settings') showSettingsTab(settingsTab);
@@ -1089,8 +1090,8 @@ async function showTorrentFiles(id) {
     const folderLink = $('.torrent-folder-link', $('#detailContent'));
     if (folderLink) folderLink.onclick = () => {
       closeDialog($('#detailDialog'));
-      showPage('files');
-      navigateFolder(folderLink.dataset.openFolder || '', true);
+      showPage('files', { skipLoad: true });
+      navigateFolder(folderLink.dataset.openFolder || '', true, { mode: 'open' });
     };
     openDialog('detailDialog');
   });
@@ -1177,14 +1178,84 @@ $('#torrentForm').onsubmit = async ev => {
 };
 
 /* File Explorer */
-function navigateFolder(path, pushHistory = true) {
-  currentFolder = path || '';
-  filePage = 1;
+function explorerSnapshot() {
+  return {
+    path: currentFolder || '',
+    page: Math.max(1, Number(filePage) || 1),
+    sort: fileSort || 'date-desc',
+    pageSize: Number(filePageSize) || 24,
+    search: fileSearch || '',
+  };
+}
+
+function folderViewKey(path, sort = fileSort, pageSize = filePageSize, search = fileSearch) {
+  return `${path || ''}\0${sort || 'date-desc'}\0${Number(pageSize) || 24}\0${search || ''}`;
+}
+
+function syncExplorerControls() {
+  const sortEl = $('#fileSort');
+  const sizeEl = $('#filePageSize');
+  const searchEl = $('#fileSearch');
+  if (sortEl && sortEl.value !== fileSort) sortEl.value = fileSort;
+  if (sizeEl && Number(sizeEl.value) !== filePageSize) sizeEl.value = String(filePageSize);
+  if (searchEl && searchEl.value !== fileSearch) searchEl.value = fileSearch;
+}
+
+function saveExplorerViewState() {
+  const snap = explorerSnapshot();
+  if (fileHistory[fileHistoryPos]) fileHistory[fileHistoryPos] = snap;
+  folderViewMemory.set(folderViewKey(snap.path, snap.sort, snap.pageSize, snap.search), snap.page);
+  return snap;
+}
+
+function syncBrowserExplorerPos(push = false) {
+  if (!window.history) return;
+  const nextState = { ...(history.state || {}), zdlFilePos: fileHistoryPos };
+  if (push && history.pushState) history.pushState(nextState, '');
+  else if (history.replaceState) history.replaceState(nextState, '');
+}
+
+function applyHistoryEntry(entry, fromPopstate = false) {
+  const snap = typeof entry === 'string'
+    ? { path: entry, page: 1, sort: fileSort, pageSize: filePageSize, search: '' }
+    : entry;
+  currentFolder = snap.path || '';
+  filePage = Math.max(1, Number(snap.page) || 1);
+  fileSort = snap.sort || 'date-desc';
+  filePageSize = Number(snap.pageSize) || 24;
+  fileSearch = snap.search || '';
   selectedFiles.clear();
-  if (pushHistory && fileHistory[fileHistoryPos] !== currentFolder) {
+  syncExplorerControls();
+  if (!fromPopstate) syncBrowserExplorerPos(false);
+  loadFiles();
+}
+
+function navigateFolder(path, pushHistory = true, opts = {}) {
+  const target = path || '';
+  const mode = opts.mode || 'open';
+  saveExplorerViewState();
+  if (target === currentFolder && mode !== 'force') {
+    loadFiles();
+    return;
+  }
+  const restoreParentView = mode === 'up' || mode === 'breadcrumb';
+  fileSearch = '';
+  currentFolder = target;
+  if (restoreParentView) {
+    const savedPage = folderViewMemory.get(folderViewKey(target, fileSort, filePageSize, ''));
+    filePage = Math.max(1, Number(savedPage) || 1);
+  } else {
+    filePage = 1;
+  }
+  selectedFiles.clear();
+  syncExplorerControls();
+  if (pushHistory && fileHistory[fileHistoryPos]?.path !== currentFolder) {
     fileHistory.splice(fileHistoryPos + 1);
-    fileHistory.push(currentFolder);
+    fileHistory.push(explorerSnapshot());
     fileHistoryPos = fileHistory.length - 1;
+    syncBrowserExplorerPos(true);
+  } else {
+    saveExplorerViewState();
   }
   loadFiles();
 }
@@ -1318,7 +1389,7 @@ async function pollVideoThumbnails(names) {
   } catch {}
 }
 
-async function loadFiles() {
+async function loadFiles(clampRetry = true) {
   if (!state.authenticated) return;
   const seq = ++filesSeq;
   filesInFlight = true;
@@ -1328,6 +1399,12 @@ async function loadFiles() {
   try {
     const res = await api(`folders?path=${encodeURIComponent(currentFolder)}&offset=${offset}&limit=${filePageSize}&sort=${sort}&order=${order}&search=${encodeURIComponent(fileSearch)}`);
     if (seq !== filesSeq) return;
+    const totalPages = Math.max(1, Math.ceil((res.total || 0) / filePageSize));
+    if (clampRetry && filePage > totalPages) {
+      filePage = totalPages;
+      saveExplorerViewState();
+      return loadFiles(false);
+    }
     filesInFlight = false;
     renderFiles(res);
   } catch (err) {
@@ -1338,18 +1415,61 @@ async function loadFiles() {
   }
 }
 
-$('#fileSearch').addEventListener('input', e => { fileSearch = e.target.value; filePage = 1; loadFiles(); });
-$('#fileSort').onchange = e => { fileSort = e.target.value; filePage = 1; loadFiles(); };
-$('#filePageSize').onchange = e => { filePageSize = Number(e.target.value) || 24; filePage = 1; loadFiles(); };
-$('#filesPrev').onclick = () => { if (filePage > 1) { filePage--; loadFiles(); } };
-$('#filesNext').onclick = () => { filePage++; loadFiles(); };
-$('#filesBack').onclick = () => { if (fileHistoryPos > 0) { fileHistoryPos--; navigateFolder(fileHistory[fileHistoryPos], false); } };
-$('#filesForward').onclick = () => { if (fileHistoryPos < fileHistory.length - 1) { fileHistoryPos++; navigateFolder(fileHistory[fileHistoryPos], false); } };
+$('#fileSearch').addEventListener('input', e => {
+  fileSearch = e.target.value;
+  filePage = 1;
+  saveExplorerViewState();
+  loadFiles();
+});
+$('#fileSort').onchange = e => {
+  fileSort = e.target.value;
+  filePage = 1;
+  saveExplorerViewState();
+  loadFiles();
+};
+$('#filePageSize').onchange = e => {
+  filePageSize = Number(e.target.value) || 24;
+  filePage = 1;
+  saveExplorerViewState();
+  loadFiles();
+};
+$('#filesPrev').onclick = () => {
+  if (filePage > 1) {
+    filePage--;
+    saveExplorerViewState();
+    loadFiles();
+  }
+};
+$('#filesNext').onclick = () => {
+  filePage++;
+  saveExplorerViewState();
+  loadFiles();
+};
+$('#filesBack').onclick = () => {
+  if (fileHistoryPos <= 0) return;
+  saveExplorerViewState();
+  fileHistoryPos--;
+  applyHistoryEntry(fileHistory[fileHistoryPos]);
+};
+$('#filesForward').onclick = () => {
+  if (fileHistoryPos >= fileHistory.length - 1) return;
+  saveExplorerViewState();
+  fileHistoryPos++;
+  applyHistoryEntry(fileHistory[fileHistoryPos]);
+};
 $('#filesUp').onclick = () => {
   if (!currentFolder) return;
   const parts = currentFolder.split('/'); parts.pop();
-  navigateFolder(parts.join('/'), true);
+  navigateFolder(parts.join('/'), true, { mode: 'up' });
 };
+window.addEventListener('popstate', e => {
+  const pos = e.state && typeof e.state.zdlFilePos === 'number' ? e.state.zdlFilePos : null;
+  if (pos === null || !state.authenticated || !fileHistory[pos]) return;
+  saveExplorerViewState();
+  fileHistoryPos = pos;
+  if (currentPage !== 'files') showPage('files', { skipLoad: true });
+  applyHistoryEntry(fileHistory[fileHistoryPos], true);
+});
 $('#refreshFiles').onclick = () => loadFiles();
 
 $$('[data-file-view]').forEach(b => b.onclick = () => {
@@ -1384,13 +1504,14 @@ $('#deleteFolder').onclick = () => action(async () => {
   await api('folders/delete', { path: currentFolder, stamp: inv.stamp, confirm: true });
   toast('Folder deleted.', 'success');
   const up = currentFolder.split('/'); up.pop();
-  navigateFolder(up.join('/'), true);
+  navigateFolder(up.join('/'), true, { mode: 'up' });
 });
 
 $('#filesPage').addEventListener('click', e => {
   const folderBtn = e.target.closest('[data-file-folder]');
   if (folderBtn && !e.target.closest('[data-rename-folder]')) {
-    navigateFolder(folderBtn.dataset.fileFolder, true);
+    const mode = folderBtn.closest('#filePath') ? 'breadcrumb' : 'open';
+    navigateFolder(folderBtn.dataset.fileFolder, true, { mode });
     return;
   }
   const renameFolderBtn = e.target.closest('[data-rename-folder]');
@@ -2205,6 +2326,7 @@ async function pollFastProgress() {
 async function boot() {
   hydrateIcons();
   applyTheme(darkMode);
+  syncBrowserExplorerPos(false);
   attachFolderCombo($('#dlFolder'), $('#folderSuggestionsMenu'));
   attachFolderCombo($('#torrentFolder'), $('#torrentForm .folder-menu'));
   attachFolderCombo($('#organizeFolder'), $('#organizeForm .folder-menu'));
