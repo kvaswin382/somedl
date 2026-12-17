@@ -47,6 +47,7 @@ let fileHistoryPos = 0;
 let currentEntries = [];
 let lastFilesData = null;
 let filesSeq = 0;
+let filesInFlight = false;
 let previewList = [];
 let previewIndex = -1;
 
@@ -1319,14 +1320,20 @@ async function pollVideoThumbnails(names) {
 async function loadFiles() {
   if (!state.authenticated) return;
   const seq = ++filesSeq;
+  filesInFlight = true;
+  lastFilesData = null;
   const [sort, order] = fileSort.split('-');
   const offset = (filePage - 1) * filePageSize;
   try {
     const res = await api(`folders?path=${encodeURIComponent(currentFolder)}&offset=${offset}&limit=${filePageSize}&sort=${sort}&order=${order}&search=${encodeURIComponent(fileSearch)}`);
     if (seq !== filesSeq) return;
+    filesInFlight = false;
     renderFiles(res);
   } catch (err) {
-    if (seq === filesSeq) $('#fileList').innerHTML = `<div class="inline-alert error">${E(err.message)}</div>`;
+    if (seq === filesSeq) {
+      filesInFlight = false;
+      $('#fileList').innerHTML = `<div class="inline-alert error">${E(err.message)}</div>`;
+    }
   }
 }
 
@@ -1348,8 +1355,9 @@ $$('[data-file-view]').forEach(b => b.onclick = () => {
   fileView = b.dataset.fileView;
   localStorage.setItem('zdl_file_view', fileView);
   $$('[data-file-view]').forEach(x => x.classList.toggle('selected', x === b));
+  if (filesInFlight) return;
   if (lastFilesData) renderFiles(lastFilesData);
-  loadFiles();
+  else loadFiles();
 });
 
 $('#newFolder').onclick = () => openDialog('folderDialog');
