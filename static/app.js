@@ -586,7 +586,7 @@ function progressSummary(job) {
     if (job.speed > 0) parts.push(rate(job.speed));
     return parts.length ? parts.join(' · ') : (job.detail || 'Downloading…');
   }
-  if (job.transfer_state === 'merging') return 'Merging / finishing · ETA —';
+  if (['finishing', 'merging'].includes(job.transfer_state)) return 'Merging / finishing · ETA —';
   if (job.transfer_state === 'waiting') return 'Waiting for data · ETA —';
   return `${rate(job.speed)} · ETA ${eta(job.eta)} · current file`;
 }
