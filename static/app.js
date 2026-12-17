@@ -932,7 +932,8 @@ $('#downloadForm').onsubmit = async ev => {
     closeDialog($('#downloadDialog'));
     form.reset();
     $('#linkCount').textContent = '0 links';
-    toast(`Queued ${res.ids.length} download(s) → ${res.destination}.`, 'success');
+    const destLabel = res.destination || String(fd.get('folder') || '').trim() || 'Auto folder';
+    toast(`Queued ${res.ids.length} download(s) → ${destLabel}.`, 'success');
     await refresh();
   });
 };

@@ -1762,7 +1762,8 @@ class Handler(BaseHTTPRequestHandler):
             self.reply(d.add_profile(data));return
         if path == '/api/jobs':
             res=d.add_jobs(data)
-            self._audit_detail=f"Queued {len(res['ids'])} download(s) → {res['destination']}"
+            target=(str(data.get('remote'))+':'+(str(data.get('remote_path') or '') or '/')) if data.get('remote') else ('External Storage/'+(str(data.get('folder') or '').strip() or 'Auto'))
+            self._audit_detail=f"Queued {len(res['ids'])} download(s) → {target}"
             self._audit_category='downloads'
             self.reply(res)
             return
