@@ -28,7 +28,7 @@ class V3UpgradesTests(Fixture):
         self.assertEqual(items[0]['ext'], 'jpg')
         self.assertEqual(items[1]['url'], 'https://cdn.example/two.mp4')
         self.assertEqual(items[1]['ext'], 'mp4')
-        self.assertEqual(media.threads_media(raw, 'abc123'), [('https://cdn.example/one.jpg', '.jpg'), ('https://cdn.example/two.mp4', '.mp4')])
+        self.assertEqual(media.threads_media(raw, 'abc123'), [('https://cdn.example/one.jpg', 'jpg'), ('https://cdn.example/two.mp4', 'mp4')])
 
     def test_threads_dash_manifest_and_video_thumbnail_guard(self):
         mpd = '<MPD><Period><AdaptationSet mimeType="video/mp4"><Representation width="720" height="1280" bandwidth="1500000"><BaseURL>https://cdn.example/v720.mp4</BaseURL></Representation></AdaptationSet><AdaptationSet mimeType="audio/mp4"><Representation bandwidth="128000"><BaseURL>https://cdn.example/a.m4a</BaseURL></Representation></AdaptationSet></Period></MPD>'
@@ -53,6 +53,16 @@ class V3UpgradesTests(Fixture):
         })
         urls = facebook_profile.facebook_photos([doc], 'https://www.facebook.com/user/posts/xyz123')
         self.assertEqual(urls, ['https://scontent.xx.fbcdn.net/photo1.jpg', 'https://scontent.xx.fbcdn.net/photo2.jpg'])
+
+        styled_doc = {
+            'data': {
+                'id': 'pfbidStyled1',
+                'attachments': [{'styles': {'attachment': {'all_subattachments': {'nodes': [
+                    {'media': {'viewer_image': {'uri': 'https://scontent.xx.fbcdn.net/s1.jpg', 'width': 800, 'height': 600}}},
+                ]}}}}],
+            }
+        }
+        self.assertEqual(facebook_profile.facebook_photos([styled_doc], 'https://www.facebook.com/user/posts/pfbidStyled1'), ['https://scontent.xx.fbcdn.net/s1.jpg'])
 
     def test_plugin_indeterminate_progress_and_ytdlp_fallback(self):
         jid = self.desk.add_jobs({'urls': ['https://example.com/plugin-video']})['ids'][0]

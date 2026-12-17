@@ -97,6 +97,33 @@ def photo_source(documents, photo_id):
     return max(matches, default=(0, None))[1]
 
 
+def _collect_attachment_nodes(node, seen=None):
+    """Collect leaf attachment dicts across nested FB GraphQL attachment containers."""
+    if seen is None:
+        seen = set()
+    out = []
+    if not isinstance(node, dict) or id(node) in seen:
+        return out
+    seen.add(id(node))
+    styles = node.get('styles') if isinstance(node.get('styles'), dict) else {}
+    styles_att = styles.get('attachment') if isinstance(styles.get('attachment'), dict) else None
+    for src in (node, styles_att):
+        if not isinstance(src, dict):
+            continue
+        for sub_key in ('all_subattachments', 'subattachments', 'attachments'):
+            container = src.get(sub_key)
+            items = container.get('nodes', []) if isinstance(container, dict) else (container if isinstance(container, list) else [])
+            for item in items:
+                if not isinstance(item, dict):
+                    continue
+                nested = _collect_attachment_nodes(item, seen)
+                if nested:
+                    out.extend(nested)
+                else:
+                    out.append(item)
+    return out
+
+
 def facebook_photos(documents, url):
     """Extract single-photo or multi-photo post image URLs from Meta page/GraphQL JSON."""
     parsed = urllib.parse.urlsplit(url)
@@ -126,13 +153,10 @@ def facebook_photos(documents, url):
         elif isinstance(node, dict):
             identifiers = ' '.join(str(node.get(k, '')) for k in ('id', 'post_id', 'story_fbid', 'url', 'permalink_url', 'wwwURL'))
             if story_id in identifiers:
-                for sub_key in ('all_subattachments', 'subattachments', 'attachments'):
-                    container = node.get(sub_key)
-                    items = container.get('nodes', []) if isinstance(container, dict) else (container if isinstance(container, list) else [])
-                    for item in items:
-                        best = max(_photo_candidates(item), default=(0, None))[1]
-                        if best and best not in photos:
-                            photos.append(best)
+                for item in _collect_attachment_nodes(node):
+                    best = max(_photo_candidates(item), default=(0, None))[1]
+                    if best and best not in photos:
+                        photos.append(best)
                 if not photos:
                     best = max(_photo_candidates(node), default=(0, None))[1]
                     if best and best not in photos:
