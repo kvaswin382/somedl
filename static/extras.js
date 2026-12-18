@@ -249,7 +249,7 @@ async function pollTasks() {
             <strong>Backup · ${E(t.status === 'running' ? 'Running' : t.status)}</strong>
             ${t.status === 'running' || t.status === 'queued' ? `<button type="button" class="small-btn danger-outline" data-stop-task="${E(t.id)}">Stop</button>` : ''}
           </div>
-          ${t.progress != null ? `<div class="progress-bar"><span style="width:${Math.max(0, Math.min(100, Math.round(t.progress)))}%"></span></div>` : ''}
+          ${t.progress != null ? `<div class="progress-bar" role="progressbar" aria-valuenow="${Math.max(0, Math.min(100, Math.round(t.progress)))}" aria-valuemin="0" aria-valuemax="100"><span style="width:${Math.max(0, Math.min(100, Math.round(t.progress)))}%"></span></div>` : ''}
           <div class="muted">${E(t.detail || '')}${t.bytes ? ` · ${bytes(t.bytes)}` : ''}${t.speed ? ` · ${rate(t.speed)}` : ''}</div>
         </div>
       `).join('');
@@ -268,7 +268,7 @@ async function pollTasks() {
       st.innerHTML = storageTasks.map(t => `
         <div class="sub-card stack">
           <div class="section-head"><strong>Cleanup · ${E(t.status)}</strong></div>
-          <div class="progress-bar"><span style="width:${t.status === 'done' ? 100 : Math.max(0, Math.min(100, Math.round(Number(t.progress) || 0)))}%"></span></div>
+          <div class="progress-bar" role="progressbar" aria-valuenow="${t.status === 'done' ? 100 : Math.max(0, Math.min(100, Math.round(Number(t.progress) || 0)))}" aria-valuemin="0" aria-valuemax="100"><span style="width:${t.status === 'done' ? 100 : Math.max(0, Math.min(100, Math.round(Number(t.progress) || 0)))}%"></span></div>
           <div class="muted">${E(t.detail || '')}${t.result?.removed != null ? ` (${t.result.removed} removed)` : ''}</div>
         </div>
       `).join('');
