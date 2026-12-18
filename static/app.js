@@ -2212,8 +2212,9 @@ function renderPlatform() {
   const rapidCard = $('#rapidApiCard');
   rapidCard.hidden = currentPlatform !== 'instagram';
   const s = state.settings || {};
+  const prov = s.instagram_rapidapi_provider;
   $('#rapidMode').value = s.instagram_rapidapi_mode || 'off';
-  $('#rapidProvider').value = s.instagram_rapidapi_provider || '';
+  $('#rapidProvider').value = typeof prov === 'object' && prov ? (prov.endpoint || '') : (prov || '');
   $('#rapidSaveThumb').checked = !!s.instagram_rapidapi_save_thumb;
   $('#rapidApiSavedCount').textContent = `${s.instagram_rapidapi_key_count || 0} keys`;
   $('#rapidKeysSaved').textContent = (s.instagram_rapidapi_saved_keys || []).length ? 'Saved: ' + s.instagram_rapidapi_saved_keys.join(', ') : 'No RapidAPI keys saved.';
@@ -2266,9 +2267,21 @@ $('#deleteCookieBtn').onclick = () => action(async () => {
 });
 
 $('#saveRapidApiBtn').onclick = () => action(async () => {
+  const rawProv = $('#rapidProvider').value.trim();
+  const prevProv = state.settings?.instagram_rapidapi_provider;
+  let provPayload;
+  if (!rawProv) {
+    provPayload = {};
+  } else if (rawProv.startsWith('{')) {
+    provPayload = JSON.parse(rawProv);
+  } else {
+    const base = (typeof prevProv === 'object' && prevProv) ? { ...prevProv } : {};
+    base.endpoint = rawProv.startsWith('https://') ? rawProv : `https://${rawProv}`;
+    provPayload = base;
+  }
   await api('settings', {
     instagram_rapidapi_mode: $('#rapidMode').value,
-    instagram_rapidapi_provider: $('#rapidProvider').value.trim(),
+    instagram_rapidapi_provider: provPayload,
     instagram_rapidapi_save_thumb: $('#rapidSaveThumb').checked,
     instagram_rapidapi_keys: $('#rapidKeys').value,
   });
