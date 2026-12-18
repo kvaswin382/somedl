@@ -80,9 +80,12 @@
 
   <section class="main">
     <header class="topbar">
+      <div class="top-brand">
+        <img src="/favicon.svg" alt="" class="brand-logo" width="22" height="22">
+        <span>ZDL</span>
+      </div>
       <div class="top-meta">
-        <span id="storageSummary" class="top-chip">External Storage: —</span>
-        <span id="aggregateSpeed" class="top-speed" hidden></span>
+        <span id="aggregateSpeed" class="top-speed" title="Total live download speed">↓ 0 B/s</span>
       </div>
       <div class="top-actions">
         <button id="mobileThemeBtn" type="button" class="icon-btn" aria-label="Toggle theme" title="Toggle theme"></button>
@@ -110,7 +113,7 @@
         <div class="card board">
           <div class="board-head">
             <div class="lane-tabs" role="tablist" aria-label="Platform lanes">
-              <button type="button" data-queue-lane="base" class="pill selected">Standard</button>
+              <button type="button" data-queue-lane="base" class="pill selected">General</button>
               <button type="button" data-queue-lane="instagram" class="pill">Instagram</button>
               <button type="button" data-queue-lane="threads" class="pill">Threads</button>
             </div>
@@ -218,7 +221,7 @@
             <div id="filePath" class="breadcrumbs" aria-label="Current path"></div>
             <div class="folder-actions">
               <span id="filesCount" class="muted count-badge">0 items</span>
-              <button id="deleteFolder" type="button" class="danger-outline small-btn" hidden>Delete Folder</button>
+              <button id="deleteFolder" type="button" class="icon-btn danger-outline" title="Delete Folder" aria-label="Delete Folder" hidden></button>
             </div>
           </div>
 
@@ -1518,8 +1521,9 @@
       </div>
       <button type="button" class="icon-btn" data-close aria-label="Close">×</button>
     </div>
-    <pre id="pluginCodeBody" class="log"></pre>
+    <pre id="pluginCodeBody" class="log copyable" title="Tap to copy plugin source"></pre>
     <div class="dialog-footer">
+      <button id="copyPluginCode" type="button" class="icon-btn act-neutral" title="Copy Source" aria-label="Copy Source"></button>
       <div class="spacer"></div>
       <button type="button" data-dialog-cancel class="primary">Close</button>
     </div>

@@ -153,10 +153,54 @@ function svgIcon(name, size = 16) {
     eye: '<path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle>',
     info: '<circle cx="12" cy="12" r="10"></circle><line x1="12" y1="16" x2="12" y2="12"></line><line x1="12" y1="8" x2="12.01" y2="8"></line>',
     warn: '<path d="M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z"></path><line x1="12" y1="9" x2="12" y2="13"></line><line x1="12" y1="17" x2="12.01" y2="17"></line>',
+    pause: '<rect x="6" y="4" width="4" height="16" rx="1"></rect><rect x="14" y="4" width="4" height="16" rx="1"></rect>',
+    play: '<polygon points="6 4 20 12 6 20 6 4"></polygon>',
+    trash: '<polyline points="3 6 5 6 21 6"></polyline><path d="M19 6l-1 14a2 2 0 01-2 2H8a2 2 0 01-2-2L5 6"></path><path d="M10 11v6M14 11v6"></path><path d="M9 6V4a1 1 0 011-1h4a1 1 0 011 1v2"></path>',
+    copy: '<rect x="9" y="9" width="13" height="13" rx="2"></rect><path d="M5 15H4a2 2 0 01-2-2V4a2 2 0 012-2h9a2 2 0 012 2v1"></path>',
+    edit: '<path d="M12 20h9"></path><path d="M16.5 3.5a2.121 2.121 0 013 3L7 19l-4 1 1-4L16.5 3.5z"></path>',
+    globe: '<circle cx="12" cy="12" r="10"></circle><line x1="2" y1="12" x2="22" y2="12"></line><path d="M12 2a15.3 15.3 0 014 10 15.3 15.3 0 01-4 10 15.3 15.3 0 01-4-10 15.3 15.3 0 014-10z"></path>',
+    download: '<path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line>',
+    list: '<line x1="8" y1="6" x2="21" y2="6"></line><line x1="8" y1="12" x2="21" y2="12"></line><line x1="8" y1="18" x2="21" y2="18"></line><line x1="3" y1="6" x2="3.01" y2="6"></line><line x1="3" y1="12" x2="3.01" y2="12"></line><line x1="3" y1="18" x2="3.01" y2="18"></line>',
   };
   const body = paths[name] || paths.file;
   return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${body}</svg>`;
 }
+
+async function copyText(text, successMsg = 'Copied to clipboard.') {
+  const value = String(text ?? '');
+  if (!value) return false;
+  let ok = false;
+  if (navigator.clipboard && window.isSecureContext) {
+    try {
+      await navigator.clipboard.writeText(value);
+      ok = true;
+    } catch {}
+  }
+  if (!ok) {
+    const host = document.querySelector('dialog[open]') || document.body;
+    const ta = document.createElement('textarea');
+    ta.value = value;
+    ta.setAttribute('readonly', '');
+    ta.style.cssText = 'position:fixed;top:-9999px;left:-9999px;opacity:0';
+    host.appendChild(ta);
+    ta.focus();
+    ta.select();
+    ta.setSelectionRange(0, value.length);
+    try { ok = document.execCommand('copy'); } catch {}
+    ta.remove();
+  }
+  toast(ok ? successMsg : 'Copy failed — select and copy manually.', ok ? 'success' : 'warning');
+  return ok;
+}
+
+document.addEventListener('click', e => {
+  const target = e.target.closest('[data-copy-text]');
+  if (!target) return;
+  const val = target.dataset.copyText !== undefined && target.dataset.copyText !== ''
+    ? target.dataset.copyText
+    : target.textContent;
+  copyText(val, target.dataset.copyLabel || 'Copied to clipboard.');
+});
 
 function hydrateIcons() {
   $$('[data-ico]').forEach(el => { el.innerHTML = svgIcon(el.dataset.ico, 17); });
@@ -164,6 +208,9 @@ function hydrateIcons() {
   $('#filesForward').innerHTML = svgIcon('right', 16);
   $('#filesUp').innerHTML = svgIcon('up', 16);
   $('#refreshFiles').innerHTML = svgIcon('refresh', 15);
+  $('#deleteFolder').innerHTML = svgIcon('trash', 15);
+  $('#copyPluginCode').innerHTML = svgIcon('copy', 15);
+  $('#copyPluginCode').onclick = () => copyText($('#pluginCodeBody').textContent || '', 'Plugin source copied to clipboard.');
   $('#mobileLogoutBtn').innerHTML = svgIcon('logout', 16);
   $('#toggleAuthPass').innerHTML = svgIcon('eye', 16);
 }
@@ -524,7 +571,6 @@ function setConnectionStatus(ok) {
 
 function renderOverview() {
   const s = state.storage || {};
-  $('#storageSummary').textContent = s.ready ? `External Storage: ${bytes(s.free)} free` : `External Storage: unavailable`;
   $('#storageBanner').hidden = !!s.ready;
   if (!s.ready) $('#storageBanner').textContent = s.reason || 'External Storage is not ready.';
 
@@ -543,22 +589,26 @@ function renderOverview() {
   const running = jobs.filter(j => j.status === 'running');
   const waiting = jobs.filter(j => ['queued', 'retry', 'blocked'].includes(j.status));
   const doneBytes = jobs.reduce((acc, j) => acc + (Number(j.bytes) || 0), 0);
+  const usedPct = s.total ? Math.min(100, Math.round(((s.total - (s.free || 0)) / s.total) * 100)) : 0;
 
   $('#stats').innerHTML = `
     <div class="stat-card"><span>Downloading Now</span><strong>${running.length}</strong></div>
     <div class="stat-card"><span>Waiting / Retry</span><strong>${waiting.length}</strong></div>
     <div class="stat-card"><span>Active Queue Session</span><strong>${bytes(doneBytes)}</strong></div>
+    <div class="stat-card storage-stat ${s.ready ? '' : 'is-down'}">
+      <span>External Storage</span>
+      <strong>${s.ready ? `${bytes(s.free)} free` : 'Unavailable'}</strong>
+      ${s.total ? `<div class="disk-track"><i style="width:${usedPct}%"></i></div>` : ''}
+    </div>
   `;
 
   const agg = $('#aggregateSpeed');
-  const activeTorrents = (state.torrents || []).filter(t => t.status === 4);
-  if (running.length + activeTorrents.length >= 2) {
+  if (agg) {
+    const activeTorrents = (state.torrents || []).filter(t => t.status === 4);
     const sumSpeed = running.reduce((a, j) => a + (Number(j.speed) || 0), 0)
       + activeTorrents.reduce((a, t) => a + (Number(t.rateDownload) || 0), 0);
     agg.textContent = `↓ ${rate(sumSpeed)}`;
     agg.hidden = false;
-  } else {
-    agg.hidden = true;
   }
 
   const speedHoldBtn = $('#speedHoldBtn');
@@ -680,12 +730,12 @@ function renderJobRow(el, job) {
   const canRetry = ['error', 'retry', 'cancelled'].includes(job.status);
   const canBrowser = canRetry && ['video', 'threads'].includes(job.kind) && !job.profile_mode;
   ctrls.innerHTML = `
-    ${canPause ? `<button type="button" class="small-btn" data-job-act="pause" data-id="${E(job.id)}">Pause</button>` : ''}
-    ${canResume ? `<button type="button" class="small-btn primary" data-job-act="resume" data-id="${E(job.id)}">Resume</button>` : ''}
-    ${canRetry ? `<button type="button" class="small-btn primary" data-job-act="retry" data-id="${E(job.id)}">Retry</button>` : ''}
-    ${canBrowser ? `<button type="button" class="small-btn" data-job-act="browser" data-id="${E(job.id)}">Browser</button>` : ''}
-    <button type="button" class="small-btn" data-detail="${E(job.id)}">Details</button>
-    <button type="button" class="small-btn danger-outline" data-job-act="remove" data-id="${E(job.id)}">Remove</button>
+    ${canPause ? `<button type="button" class="icon-btn act-warn" data-job-act="pause" data-id="${E(job.id)}" title="Pause" aria-label="Pause">${svgIcon('pause', 15)}</button>` : ''}
+    ${canResume ? `<button type="button" class="icon-btn act-ok" data-job-act="resume" data-id="${E(job.id)}" title="Resume" aria-label="Resume">${svgIcon('play', 15)}</button>` : ''}
+    ${canRetry ? `<button type="button" class="icon-btn act-primary" data-job-act="retry" data-id="${E(job.id)}" title="Retry" aria-label="Retry">${svgIcon('refresh', 15)}</button>` : ''}
+    ${canBrowser ? `<button type="button" class="icon-btn act-info" data-job-act="browser" data-id="${E(job.id)}" title="Retry with Browser" aria-label="Retry with Browser">${svgIcon('globe', 15)}</button>` : ''}
+    <button type="button" class="icon-btn act-neutral" data-detail="${E(job.id)}" title="Details" aria-label="Details">${svgIcon('info', 15)}</button>
+    <button type="button" class="icon-btn danger-outline" data-job-act="remove" data-id="${E(job.id)}" title="Remove" aria-label="Remove">${svgIcon('trash', 15)}</button>
   `;
 
   if (el.children.length !== 4) {
@@ -874,16 +924,23 @@ async function showDetail(jid) {
     const job = await api('job?id=' + encodeURIComponent(jid));
     $('#detailTitle').textContent = job.name || 'Download Details';
     const dest = [job.folder, job.subdir].filter(Boolean).join('/') || 'Root';
+    const logText = job.last_error || job.detail || 'No diagnostic output recorded yet.';
     $('#detailContent').innerHTML = `
       <div class="tools-grid">
         <div class="about-kv"><span>Status</span><strong>${E(job.status)}</strong></div>
         <div class="about-kv"><span>Engine / Kind</span><strong>${E(job.engine || job.kind || 'auto')}</strong></div>
-        <div class="about-kv"><span>Destination</span><strong>${E(dest)}</strong></div>
+        <div class="about-kv copyable" data-copy-text="${E(dest)}" data-copy-label="Destination copied." title="Tap to copy destination"><span>Destination</span><strong>${E(dest)}</strong></div>
         <div class="about-kv"><span>Attempts</span><strong>${E(job.attempts)} · ${E(appDate(job.updated))}</strong></div>
       </div>
-      <div class="about-kv"><span>Source URL</span><strong style="word-break:break-all">${E(job.url)}</strong></div>
-      <a class="diagnostic-log-link" href="/api/job/log?id=${encodeURIComponent(job.id)}" download="download-${E(job.id)}.log">Download diagnostic log</a>
-      <pre class="log">${E(job.last_error || job.detail || 'No diagnostic output recorded yet.')}</pre>
+      <div class="about-kv copyable" data-copy-text="${E(job.url)}" data-copy-label="Source URL copied." title="Tap to copy URL">
+        <div class="section-head"><span>Source URL</span><span class="muted">${svgIcon('copy', 13)}</span></div>
+        <strong style="word-break:break-all">${E(job.url)}</strong>
+      </div>
+      <div class="section-head">
+        <a class="diagnostic-log-link" href="/api/job/log?id=${encodeURIComponent(job.id)}" download="download-${E(job.id)}.log">Download diagnostic log</a>
+        <button type="button" class="icon-btn act-neutral" data-copy-text="${E(logText)}" data-copy-label="Diagnostic log copied." title="Copy Log" aria-label="Copy Log">${svgIcon('copy', 14)}</button>
+      </div>
+      <pre class="log copyable" data-copy-text="${E(logText)}" data-copy-label="Diagnostic log copied." title="Tap to copy output">${E(logText)}</pre>
       <div class="dialog-footer">
         <div class="spacer"></div>
         ${['error', 'retry', 'cancelled'].includes(job.status) ? `<button type="button" class="primary" id="detailRetryBtn">Retry Now</button>` : ''}
@@ -992,10 +1049,10 @@ function renderTorrents() {
       </div>
       <div class="job-controls">
         ${t.status === 0
-          ? `<button type="button" class="small-btn primary" data-t-act="resume" data-id="${E(t.hashString)}">Start</button>`
-          : `<button type="button" class="small-btn" data-t-act="pause" data-id="${E(t.hashString)}">Pause</button>`}
-        <button type="button" class="small-btn" data-t-files="${E(t.hashString)}">Files</button>
-        <button type="button" class="small-btn danger-outline" data-t-act="remove" data-id="${E(t.hashString)}">Remove</button>
+          ? `<button type="button" class="icon-btn act-ok" data-t-act="resume" data-id="${E(t.hashString)}" title="Start" aria-label="Start">${svgIcon('play', 15)}</button>`
+          : `<button type="button" class="icon-btn act-warn" data-t-act="pause" data-id="${E(t.hashString)}" title="Pause" aria-label="Pause">${svgIcon('pause', 15)}</button>`}
+        <button type="button" class="icon-btn act-info" data-t-files="${E(t.hashString)}" title="Files &amp; Trackers" aria-label="Files &amp; Trackers">${svgIcon('list', 15)}</button>
+        <button type="button" class="icon-btn danger-outline" data-t-act="remove" data-id="${E(t.hashString)}" title="Remove" aria-label="Remove">${svgIcon('trash', 15)}</button>
       </div>
     `;
     ordered.push(row);
@@ -1317,9 +1374,9 @@ function renderFiles(data) {
           <span class="file-row-date">${E(appDateShort(e.date))}</span>
           <div class="row-actions">
             ${e.directory
-              ? `<button type="button" class="small-btn" data-rename-folder="${E(rel)}" data-stamp="${E(e.stamp)}">Rename</button>`
-              : `${currentFolder && e.preview === 'image' ? `<button type="button" class="small-btn" data-set-cover="${E(e.name)}">Cover</button>` : ''}<button type="button" class="small-btn" data-manage-file="rename" data-name="${E(e.name)}" data-stamp="${E(e.stamp)}">Rename</button>
-                 <a class="btn-like small-btn" href="/api/file?path=${encodeURIComponent(rel)}" download>Get</a>`}
+              ? `<button type="button" class="icon-btn act-neutral" data-rename-folder="${E(rel)}" data-stamp="${E(e.stamp)}" title="Rename Folder" aria-label="Rename Folder">${svgIcon('edit', 14)}</button>`
+              : `${currentFolder && e.preview === 'image' ? `<button type="button" class="icon-btn act-info" data-set-cover="${E(e.name)}" title="Set Cover" aria-label="Set Cover">${svgIcon('image', 14)}</button>` : ''}<button type="button" class="icon-btn act-neutral" data-manage-file="rename" data-name="${E(e.name)}" data-stamp="${E(e.stamp)}" title="Rename" aria-label="Rename">${svgIcon('edit', 14)}</button>
+                 <a class="btn-like icon-btn act-ok" href="/api/file?path=${encodeURIComponent(rel)}" download title="Download" aria-label="Download">${svgIcon('download', 14)}</a>`}
           </div>
         </div>
       `;
@@ -1343,9 +1400,9 @@ function renderFiles(data) {
           </button>
           <div class="file-card-actions">
             ${e.directory
-              ? `<button type="button" class="small-btn" data-rename-folder="${E(rel)}" data-stamp="${E(e.stamp)}">Rename</button>`
-              : `${currentFolder && e.preview === 'image' ? `<button type="button" class="small-btn" data-set-cover="${E(e.name)}">Cover</button>` : ''}<button type="button" class="small-btn" data-manage-file="rename" data-name="${E(e.name)}" data-stamp="${E(e.stamp)}">Rename</button>
-                 <a class="btn-like small-btn" href="/api/file?path=${encodeURIComponent(rel)}" download>Get</a>`}
+              ? `<button type="button" class="icon-btn act-neutral" data-rename-folder="${E(rel)}" data-stamp="${E(e.stamp)}" title="Rename Folder" aria-label="Rename Folder">${svgIcon('edit', 14)}</button>`
+              : `${currentFolder && e.preview === 'image' ? `<button type="button" class="icon-btn act-info" data-set-cover="${E(e.name)}" title="Set Cover" aria-label="Set Cover">${svgIcon('image', 14)}</button>` : ''}<button type="button" class="icon-btn act-neutral" data-manage-file="rename" data-name="${E(e.name)}" data-stamp="${E(e.stamp)}" title="Rename" aria-label="Rename">${svgIcon('edit', 14)}</button>
+                 <a class="btn-like icon-btn act-ok" href="/api/file?path=${encodeURIComponent(rel)}" download title="Download" aria-label="Download">${svgIcon('download', 14)}</a>`}
           </div>
         </article>
       `;
@@ -1869,8 +1926,8 @@ function renderTools() {
         <div class="job-meta"><span>Mode: ${E(j.profile_mode)}</span><span>${j.items || 0} saved</span><span>${E(j.detail || '')}</span></div>
       </div>
       <div class="job-controls">
-        ${['paused', 'error', 'blocked'].includes(j.status) && j.profile_username ? `<button type="button" class="small-btn primary" data-prof-retry="${E(j.id)}" data-limit="${j.scroll_limit || 2000}">Retry Depth</button>` : ''}
-        <button type="button" class="small-btn" data-prof-detail="${E(j.id)}">Details</button>
+        ${['paused', 'error', 'blocked'].includes(j.status) && j.profile_username ? `<button type="button" class="icon-btn act-primary" data-prof-retry="${E(j.id)}" data-limit="${j.scroll_limit || 2000}" title="Retry Depth" aria-label="Retry Depth">${svgIcon('refresh', 15)}</button>` : ''}
+        <button type="button" class="icon-btn act-neutral" data-prof-detail="${E(j.id)}" title="Details" aria-label="Details">${svgIcon('info', 15)}</button>
       </div>
     </div>
   `).join('') : '<div class="sub-card muted">No profile collection jobs yet.</div>';
@@ -2237,8 +2294,8 @@ function renderStoragePanel() {
     <div class="tools-grid">
       <div class="about-kv"><span>Status</span><strong class="${s.ready ? 'ok' : ''}">${E(s.ready ? 'Mounted & Ready' : (s.reason || 'Unavailable'))}</strong></div>
       <div class="about-kv"><span>Capacity</span><strong>${s.total ? `${bytes(s.free)} free of ${bytes(s.total)} (${pct}% used)` : '—'}</strong></div>
-      <div class="about-kv"><span>Mount Point</span><strong>${E(s.mount || '—')}</strong></div>
-      <div class="about-kv"><span>Media Root</span><strong>${E(s.root || '—')}</strong></div>
+      <div class="about-kv copyable" data-copy-text="${E(s.mount || '')}" data-copy-label="Mount point copied." title="Tap to copy"><span>Mount Point</span><strong>${E(s.mount || '—')}</strong></div>
+      <div class="about-kv copyable" data-copy-text="${E(s.root || '')}" data-copy-label="Media root copied." title="Tap to copy"><span>Media Root</span><strong>${E(s.root || '—')}</strong></div>
     </div>
   `;
 }
@@ -2253,9 +2310,9 @@ function renderAbout() {
     <div class="about-kv"><span>Semantic Version</span><strong>Major ${a.semver?.major ?? 3} · Minor ${a.semver?.minor ?? 0} · Patch ${a.semver?.patch ?? 0}</strong></div>
     <div class="about-kv"><span>Service Uptime</span><strong>${eta(state.uptime)}</strong></div>
     <div class="about-kv"><span>Python Runtime</span><strong>${E(a.python || '—')}</strong></div>
-    <div class="about-kv"><span>App Directory</span><strong>${E(a.app_dir || '/opt/zedair')}</strong></div>
-    <div class="about-kv"><span>State Directory</span><strong>${E(a.state_dir || '/var/lib/zedair')}</strong></div>
-    <div class="about-kv"><span>External Storage Root</span><strong>${E(a.storage_root || state.storage?.root || '—')}</strong></div>
+    <div class="about-kv copyable" data-copy-text="${E(a.app_dir || '/opt/zedair')}" title="Tap to copy"><span>App Directory</span><strong>${E(a.app_dir || '/opt/zedair')}</strong></div>
+    <div class="about-kv copyable" data-copy-text="${E(a.state_dir || '/var/lib/zedair')}" title="Tap to copy"><span>State Directory</span><strong>${E(a.state_dir || '/var/lib/zedair')}</strong></div>
+    <div class="about-kv copyable" data-copy-text="${E(a.storage_root || state.storage?.root || '')}" title="Tap to copy"><span>External Storage Root</span><strong>${E(a.storage_root || state.storage?.root || '—')}</strong></div>
     <div class="about-kv"><span>Core Engines</span><strong>${E(engines || '—')}</strong></div>
   `;
 }

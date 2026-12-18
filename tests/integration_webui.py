@@ -166,7 +166,10 @@ with sync_playwright() as pw:
             desk.live[ids[0]]={'speed':2457600,'eta':32,'progress':62}
             desk.record_usage(jobs[0]['id'],83*1024**2);desk.record_usage(ids[0],914*1024**2)
             page.evaluate('() => refresh()')
-            expect(page.locator('#aggregateSpeed')).to_be_hidden()
+            expect(page.locator('#aggregateSpeed')).to_be_visible()
+            expect(page.locator('#aggregateSpeed')).to_contain_text('2.3 MiB/s')
+            expect(page.locator('#aggregateSpeed')).not_to_contain_text('active')
+            expect(page.locator('#stats')).to_contain_text('External Storage')
             expect(page.locator('[data-progress-job="'+ids[1]+'"] .source-fallback')).to_be_visible()
             desk.update_job(jobs[0]['id'],status='running',progress=24)
             desk.live[jobs[0]['id']]={'speed':524288,'eta':60,'progress':24}
@@ -174,7 +177,7 @@ with sync_playwright() as pw:
             expect(page.locator('#aggregateSpeed')).to_be_visible()
             expect(page.locator('#aggregateSpeed')).to_contain_text('2.8 MiB/s')
             expect(page.locator('#aggregateSpeed')).not_to_contain_text('active')
-            assert page.locator('#aggregateSpeed').evaluate('(el)=>parseFloat(getComputedStyle(el).borderTopLeftRadius)')<=6
+            assert page.locator('#aggregateSpeed').evaluate('(el)=>parseFloat(getComputedStyle(el).borderTopLeftRadius)')<=8
             assert page.locator('#aggregateSpeed').evaluate('(el)=>getComputedStyle(el).color')=='rgb(31, 122, 76)'
             # Full state and fast polling must show the same byte/rate ETA.
             import io,json
@@ -263,7 +266,11 @@ with sync_playwright() as pw:
             engine_posts=[]
             page.on('request',lambda request:engine_posts.append(request.url) if request.method=='POST' and '/api/engines' in request.url else None)
             page.locator('.engine-command summary').click()
+            page.evaluate('() => { window.__copied = []; document.execCommand = () => { const el = document.activeElement; window.__copied.push(el && el.value); return true; }; }')
             page.locator('[data-copy-engine]').click()
+            expect(page.locator('#toast')).to_contain_text('copied')
+            page.locator('.engine-command pre.copyable').click()
+            assert len(page.evaluate('() => window.__copied'))>=2 and 'yt-dlp' in (page.evaluate('() => window.__copied[0]') or '')
             assert not engine_posts
             no_overflow(page)
             page.locator('.engine-command summary').click()
@@ -337,8 +344,14 @@ with sync_playwright() as pw:
             page.locator('#themeBtn').click()
             page.set_viewport_size({'width':390,'height':844});page.evaluate('() => scrollTo(0,0)')
             no_overflow(page);screenshot(page,'queue-mobile-dark')
+            topbar_box=page.locator('.topbar').bounding_box();sidebar_box=page.locator('.sidebar').bounding_box()
+            assert topbar_box['y']<sidebar_box['y'], (topbar_box,sidebar_box)
+            expect(page.locator('.top-brand')).to_be_visible();expect(page.locator('.sidebar .brand-row')).to_be_hidden()
+            expect(page.locator('[data-queue-lane=base]')).to_have_text('General')
+            lane_widths=page.locator('.lane-tabs button').evaluate_all('(els)=>els.map(e=>e.getBoundingClientRect().width)')
+            assert len(lane_widths)==3 and max(lane_widths)-min(lane_widths)<=2, lane_widths
             assert page.locator('#jobs [data-select-job]').first.evaluate('(el)=>getComputedStyle(el).backgroundColor')!='rgb(255, 255, 255)'
-            assert page.locator('[data-filter=all]').evaluate('(el)=>parseFloat(getComputedStyle(el).borderTopLeftRadius)')<=6
+            assert page.locator('[data-filter=all]').evaluate('(el)=>parseFloat(getComputedStyle(el).borderTopLeftRadius)')<=8
             assert page.locator('.stats strong').first.evaluate('(el)=>parseFloat(getComputedStyle(el).fontSize)')>=25
             assert page.locator('#queuePage .page-heading>button').bounding_box()['width']>=350
             assert page.locator('[data-filter=all]').evaluate('(el)=>parseFloat(getComputedStyle(el).fontSize)')>=12
@@ -1033,6 +1046,32 @@ with sync_playwright() as pw:
             expect(page.locator('#pluginTestResult')).to_contain_text('fixture.py')
             for width in (390,1360):
                 page.set_viewport_size({'width':width,'height':940});no_overflow(page);screenshot(page,'plugins-'+str(width))
+            # Capture screenshots of every page and tab in desktop and mobile for both light and dark modes.
+            for width,height,dev in [(1360,940,'desktop'),(390,844,'mobile')]:
+                page.set_viewport_size({'width':width,'height':height})
+                for dark,mode in [(False,'light'),(True,'dark')]:
+                    page.evaluate('(d)=>applyTheme(d)',dark)
+                    for pg in ('queue','torrents','files','speed','tools'):
+                        page.locator(f'[data-page={pg}]').click()
+                        page.evaluate('()=>scrollTo(0,0)');no_overflow(page)
+                        screenshot(page,f'matrix-{pg}-{dev}-{mode}')
+                    page.locator('[data-page=settings]').click()
+                    for tab in ('general','platforms','engines','storage','cleaner','backup','usage','system','activity','account','about'):
+                        page.locator(f'[data-settings-tab={tab}]').click()
+                        if tab=='backup':
+                            for ctab in ('backups','remotes','files','downloads','streaming'):
+                                page.locator(f'[data-cloud-tab={ctab}]').click()
+                                page.evaluate('()=>scrollTo(0,0)');no_overflow(page)
+                                screenshot(page,f'matrix-settings-{tab}-{ctab}-{dev}-{mode}')
+                        else:
+                            page.evaluate('()=>scrollTo(0,0)');no_overflow(page)
+                            screenshot(page,f'matrix-settings-{tab}-{dev}-{mode}')
+                    if dark:
+                        page.locator('[data-settings-tab=system]').click()
+                        gauge_rgb=page.locator('#systemGauges .gauge-info strong').first.evaluate('(e)=>getComputedStyle(e).color')
+                        assert gauge_rgb=='rgb(242, 243, 245)', gauge_rgb
+                        tab_rgb=page.locator('[data-settings-tab=platforms]').evaluate('(e)=>getComputedStyle(e).color')
+                        assert tab_rgb!='rgb(22, 32, 30)', tab_rgb
             assert not errors,errors
             print('PASS: original blue/neutral light and dark palettes, centered settings, border-free slider tracks and compact engine rows verified; real UI verified default MP4, live link count, stable single favicon, range autosave 1–20 step 1, masked token, release-aware engine cards, usage chart, exact highlight share, backdrop dismissal and mobile/dark layouts without overflow.')
         finally:
