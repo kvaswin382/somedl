@@ -621,7 +621,7 @@ with sync_playwright() as pw:
             page.unroute('**/api/backups/start')
             page.route('**/api/tasks',lambda route:route.fulfill(json={'tasks':[{'id':'fixture','kind':'backup','status':'running','detail':'Uploading archive','bytes':1048576,'speed':524288,'progress':42,'phase':'Uploading'}]}))
             page.evaluate('()=>pollTasks()')
-            expect(page.locator('#backupTasks progress')).to_have_attribute('value','42')
+            expect(page.locator('#backupTasks [role=progressbar]')).to_have_attribute('aria-valuenow','42')
             expect(page.locator('#backupTasks strong')).to_have_text('Backup · Running')
             no_overflow(page);screenshot(page,'backup-progress-mobile')
             page.unroute('**/api/tasks')
