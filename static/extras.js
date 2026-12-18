@@ -750,18 +750,22 @@ $('#usagePeriod').onchange = () => loadUsage();
 $('#usageApplyBtn').onclick = () => loadUsage();
 
 /* System Stats & Process Monitor */
-function usageRing(title, pct, level, subtitle, extra = '') {
+function usageRing(title, pct, level, subtitle, extra = '', centerLabel = null) {
   const r = 24, c = 2 * Math.PI * r;
   const clamped = Math.max(0, Math.min(100, Number(pct) || 0));
   const offset = c * (1 - clamped / 100);
+  const center = centerLabel !== null ? centerLabel : (pct != null ? `${Math.round(clamped)}%` : '—');
   return `
     <div class="gauge-card">
-      <svg class="usage-ring" data-level="${E(level)}" viewBox="0 0 60 60">
-        <circle class="ring-bg" cx="30" cy="30" r="${r}"></circle>
-        <circle class="ring-fg" cx="30" cy="30" r="${r}" stroke-dasharray="${c.toFixed(1)}" stroke-dashoffset="${offset.toFixed(1)}"></circle>
-      </svg>
+      <div class="gauge-ring-wrap">
+        <svg class="usage-ring" data-level="${E(level)}" viewBox="0 0 60 60">
+          <circle class="ring-bg" cx="30" cy="30" r="${r}"></circle>
+          <circle class="ring-fg" cx="30" cy="30" r="${r}" stroke-dasharray="${c.toFixed(1)}" stroke-dashoffset="${offset.toFixed(1)}"></circle>
+        </svg>
+        <span class="ring-value">${E(center)}</span>
+      </div>
       <div class="gauge-info">
-        <strong>${E(title)}: ${pct != null ? `${Math.round(clamped)}%` : '—'}</strong>
+        <strong>${E(title)}</strong>
         <span>${E(subtitle)}</span>
         ${extra ? `<span>${E(extra)}</span>` : ''}
       </div>
@@ -783,7 +787,7 @@ async function renderSystemTab() {
     const diskLvl = (disk.percent || 0) >= 90 ? 'critical' : (disk.percent || 0) >= 80 ? 'warning' : 'normal';
     const cards = [
       usageRing('CPU', sys.cpu_percent, cpuLvl, `${sys.cores || 1} core(s)`),
-      usageRing('Memory', ram.percent, ramLvl, `${bytes(ram.used || 0)} / ${bytes(ram.total || 0)}`, `${bytes(ram.available || 0)} available (cache reclaimable) · ${bytes(ram.free || 0)} free (unused)`),
+      usageRing('Memory', ram.percent, ramLvl, `${bytes(ram.used || 0)} used / ${bytes(ram.total || 0)}`, `${bytes(ram.available ?? ram.free ?? 0)} free`),
       usageRing('System Disk', disk.percent, diskLvl, `${bytes(disk.available || 0)} free of ${bytes(disk.total || 0)}`),
     ];
     if (sys.ssd) {
@@ -793,7 +797,7 @@ async function renderSystemTab() {
     if (sys.temperature_c != null) {
       const t = Number(sys.temperature_c);
       const tLvl = t >= 92 ? 'critical' : t >= 78 ? 'warning' : 'normal';
-      cards.push(usageRing('CPU Temp', Math.min(100, t), tLvl, `${t.toFixed(1)} °C`, t >= 78 ? 'Elevated thermal load' : 'Normal'));
+      cards.push(usageRing('CPU Temp', Math.min(100, t), tLvl, `${t.toFixed(1)} °C`, t >= 78 ? 'Elevated thermal load' : 'Normal', `${Math.round(t)}°C`));
     }
     $('#systemGauges').innerHTML = cards.join('');
     $('#systemControlInfo').textContent = ctrl.status ? `System control helper: ${ctrl.status}` : '';

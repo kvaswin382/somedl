@@ -398,8 +398,11 @@ with sync_playwright() as pw:
             page.route('**/api/system',lambda r:r.fulfill(json={'cpu_percent':95,'cores':4,'memory':{'total':2147483648,'used':1610612736,'available':536870912,'free':104857600,'buffers_cache':900000000,'percent':75},'swap':{'total':0,'used':0,'percent':0},'system_disk':{'total':32000000000,'used':6400000000,'percent':20},'ssd':None,'temperature_c':83,'uptime_seconds':3600,'load':[1,1,1],'sampled_at':time.time()}))
             page.locator('[data-settings-tab=system]').click()
             assert page.locator('.system-panel').bounding_box()['y']<page.locator('#rebootForm').bounding_box()['y']
-            expect(page.locator('#systemGauges')).to_contain_text('available (cache reclaimable)')
-            expect(page.locator('#systemGauges')).to_contain_text('free (unused)')
+            expect(page.locator('#systemGauges')).to_contain_text('used /')
+            expect(page.locator('#systemGauges')).to_contain_text('free')
+            expect(page.locator('#systemGauges')).not_to_contain_text('reclaimable')
+            expect(page.locator('#systemGauges')).not_to_contain_text('claimable')
+            expect(page.locator('#systemGauges .ring-value')).to_have_text(['95%','75%','20%','83°C'])
             expect(page.locator('.usage-ring[data-level=critical]')).to_have_count(1)
             expect(page.locator('.usage-ring[data-level=warning]')).to_have_count(1)
             page.evaluate('() => scrollTo(0,0)');no_overflow(page);screenshot(page,'system-mobile-dark')
@@ -1073,6 +1076,10 @@ with sync_playwright() as pw:
                                 expect(page.locator('#rapidProvider')).not_to_have_value('[object Object]')
                         else:
                             page.locator(f'[data-settings-tab={tab}]').click()
+                            if not dark and tab=='platforms':
+                                bg=page.locator('[data-settings-tab=platforms]').evaluate('(e)=>getComputedStyle(e).backgroundColor')
+                                fg=page.locator('[data-settings-tab=platforms]').evaluate('(e)=>getComputedStyle(e).color')
+                                assert bg=='rgb(22, 32, 30)' and fg=='rgb(255, 255, 255)', (bg,fg)
                         if tab=='backup':
                             for ctab in ('backups','remotes','files','downloads','streaming'):
                                 page.locator(f'[data-cloud-tab={ctab}]').click()
