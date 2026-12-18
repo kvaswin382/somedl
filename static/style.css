@@ -102,7 +102,7 @@ button,.btn-like{
   background:var(--surface);color:var(--ink);font-weight:550;font-size:13px;
   cursor:pointer;white-space:nowrap;text-decoration:none;transition:background .15s,border-color .15s;
 }
-button:hover:not(:disabled),.btn-like:hover{background:var(--soft);text-decoration:none}
+button:hover:not(:disabled):not(.selected),.btn-like:hover:not(.selected){background:var(--soft);text-decoration:none}
 button:disabled{opacity:.52;cursor:not-allowed}
 button.primary,.btn-like.primary{background:var(--blue);border-color:var(--blue);color:#fff}
 button.primary:hover:not(:disabled),.btn-like.primary:hover{background:var(--blue-hover);border-color:var(--blue-hover);color:#fff}
@@ -262,8 +262,8 @@ body.dark .top-speed{border-color:rgba(74,222,128,.35);background:rgba(74,222,12
 }
 body.dark .pill:not(.selected){color:#cbd0dc}
 .pill:hover:not(.selected):not(:disabled){background:var(--soft);color:var(--ink)}
-.pill.selected{background:var(--ink);border-color:var(--ink);color:var(--surface)}
-body.dark .pill.selected{background:var(--blue);border-color:#6b8ae0;color:#fff}
+button.pill.selected,button.pill.selected:hover,.pill.selected{background:var(--ink);border-color:var(--ink);color:var(--surface)}
+body.dark button.pill.selected,body.dark button.pill.selected:hover,body.dark .pill.selected{background:var(--blue);border-color:#6b8ae0;color:#fff}
 .pill span{font-size:11px;opacity:.85;font-variant-numeric:tabular-nums;color:inherit}
 
 .segmented{display:inline-flex;background:var(--soft);padding:2px;border-radius:6px;border:1px solid var(--line);gap:2px}
@@ -435,7 +435,9 @@ details summary{cursor:pointer;color:var(--ink)}
 .picker-list{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:6px;max-height:220px;overflow:auto;padding:8px;background:var(--surface);border:1px solid var(--line);border-radius:7px}
 .gauges-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:10px}
 .gauge-card{padding:11px;background:var(--paper);border:1px solid var(--line);border-radius:8px;display:flex;align-items:center;gap:12px}
-.usage-ring{width:58px;height:58px;flex:0 0 58px;transform:rotate(-90deg)}
+.gauge-ring-wrap{position:relative;width:62px;height:62px;flex:0 0 62px;display:grid;place-items:center}
+.usage-ring{width:62px;height:62px;display:block;transform:rotate(-90deg)}
+.ring-value{position:absolute;inset:0;display:grid;place-items:center;font-size:12.5px;font-weight:700;font-variant-numeric:tabular-nums;color:var(--ink);pointer-events:none}
 .usage-ring circle{fill:none;stroke-width:6}
 .usage-ring .ring-bg{stroke:var(--line)}
 .usage-ring .ring-fg{stroke:var(--blue);stroke-linecap:butt;transition:stroke-dashoffset .3s}
