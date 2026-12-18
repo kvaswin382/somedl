@@ -249,7 +249,7 @@ async function pollTasks() {
             <strong>Backup · ${E(t.status === 'running' ? 'Running' : t.status)}</strong>
             ${t.status === 'running' || t.status === 'queued' ? `<button type="button" class="small-btn danger-outline" data-stop-task="${E(t.id)}">Stop</button>` : ''}
           </div>
-          ${t.progress != null ? `<progress value="${Math.round(t.progress)}" max="100" style="width:100%"></progress>` : ''}
+          ${t.progress != null ? `<div class="progress-bar"><span style="width:${Math.max(0, Math.min(100, Math.round(t.progress)))}%"></span></div>` : ''}
           <div class="muted">${E(t.detail || '')}${t.bytes ? ` · ${bytes(t.bytes)}` : ''}${t.speed ? ` · ${rate(t.speed)}` : ''}</div>
         </div>
       `).join('');
@@ -268,7 +268,7 @@ async function pollTasks() {
       st.innerHTML = storageTasks.map(t => `
         <div class="sub-card stack">
           <div class="section-head"><strong>Cleanup · ${E(t.status)}</strong></div>
-          <progress value="${t.status === 'done' ? 100 : Math.round(Number(t.progress) || 0)}" max="100" style="width:100%"></progress>
+          <div class="progress-bar"><span style="width:${t.status === 'done' ? 100 : Math.max(0, Math.min(100, Math.round(Number(t.progress) || 0)))}%"></span></div>
           <div class="muted">${E(t.detail || '')}${t.result?.removed != null ? ` (${t.result.removed} removed)` : ''}</div>
         </div>
       `).join('');
@@ -643,7 +643,7 @@ function renderStreamingState(r) {
   if (['webdav', 'both', 'all'].includes(proto)) ports.push(`WebDAV ${saved.webdav_port || 8091}`);
   if (['ftp', 'all'].includes(proto)) ports.push(`FTP ${saved.ftp_port || 2121} · Passive FTP 8110–8129`);
   const labels = { http: 'HTTP', webdav: 'WebDAV', ftp: 'FTP' };
-  const urls = Object.entries(r.urls || {}).map(([k, v]) => `<div><strong>${E(labels[k] || k.toUpperCase())}</strong> <code>${E(v)}</code></div>`).join('');
+  const urls = Object.entries(r.urls || {}).map(([k, v]) => `<div class="stream-url-row"><strong>${E(labels[k] || k.toUpperCase())}</strong> <code class="copyable" data-copy-text="${E(v)}" data-copy-label="Stream URL copied." title="Tap to copy URL">${E(v)}</code> <button type="button" class="icon-btn act-neutral" data-copy-text="${E(v)}" data-copy-label="Stream URL copied." title="Copy URL" aria-label="Copy URL">${svgIcon('copy', 14)}</button></div>`).join('');
   status.innerHTML = `
     <div class="stack">
       <div class="section-head"><strong class="badge ok">Running</strong><span class="muted">User: ${E(saved.username || '')} · ${E(ports.join(' · ') || 'Passive FTP 8110–8129')}</span></div>
@@ -901,7 +901,7 @@ async function loadActivity(reset = true) {
             <span class="activity-time">${E(appDate(e.time))}</span>
           </summary>
           ${e.job ? `<div><a class="diagnostic-log-link" href="/api/job/log?id=${encodeURIComponent(e.job)}" download="download-${E(e.job)}.log">Download diagnostic log</a></div>` : ''}
-          <pre>${E(body || 'No additional detail.')}</pre>
+          <pre class="copyable" data-copy-text="${E(body || 'No additional detail.')}" data-copy-label="Activity details copied." title="Tap to copy">${E(body || 'No additional detail.')}</pre>
         </details>
       `;
     }).join('');
@@ -941,7 +941,7 @@ function renderInventory(inv) {
     cmdHtml += `
       <details class="engine-command">
         <summary>Install commands</summary>
-        ${missingCmds.map(p => `<pre><code>${E(p.command)}</code></pre><button type="button" class="small-btn" data-copy-engine="${E(p.command)}">Copy ${E(p.name)} install command</button>`).join('')}
+        ${missingCmds.map(p => `<pre class="copyable" data-copy-text="${E(p.command)}" data-copy-label="Install command copied." title="Tap to copy"><code>${E(p.command)}</code></pre><button type="button" class="small-btn" data-copy-engine="${E(p.command)}">${svgIcon('copy', 13)}<span>Copy ${E(p.name)} install command</span></button>`).join('')}
       </details>
     `;
   }
@@ -949,8 +949,8 @@ function renderInventory(inv) {
     cmdHtml += `
       <details class="engine-command">
         <summary>Update all three</summary>
-        <pre><code>${E(inv.all_command)}</code></pre>
-        <button type="button" class="small-btn" data-copy-engine="${E(inv.all_command)}">Copy Combined Command</button>
+        <pre class="copyable" data-copy-text="${E(inv.all_command)}" data-copy-label="Update command copied." title="Tap to copy"><code>${E(inv.all_command)}</code></pre>
+        <button type="button" class="small-btn" data-copy-engine="${E(inv.all_command)}">${svgIcon('copy', 13)}<span>Copy Combined Command</span></button>
       </details>
     `;
   } else if (updateCmds.length) {
@@ -958,8 +958,8 @@ function renderInventory(inv) {
     cmdHtml += `
       <details class="engine-command">
         <summary>Update commands</summary>
-        <pre><code>${E(combined)}</code></pre>
-        <button type="button" class="small-btn" data-copy-engine="${E(combined)}">Copy Update Command</button>
+        <pre class="copyable" data-copy-text="${E(combined)}" data-copy-label="Update command copied." title="Tap to copy"><code>${E(combined)}</code></pre>
+        <button type="button" class="small-btn" data-copy-engine="${E(combined)}">${svgIcon('copy', 13)}<span>Copy Update Command</span></button>
       </details>
     `;
   }
@@ -1011,9 +1011,7 @@ function renderInventory(inv) {
 $('#packageInventory').addEventListener('click', e => {
   const btn = e.target.closest('[data-copy-engine]');
   if (!btn) return;
-  const cmd = btn.dataset.copyEngine;
-  if (navigator.clipboard?.writeText) navigator.clipboard.writeText(cmd).catch(() => {});
-  toast('Update command copied to clipboard.', 'success');
+  copyText(btn.dataset.copyEngine, 'Update command copied to clipboard.');
 });
 
 async function loadPluginsList() {
