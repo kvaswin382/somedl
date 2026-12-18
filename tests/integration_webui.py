@@ -223,7 +223,8 @@ with sync_playwright() as pw:
             screenshot(page,'settings-desktop')
             page.locator('#themeBtn').click();original_theme(page,True)
             assert page.locator('#value-simultaneous_downloads').evaluate('(el) => getComputedStyle(el).color')=='rgb(242, 243, 245)'
-            assert page.locator('[data-settings-tab=general]').evaluate('(el) => getComputedStyle(el).color')=='rgb(32, 33, 37)'
+            assert page.locator('[data-settings-tab=general]').evaluate('(el) => getComputedStyle(el).color')=='rgb(255, 255, 255)'
+            assert page.locator('[data-settings-tab=general]').evaluate('(el) => getComputedStyle(el).backgroundColor')!='rgb(242, 243, 245)'
             screenshot(page,'settings-desktop-dark')
             page.locator('#themeBtn').click()
             # Show the normal layout while waiting for initial state, then enable controls.
@@ -339,13 +340,13 @@ with sync_playwright() as pw:
             page.unroute('**/api/remotes')
             # Backdrop click closes; clicking inside does not.
             page.locator('[data-open=downloadDialog]').first.click()
-            page.locator('#downloadForm h2').click();expect(page.locator('#downloadDialog')).to_be_visible()
+            page.locator('#downloadForm [data-download-step="0"]').click();expect(page.locator('#downloadDialog')).to_be_visible()
             page.mouse.click(5,5);expect(page.locator('#downloadDialog')).not_to_be_visible()
             page.locator('#themeBtn').click()
             page.set_viewport_size({'width':390,'height':844});page.evaluate('() => scrollTo(0,0)')
             no_overflow(page);screenshot(page,'queue-mobile-dark')
             topbar_box=page.locator('.topbar').bounding_box();sidebar_box=page.locator('.sidebar').bounding_box()
-            assert topbar_box['y']<sidebar_box['y'], (topbar_box,sidebar_box)
+            assert topbar_box['y']<sidebar_box['y'] and sidebar_box['height']<=72, (topbar_box,sidebar_box)
             expect(page.locator('.top-brand')).to_be_visible();expect(page.locator('.sidebar .brand-row')).to_be_hidden()
             expect(page.locator('[data-queue-lane=base]')).to_have_text('General')
             lane_widths=page.locator('.lane-tabs button').evaluate_all('(els)=>els.map(e=>e.getBoundingClientRect().width)')
@@ -359,6 +360,9 @@ with sync_playwright() as pw:
             assert page.locator('#pauseAll').evaluate('(el)=>getComputedStyle(el).color')=='rgb(255, 255, 255)'
             page.locator('[data-open=downloadDialog]').first.click()
             expect(page.locator('#downloadDialog')).to_be_visible()
+            expect(page.locator('#downloadForm h2')).to_have_count(0)
+            step_boxes=page.locator('#downloadForm [data-download-step]').evaluate_all('(els)=>els.map(e=>{const r=e.getBoundingClientRect();return {x:r.x,y:r.y,w:r.width}})')
+            assert len(step_boxes)==2 and abs(step_boxes[0]['y']-step_boxes[1]['y'])<2 and step_boxes[1]['x']>step_boxes[0]['x'], step_boxes
             screenshot(page,'download-mobile-dark')
             no_overflow(page);page.mouse.click(2,2);expect(page.locator('#downloadDialog')).not_to_be_visible()
             page.locator('[data-page=settings]').click();page.locator('[data-settings-tab=general]').click()

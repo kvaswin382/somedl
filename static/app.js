@@ -203,7 +203,7 @@ document.addEventListener('click', e => {
 });
 
 function hydrateIcons() {
-  $$('[data-ico]').forEach(el => { el.innerHTML = svgIcon(el.dataset.ico, 17); });
+  $$('[data-ico]').forEach(el => { el.innerHTML = svgIcon(el.dataset.ico, 19); });
   $('#filesBack').innerHTML = svgIcon('left', 16);
   $('#filesForward').innerHTML = svgIcon('right', 16);
   $('#filesUp').innerHTML = svgIcon('up', 16);
