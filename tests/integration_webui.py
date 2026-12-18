@@ -266,7 +266,7 @@ with sync_playwright() as pw:
             engine_posts=[]
             page.on('request',lambda request:engine_posts.append(request.url) if request.method=='POST' and '/api/engines' in request.url else None)
             page.locator('.engine-command summary').click()
-            page.evaluate('() => { window.__copied = []; document.execCommand = () => { const el = document.activeElement; window.__copied.push(el && el.value); return true; }; }')
+            page.evaluate('() => { window.__copied = []; Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: async (v) => { window.__copied.push(v); } } }); document.execCommand = () => { const el = document.activeElement; window.__copied.push(el && el.value); return true; }; }')
             page.locator('[data-copy-engine]').click()
             expect(page.locator('#toast')).to_contain_text('copied')
             page.locator('.engine-command pre.copyable').click()
@@ -1068,6 +1068,7 @@ with sync_playwright() as pw:
                             screenshot(page,f'matrix-settings-{tab}-{dev}-{mode}')
                     if dark:
                         page.locator('[data-settings-tab=system]').click()
+                        expect(page.locator('#systemGauges .gauge-info strong').first).to_be_visible()
                         gauge_rgb=page.locator('#systemGauges .gauge-info strong').first.evaluate('(e)=>getComputedStyle(e).color')
                         assert gauge_rgb=='rgb(242, 243, 245)', gauge_rgb
                         tab_rgb=page.locator('[data-settings-tab=platforms]').evaluate('(e)=>getComputedStyle(e).color')
