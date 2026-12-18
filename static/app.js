@@ -936,12 +936,10 @@ async function showDetail(jid) {
         <div class="section-head"><span>Source URL</span><span class="muted">${svgIcon('copy', 13)}</span></div>
         <strong style="word-break:break-all">${E(job.url)}</strong>
       </div>
-      <div class="section-head">
-        <a class="diagnostic-log-link" href="/api/job/log?id=${encodeURIComponent(job.id)}" download="download-${E(job.id)}.log">Download diagnostic log</a>
-        <button type="button" class="icon-btn act-neutral" data-copy-text="${E(logText)}" data-copy-label="Diagnostic log copied." title="Copy Log" aria-label="Copy Log">${svgIcon('copy', 14)}</button>
-      </div>
+      <a class="diagnostic-log-link" href="/api/job/log?id=${encodeURIComponent(job.id)}" download="download-${E(job.id)}.log">Download diagnostic log</a>
       <pre class="log copyable" data-copy-text="${E(logText)}" data-copy-label="Diagnostic log copied." title="Tap to copy output">${E(logText)}</pre>
       <div class="dialog-footer">
+        <button type="button" class="icon-btn act-neutral" data-copy-text="${E(logText)}" data-copy-label="Diagnostic log copied." title="Copy Log" aria-label="Copy Log">${svgIcon('copy', 14)}</button>
         <div class="spacer"></div>
         ${['error', 'retry', 'cancelled'].includes(job.status) ? `<button type="button" class="primary" id="detailRetryBtn">Retry Now</button>` : ''}
         <button type="button" data-dialog-cancel>Close</button>
