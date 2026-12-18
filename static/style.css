@@ -585,5 +585,9 @@ input[type=range][data-adjusting]{touch-action:none}
   h1{font-size:30px;letter-spacing:-1px}
   .panel-card,.speed-hero{padding:18px}
   .sub-card{padding:14px}
+  .dialog-head{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:start}
   .dialog-head h2{font-size:24px}
+  .dialog-head>.step-pills{grid-column:1/-1;grid-row:2}
+  .dialog-head>[data-close]{grid-column:2;grid-row:1}
+  .dialog-head>.step-pills button{flex:1;min-width:0}
 }

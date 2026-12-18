@@ -26,8 +26,8 @@ def original_theme(page,dark=False):
     actual=page.evaluate('(keys) => Object.fromEntries(keys.map(k => [k,getComputedStyle(document.body).getPropertyValue(k).trim().toLowerCase()]))',list(expected))
     assert actual==expected,(actual,expected)
     # Assert component styling as well as tokens: v3 retained tokens but changed the theme.
-    assert page.locator('.nav button.selected').evaluate('(el)=>getComputedStyle(el).backgroundColor')=='rgb(244, 244, 245)'
-    assert page.locator('.nav button.selected').evaluate('(el)=>getComputedStyle(el).color')=='rgb(24, 25, 29)'
+    expect(page.locator('.nav button.selected')).to_have_css('background-color','rgb(244, 244, 245)')
+    expect(page.locator('.nav button.selected')).to_have_css('color','rgb(24, 25, 29)')
     assert page.locator('[data-queue-lane=base]').evaluate('(el)=>getComputedStyle(el).borderRadius')=='8px'
     assert page.locator('#queuePage h1').evaluate('(el)=>parseFloat(getComputedStyle(el).fontSize)') >= 30
 
