@@ -1061,7 +1061,18 @@ with sync_playwright() as pw:
                         screenshot(page,f'matrix-{pg}-{dev}-{mode}')
                     page.locator('[data-page=settings]').click()
                     for tab in ('general','platforms','engines','storage','cleaner','backup','usage','system','activity','account','about'):
-                        page.locator(f'[data-settings-tab={tab}]').click()
+                        if tab=='system':
+                            with page.expect_response('**/api/system'):
+                                page.locator('[data-settings-tab=system]').click()
+                            expect(page.locator('#systemGauges .gauge-info strong').first).to_be_visible()
+                            if dark:
+                                gauge_rgb=page.locator('#systemGauges .gauge-info strong').first.evaluate('(e)=>getComputedStyle(e).color')
+                                assert gauge_rgb=='rgb(242, 243, 245)', gauge_rgb
+                                tab_rgb=page.locator('[data-settings-tab=platforms]').evaluate('(e)=>getComputedStyle(e).color')
+                                assert tab_rgb!='rgb(22, 32, 30)', tab_rgb
+                                expect(page.locator('#rapidProvider')).not_to_have_value('[object Object]')
+                        else:
+                            page.locator(f'[data-settings-tab={tab}]').click()
                         if tab=='backup':
                             for ctab in ('backups','remotes','files','downloads','streaming'):
                                 page.locator(f'[data-cloud-tab={ctab}]').click()
@@ -1070,13 +1081,6 @@ with sync_playwright() as pw:
                         else:
                             page.evaluate('()=>scrollTo(0,0)');no_overflow(page)
                             screenshot(page,f'matrix-settings-{tab}-{dev}-{mode}')
-                    if dark:
-                        page.locator('[data-settings-tab=system]').click()
-                        expect(page.locator('#systemGauges .gauge-info strong').first).to_be_visible()
-                        gauge_rgb=page.locator('#systemGauges .gauge-info strong').first.evaluate('(e)=>getComputedStyle(e).color')
-                        assert gauge_rgb=='rgb(242, 243, 245)', gauge_rgb
-                        tab_rgb=page.locator('[data-settings-tab=platforms]').evaluate('(e)=>getComputedStyle(e).color')
-                        assert tab_rgb!='rgb(22, 32, 30)', tab_rgb
             assert not errors,errors
             print('PASS: original blue/neutral light and dark palettes, centered settings, border-free slider tracks and compact engine rows verified; real UI verified default MP4, live link count, stable single favicon, range autosave 1–20 step 1, masked token, release-aware engine cards, usage chart, exact highlight share, backdrop dismissal and mobile/dark layouts without overflow.')
         finally:
