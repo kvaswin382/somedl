@@ -260,14 +260,15 @@ body.dark .top-speed{border-color:rgba(74,222,128,.35);background:rgba(74,222,12
   height:31px;padding:0 12px;border-radius:6px;border:1px solid var(--line);
   background:var(--surface);color:var(--muted);font-size:12.5px;font-weight:550;gap:6px;
 }
-body.dark .pill{color:#cbd0dc}
+body.dark .pill:not(.selected){color:#cbd0dc}
 .pill:hover:not(.selected):not(:disabled){background:var(--soft);color:var(--ink)}
 .pill.selected{background:var(--ink);border-color:var(--ink);color:var(--surface)}
+body.dark .pill.selected{background:var(--ink);border-color:var(--ink);color:var(--surface)}
 .pill span{font-size:11px;opacity:.85;font-variant-numeric:tabular-nums;color:inherit}
 
 .segmented{display:inline-flex;background:var(--soft);padding:2px;border-radius:6px;border:1px solid var(--line);gap:2px}
 .segmented button{height:28px;padding:0 10px;border:none;background:transparent;border-radius:5px;font-size:12.5px;color:var(--muted)}
-body.dark .segmented button{color:#cbd0dc}
+body.dark .segmented button:not(.selected){color:#cbd0dc}
 .segmented button.selected{background:var(--surface);color:var(--ink)}
 
 .badge{display:inline-flex;align-items:center;padding:2px 7px;border-radius:5px;background:var(--soft);color:var(--ink);font-size:11px;font-weight:600}
