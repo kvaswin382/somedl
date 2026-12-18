@@ -187,10 +187,10 @@ body.dark .icon-btn.act-ok{border-color:rgba(74,222,128,.4);background:rgba(74,2
 .conn-badge.offline::before{background:#ff9475}
 .hold-badge{font-size:10px;padding:2px 6px;border-radius:4px;background:rgba(255,255,255,.12);color:#e4e4e7}
 
-.nav{display:flex;flex-direction:column;gap:4px;flex:1}
+.nav{display:flex;flex-direction:column;gap:5px;flex:1}
 .nav button{
-  justify-content:flex-start;height:38px;padding:0 10px;border:none;border-radius:7px;
-  background:transparent;color:#d4d4d8;font-weight:550;font-size:13px;gap:10px;width:100%;
+  justify-content:flex-start;height:42px;padding:0 12px;border:none;border-radius:7px;
+  background:transparent;color:#d4d4d8;font-weight:550;font-size:15px;gap:11px;width:100%;
 }
 .nav button:hover:not(.selected){background:rgba(255,255,255,.10);color:#fff}
 .nav button.selected{background:#f4f4f5;color:#18191d;font-weight:600}
@@ -263,7 +263,7 @@ body.dark .top-speed{border-color:rgba(74,222,128,.35);background:rgba(74,222,12
 body.dark .pill:not(.selected){color:#cbd0dc}
 .pill:hover:not(.selected):not(:disabled){background:var(--soft);color:var(--ink)}
 .pill.selected{background:var(--ink);border-color:var(--ink);color:var(--surface)}
-body.dark .pill.selected{background:var(--ink);border-color:var(--ink);color:var(--surface)}
+body.dark .pill.selected{background:var(--blue);border-color:#6b8ae0;color:#fff}
 .pill span{font-size:11px;opacity:.85;font-variant-numeric:tabular-nums;color:inherit}
 
 .segmented{display:inline-flex;background:var(--soft);padding:2px;border-radius:6px;border:1px solid var(--line);gap:2px}
@@ -504,7 +504,8 @@ dialog.wide .dialog-box{width:min(760px,calc(100vw - 24px))}
 .dialog-head{display:flex;align-items:center;justify-content:space-between;gap:10px}
 .dialog-footer{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding-top:4px}
 .dialog-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
-.step-pills{display:flex;gap:5px;flex-wrap:wrap}
+.step-pills{flex:1;min-width:0;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
+.step-pills .pill{width:100%;min-width:0;padding:0 8px}
 .msg-title-row{display:flex;align-items:center;gap:10px}
 .msg-badge{width:28px;height:28px;border-radius:6px;display:grid;place-items:center;flex:0 0 28px}
 .msg-badge.info{background:rgba(66,94,172,.15);color:var(--accent-text)}
@@ -549,7 +550,7 @@ pre.log{max-height:280px;overflow:auto;margin:0;padding:12px;background:var(--pa
   .top-speed{font-size:12px;padding:4px 8px}
 
   .sidebar{
-    order:2;position:sticky;top:48px;z-index:35;width:100%;height:auto;
+    order:2;position:sticky;top:48px;z-index:35;flex:0 0 auto;width:100%;height:auto;
     padding:6px 8px;display:block;border-right:none;border-bottom:1px solid var(--sidebar-line);
   }
   .brand-row,.side-status,.side-bottom{display:none}
