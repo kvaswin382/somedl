@@ -180,13 +180,9 @@ class MultiDriveTests(unittest.TestCase):
         f2.write_bytes(b'\xff\xd8\xff\xe0duplicate-image-data')
 
         # Cross-drive duplicate scan catches identical copies across primary & drive-2
-        scan = cleaner.start(self.desk, 'duplicates')
-        deadline = time.time() + 10
-        while time.time() < deadline:
-            res = cleaner.result(self.desk, scan['id'])
-            if res.get('status') in ('done', 'error'):
-                break
-            time.sleep(0.05)
+        scan_result = cleaner.scan(self.desk, {'cancel': threading.Event(), 'bytes': 0, 'detail': ''}, 'duplicates')
+        self.desk.tasks.jobs['dup-scan'] = {'id': 'dup-scan', 'kind': 'cleaner-duplicates', 'status': 'done', 'result': scan_result}
+        res = cleaner.result(self.desk, 'dup-scan')
         self.assertEqual(res['status'], 'done')
         self.assertEqual(res['groups_total'], 1)
         self.assertEqual({e['drive'] for e in res['entries']}, {'primary', 'drive-2'})

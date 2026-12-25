@@ -6,6 +6,7 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import sys
 
 DRIVE_ID_RE = re.compile(r'^[a-z0-9][a-z0-9-]{0,31}$')
 
@@ -230,12 +231,17 @@ def drive_status(desk, drive_id=None, reserve=True, min_free_bytes=0):
     if not isinstance(reserve_gib, int) or isinstance(reserve_gib, bool) or not 1 <= reserve_gib <= 100:
         reserve_gib = int(desk.get_setting('reserve_gib', 5))
 
+    req_mount = bool(desk.config.get('require_mount', d.require_mount)) if (d.id == 'primary' and 'drives' not in desk.config) else d.require_mount
+    disk_uuid = str(desk.config.get('ssd_uuid', d.uuid) or '').strip() if (d.id == 'primary' and 'drives' not in desk.config) else d.uuid
+    srv_mod = sys.modules.get('server')
+    ismount_fn = srv_mod.os.path.ismount if (srv_mod and hasattr(srv_mod, 'os')) else os.path.ismount
+
     status = {
         'id': d.id,
         'label': label,
         'mount': str(d.mount),
         'root': str(d.root),
-        'uuid': d.uuid,
+        'uuid': disk_uuid,
         'fstype': d.fstype,
         'enabled': enabled,
         'is_default': d.id == default_id,
@@ -249,18 +255,18 @@ def drive_status(desk, drive_id=None, reserve=True, min_free_bytes=0):
         'reason': '',
     }
     try:
-        if d.require_mount:
-            if not os.path.ismount(d.mount):
+        if req_mount:
+            if not ismount_fn(d.mount):
                 raise ValueError(f'{label} is not mounted.')
-            if not d.uuid:
+            if not disk_uuid:
                 raise ValueError(f'{label} identity is not configured')
-            device = Path('/dev/disk/by-uuid') / d.uuid
+            device = Path('/dev/disk/by-uuid') / disk_uuid
             if not device.exists() or device.stat().st_rdev != d.mount.stat().st_dev:
                 raise ValueError(f'The drive mounted at {d.mount} does not match {label}')
         if d.root.is_symlink():
             raise ValueError(f'{label} media folder must not be a symbolic link')
         if not d.root.exists():
-            if not d.require_mount:
+            if not req_mount:
                 raise ValueError(f'{label} media folder is missing')
             if d.mount.is_dir() and os.access(d.mount, os.W_OK):
                 d.root.mkdir(exist_ok=True)

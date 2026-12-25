@@ -84,14 +84,14 @@ class FileSortingTests(Fixture):
 
     def test_recorded_download_date_takes_priority_but_not_for_replaced_file(self):
         self.login();p=self.put('download.jpg',5,100);self.put('import.jpg',10,200)
-        stat=p.stat();self.desk.write('INSERT INTO file_dates VALUES(?,?,?,?,?)',('','download.jpg',stat.st_size,stat.st_mtime_ns,300))
+        stat=p.stat();self.desk.write('INSERT INTO file_dates(folder,name,size,mtime_ns,downloaded) VALUES(?,?,?,?,?)',('','download.jpg',stat.st_size,stat.st_mtime_ns,300))
         names,data=self.names();self.assertEqual(names,['download.jpg','import.jpg']);self.assertEqual(data['entries'][0]['date_source'],'downloaded')
         self.put('download.jpg',6,90)
         names,data=self.names();self.assertEqual(names,['import.jpg','download.jpg']);self.assertEqual(data['entries'][1]['date_source'],'modified')
 
     def test_delete_removes_saved_date_record(self):
         self.login();p=self.put('delete.jpg',3,100);stat=p.stat()
-        self.desk.write('INSERT INTO file_dates VALUES(?,?,?,?,?)',('','delete.jpg',3,stat.st_mtime_ns,400))
+        self.desk.write('INSERT INTO file_dates(folder,name,size,mtime_ns,downloaded) VALUES(?,?,?,?,?)',('','delete.jpg',3,stat.st_mtime_ns,400))
         with patch.object(self.desk.rpc,'call',return_value={'torrents':[]}):
             self.desk.delete_file({'confirm':True,'path':'delete.jpg','stamp':str(stat.st_size)+':'+str(stat.st_mtime_ns)})
         self.assertEqual(self.desk.rows('SELECT * FROM file_dates'),[])

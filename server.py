@@ -1110,6 +1110,7 @@ class Desk:
             self.threads.append(thread)
 
     def close(self):
+        self.tasks.closing = True
         self.remote_servers.close()
         self.speedtest.close()
         self.stop.set()
@@ -1118,7 +1119,8 @@ class Desk:
         self.stop_process()
         for thread in list(self.workers.values()):thread.join(timeout=15)
         self.flush_usage(force=True)
-        self.db.close()
+        with self.lock:
+            self.db.close()
 
     def live_progress(self,jid):
         live=dict(self.live.get(jid,{}))
