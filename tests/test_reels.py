@@ -51,11 +51,11 @@ class ReelsTests(unittest.TestCase):
         p.write_bytes(b'\x89PNG\r\n\x1a\n' + (b'x' * max(1, size - 8)))
         return p
 
-    def test_version_semver_is_3_1_0(self):
+    def test_version_semver_is_3_2_0(self):
         snap = self.desk.snapshot()
-        self.assertEqual(snap['version'], '3.1.0')
-        self.assertEqual(snap['about']['version'], '3.1.0')
-        self.assertEqual(snap['about']['semver'], {'major': 3, 'minor': 1, 'patch': 0})
+        self.assertEqual(snap['version'], '3.2.0')
+        self.assertEqual(snap['about']['version'], '3.2.0')
+        self.assertEqual(snap['about']['semver'], {'major': 3, 'minor': 2, 'patch': 0})
 
     def test_recursive_subfolder_inclusion_and_exclusion(self):
         self._write_media('Instagram/top.jpg', 4096)

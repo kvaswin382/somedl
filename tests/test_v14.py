@@ -34,7 +34,7 @@ class FeatureTests(Fixture):
     def test_rename_move_copy_collision_dates_and_bytes(self):
         root=self.desk.root;source=root/'old.jpg';source.write_bytes(b'bytes'*1000)
         self.desk.destination('B',create=True);self.desk.destination('C',create=True)
-        self.desk.write('INSERT INTO file_dates VALUES(?,?,?,?,?)',('',source.name,source.stat().st_size,source.stat().st_mtime_ns,123))
+        self.desk.write('INSERT INTO file_dates(folder,name,size,mtime_ns,downloaded) VALUES(?,?,?,?,?)',('',source.name,source.stat().st_size,source.stat().st_mtime_ns,123))
         (root/'new.jpg').write_bytes(b'keep')
         result=manage(self.desk,{'action':'rename','path':'old.jpg','name':'new','stamp':self.stamp(source)})
         self.assertEqual(result['path'],'new (1).jpg');source=root/result['path']

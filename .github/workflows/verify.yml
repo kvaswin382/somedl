@@ -29,7 +29,7 @@ jobs:
       - run: python -m playwright install --with-deps --only-shell chromium
       - name: Permit the installed Chromium sandbox on Ubuntu
         run: sudo python3 tests/configure_browser_ci.py "$HOME/.cache/ms-playwright"
-      - run: python -m unittest discover -s tests
+      - run: python -X faulthandler -m unittest discover -s tests -v
       - name: Real engine integrations and sandboxed browser fixture
         env:
           ZEDAIR_REQUIRE_BROWSER: '1'

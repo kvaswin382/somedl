@@ -34,7 +34,7 @@ class RevisionTests(Fixture):
         root=self.desk.root/'Old';root.mkdir();(root/'Nested').mkdir();p=root/'cover.jpg';p.write_bytes(b'image')
         (root/'Nested/video.mp4').write_bytes(b'video')
         set_cover(self.desk,{'path':'Old/cover.jpg','stamp':stamp(p)})
-        self.desk.write('INSERT INTO file_dates VALUES(?,?,?,?,?)',('Old/Nested','video.mp4',5,1,10))
+        self.desk.write('INSERT INTO file_dates(folder,name,size,mtime_ns,downloaded) VALUES(?,?,?,?,?)',('Old/Nested','video.mp4',5,1,10))
         result=rename_folder(self.desk,{'path':'Old','name':'New','stamp':stamp(root)})
         self.assertEqual(result['path'],'New');self.assertEqual((self.desk.root/'New/Nested/video.mp4').read_bytes(),b'video')
         self.assertEqual(self.desk.rows('SELECT * FROM covers')[0]['folder'],'New')
@@ -47,18 +47,18 @@ class RevisionTests(Fixture):
         with self.assertRaisesRegex(ValueError,'queued download'):rename_folder(self.desk,{'path':'Old','name':'New','stamp':stamp(root)})
         self.assertTrue(root.exists())
     def test_rename_recovers_metadata_after_restart(self):
-        old=self.desk.root/'Old';old.mkdir();st=old.stat();self.desk.write('INSERT INTO covers VALUES(?,?)',('Old','pic.jpg'))
+        old=self.desk.root/'Old';old.mkdir();st=old.stat();self.desk.write('INSERT INTO covers(folder,name) VALUES(?,?)',('Old','pic.jpg'))
         (self.desk.state/'folder-rename.json').write_text(json.dumps({'source':'Old','target':'New','identity':[st.st_dev,st.st_ino]}));old.rename(self.desk.root/'New')
         finish_folder_rename(self.desk);self.assertEqual(self.desk.rows('SELECT * FROM covers')[0]['folder'],'New')
     def test_folder_recovery_after_remount_and_stale_destination_metadata(self):
         old=self.desk.root/'Old';old.mkdir();(old/'cover.jpg').write_bytes(b'cover')
         durable=folder_inventory(self.desk,old)['content_stamp']
-        self.desk.write('INSERT INTO covers VALUES(?,?)',('Old','cover.jpg'))
-        self.desk.write('INSERT INTO covers VALUES(?,?)',('New','stale.jpg'))
+        self.desk.write('INSERT INTO covers(folder,name) VALUES(?,?)',('Old','cover.jpg'))
+        self.desk.write('INSERT INTO covers(folder,name) VALUES(?,?)',('New','stale.jpg'))
         journal=self.desk.state/'folder-rename.json'
         journal.write_text(json.dumps({'source':'Old','target':'New','identity':[0,0],'content_stamp':durable}));old.rename(self.desk.root/'New')
         finish_folder_rename(self.desk)
-        self.assertEqual(self.desk.rows('SELECT * FROM covers'),[{'folder':'New','name':'cover.jpg'}])
+        self.assertEqual(self.desk.rows('SELECT folder,name FROM covers'),[{'folder':'New','name':'cover.jpg'}])
         # Replay after a database commit but before journal removal is harmless.
         journal.write_text(json.dumps({'source':'Old','target':'New','identity':[0,0],'content_stamp':durable}))
         finish_folder_rename(self.desk);self.assertEqual(self.desk.rows('SELECT * FROM covers')[0]['name'],'cover.jpg')
