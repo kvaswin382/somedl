@@ -1117,6 +1117,8 @@ with sync_playwright() as pw:
             # Only the 2 nested items inside ReelsRoot should load (ReelsOther excluded).
             first_title=page.locator('#hudTitle').text_content()
             assert first_title in ('slide1.png','slide2.png'),first_title
+            slot_paths=page.locator('.reel-slot').evaluate_all('(els)=>els.map(e=>e.dataset.path)')
+            assert all(p.startswith('ReelsRoot/') for p in slot_paths),slot_paths
             page.set_viewport_size({'width':1360,'height':940})
             page.locator('#nextSlideBtn').click()
             expect(page.locator('#hudCounter')).to_have_text('2 / 2')

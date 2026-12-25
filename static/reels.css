@@ -94,7 +94,7 @@ input[type=checkbox] {
   flex: 0 0 auto;
 }
 body.dark input[type=checkbox] {
-  background: var(--soft);
+  background-color: var(--soft);
   border-color: #6b7280;
 }
 input[type=checkbox]:checked {

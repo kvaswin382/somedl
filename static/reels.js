@@ -600,8 +600,9 @@ async function activateSlide(idx) {
   reconcileWindow(idx);
 
   const item = reelsState.history[idx];
-  const totalLabel = Math.max(reelsState.history.length, reelsState.totalMatching);
-  $('#hudCounter').textContent = `${idx + 1} / ${totalLabel}`;
+  const poolTotal = Math.max(1, reelsState.totalMatching || reelsState.history.length);
+  const displayPos = (idx % poolTotal) + 1;
+  $('#hudCounter').textContent = `${displayPos} / ${poolTotal}`;
   $('#hudFolder').textContent = item.folder || 'External Storage';
   $('#hudKindBadge').textContent = item.ext ? item.ext.toUpperCase() : item.kind.toUpperCase();
   $('#hudTitle').textContent = item.name;
@@ -623,7 +624,8 @@ async function activateSlide(idx) {
   lookaheadWarmup(idx);
 
   // Replenish queue smoothly before reaching the end
-  if (reelsState.history.length - 1 - idx <= 5 && reelsState.totalMatching > 1) {
+  const prefetchMargin = reelsState.totalMatching <= 3 ? 0 : 4;
+  if (reelsState.history.length - 1 - idx <= prefetchMargin && reelsState.totalMatching > 1) {
     const more = await fetchMoreSlides(12);
     if (more.length) {
       appendSlots(more);
@@ -910,16 +912,16 @@ function renderFolderLists() {
     incRoot.innerHTML = visible.map(f => {
       const checked = incSet.has(f.path);
       const pad = Math.min(4, f.depth || 0) * 16;
-      const meta = f.total === f.direct_images + f.direct_videos
-        ? `${f.total} items`
-        : `${f.total} items (${f.images} img, ${f.videos} vid incl. subfolders)`;
+      const directTotal = f.direct_images + f.direct_videos;
+      const meta = f.total === directTotal ? `${f.total} items` : `${f.total} (+sub)`;
+      const titleMeta = `${f.total} items (${f.images} img, ${f.videos} vid incl. subfolders)`;
       return `
         <label class="folder-item" role="listitem">
           <span class="folder-item-left" style="padding-left:${pad}px">
             <input type="checkbox" data-inc-folder="${E(f.path)}" ${checked ? 'checked' : ''}>
             <span class="folder-name" title="${E(f.path)}">${E(f.name)}</span>
           </span>
-          <span class="folder-count">${E(meta)}</span>
+          <span class="folder-count" title="${E(titleMeta)}">${E(meta)}</span>
         </label>
       `;
     }).join('');
