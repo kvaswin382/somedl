@@ -1114,11 +1114,12 @@ with sync_playwright() as pw:
             expect(page.locator('#playerView')).to_be_visible()
             expect(page.locator('#hudCounter')).to_have_text('1 / 2')
             expect(page.locator('.reel-slot')).to_have_count(2)
-            # Only the 2 nested items inside ReelsRoot should load (ReelsOther excluded).
+            # Bottom info overlay stays hidden by default and toggles via #infoBtn on the right rail.
             expect(page.locator('#hudTitle')).to_have_count(0)
+            expect(page.locator('#hudBottomLeft')).to_be_hidden()
+            expect(page.locator('#infoBtn')).to_be_visible()
             first_file=page.locator('#downloadBtn').get_attribute('download')
             assert first_file in ('slide1.png','slide2.png'),first_file
-            assert first_file not in (page.locator('#hudBottomLeft').text_content() or '')
             slot_paths=page.locator('.reel-slot').evaluate_all('(els)=>els.map(e=>e.dataset.path)')
             assert all(p.startswith('ReelsRoot/') for p in slot_paths),slot_paths
             page.set_viewport_size({'width':1360,'height':940})
@@ -1127,6 +1128,11 @@ with sync_playwright() as pw:
             second_file=page.locator('#downloadBtn').get_attribute('download')
             assert second_file!=first_file and second_file in ('slide1.png','slide2.png'),second_file
             no_overflow(page);screenshot(page,'matrix-reels-player-desktop')
+            page.locator('#infoBtn').click()
+            expect(page.locator('#hudBottomLeft')).to_be_visible()
+            expect(page.locator('#hudFolder')).to_contain_text('ReelsRoot')
+            page.locator('#infoBtn').click()
+            expect(page.locator('#hudBottomLeft')).to_be_hidden()
             page.locator('#prevSlideBtn').click()
             expect(page.locator('#hudCounter')).to_have_text('1 / 2')
             assert page.locator('#downloadBtn').get_attribute('download')==first_file
