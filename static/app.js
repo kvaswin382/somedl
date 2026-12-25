@@ -485,6 +485,10 @@ function showPage(page, opts = {}) {
 function showSettingsTab(tab) {
   settingsTab = tab;
   $$('[data-settings-tab]').forEach(b => b.classList.toggle('selected', b.dataset.settingsTab === tab));
+  const activeTabBtn = $$('[data-settings-tab]').find(b => b.classList.contains('selected'));
+  if (activeTabBtn && typeof activeTabBtn.scrollIntoView === 'function') {
+    try { activeTabBtn.scrollIntoView({ behavior: 'auto', block: 'nearest', inline: 'center' }); } catch {}
+  }
   $$('[data-settings-panel]').forEach(p => { p.hidden = p.dataset.settingsPanel !== tab; });
   if (tab === 'platforms') renderPlatform();
   if (tab === 'engines' && typeof loadEnginesView === 'function') loadEnginesView();
