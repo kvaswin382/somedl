@@ -17,6 +17,7 @@ const ICONS = {
   download: '<path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line>',
   copy: '<rect x="9" y="9" width="13" height="13" rx="2"></rect><path d="M5 15H4a2 2 0 01-2-2V4a2 2 0 012-2h9a2 2 0 012 2v1"></path>',
   trash: '<polyline points="3 6 5 6 21 6"></polyline><path d="M19 6l-1 14a2 2 0 01-2 2H8a2 2 0 01-2-2L5 6"></path><path d="M10 11v6M14 11v6"></path><path d="M9 6V4a1 1 0 011-1h4a1 1 0 011 1v2"></path>',
+  info: '<circle cx="12" cy="12" r="10"></circle><line x1="12" y1="16" x2="12" y2="12"></line><line x1="12" y1="8" x2="12.01" y2="8"></line>',
   eye: '<path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle>',
   eyeOff: '<path d="M17.94 17.94A10.07 10.07 0 0112 20c-7 0-11-8-11-8a18.45 18.45 0 015.06-5.94M9.9 4.24A9.12 9.12 0 0112 4c7 0 11 8 11 8a18.5 18.5 0 01-2.16 3.19m-6.72-1.07a3 3 0 11-4.24-4.24"></path><line x1="1" y1="1" x2="23" y2="23"></line>',
   moon: '<path d="M21 12.79A9 9 0 1111.21 3 7 7 0 0021 12.79z"></path>',
@@ -90,6 +91,7 @@ const reelsState = {
   muted: true,
   fit: 'contain',
   hudHidden: false,
+  showInfo: localStorage.getItem('zdl_reels_info') === '1',
   loadingFeed: false,
   seenPaths: new Set(),
   autoTimerId: null,
@@ -288,6 +290,9 @@ function syncHudButtons() {
   $('#playBtn').innerHTML = ico(reelsState.paused ? 'play' : 'pause', 17);
   $('#fitBtn').innerHTML = ico('fit', 17);
   $('#fitBtn').classList.toggle('active', reelsState.fit === 'cover');
+  $('#infoBtn').innerHTML = ico('info', 17);
+  $('#infoBtn').classList.toggle('active', reelsState.showInfo);
+  $('#hudBottomLeft').hidden = !reelsState.showInfo || reelsState.hudHidden || reelsState.history.length === 0;
 
   const chip = $('#folderChip');
   if (reelsState.folderOverride) {
@@ -367,7 +372,7 @@ function appendSlots(items) {
 function updateEmptyState() {
   const empty = reelsState.history.length === 0;
   $('#playerEmpty').hidden = !empty;
-  $('#hudBottomLeft').hidden = empty;
+  $('#hudBottomLeft').hidden = empty || !reelsState.showInfo || reelsState.hudHidden;
   $('#hudRail').hidden = empty;
   $('#progressBarWrap').hidden = empty;
   if (empty) {
@@ -722,6 +727,12 @@ $('#fitBtn').onclick = () => {
   syncHudButtons();
 };
 
+$('#infoBtn').onclick = () => {
+  reelsState.showInfo = !reelsState.showInfo;
+  localStorage.setItem('zdl_reels_info', reelsState.showInfo ? '1' : '0');
+  syncHudButtons();
+};
+
 $('#copyPathBtn').onclick = async () => {
   const item = reelsState.history[reelsState.activeIndex];
   if (!item) return;
@@ -828,6 +839,8 @@ document.addEventListener('keydown', e => {
     $('#muteBtn').click();
   } else if (e.key === 'f' || e.key === 'F') {
     $('#fitBtn').click();
+  } else if (e.key === 'i' || e.key === 'I') {
+    $('#infoBtn').click();
   } else if (e.key === 'h' || e.key === 'H') {
     reelsState.hudHidden = !reelsState.hudHidden;
     syncHudButtons();
