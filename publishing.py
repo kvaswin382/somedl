@@ -114,8 +114,11 @@ def finish(desk,row,stage,destination):
     # Persist completion time separately from the source website's original mtime.
     stat=target.stat();folder=destination.relative_to(desk.root).as_posix()
     if folder=='.':folder=''
+    downloaded_ts=time.time()
     with desk.lock:
         desk.db.execute('INSERT INTO file_dates(folder,name,size,mtime_ns,downloaded) VALUES(?,?,?,?,?) ON CONFLICT(folder,name) DO UPDATE SET size=excluded.size,mtime_ns=excluded.mtime_ns,downloaded=excluded.downloaded',
-                        (folder,target.name,stat.st_size,stat.st_mtime_ns,time.time()))
+                        (folder,target.name,stat.st_size,stat.st_mtime_ns,downloaded_ts))
         desk.db.execute('UPDATE published SET complete=1 WHERE job=? AND source=?',(row['job'],row['source']))
         desk.db.commit()
+    import reels as reels_mod
+    reels_mod.upsert_file(desk, target, downloaded_ts=downloaded_ts)

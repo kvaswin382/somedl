@@ -43,7 +43,7 @@ jobs:
         run: |
           python -m pip install 'yt-dlp[default]==2026.12.12'
           timeout --signal=TERM --kill-after=15s 180s python -u tests/integration_youtube_postprocessing.py
-      - run: node --check static/app.js && node --check static/extras.js && node --check static/queue_ux.js && node --check static/cleaner.js
+      - run: node --check static/app.js && node --check static/extras.js && node --check static/queue_ux.js && node --check static/cleaner.js && node --check static/reels.js
       - run: sha256sum -c MANIFEST.sha256
       - name: Save UI screenshots
         if: always()

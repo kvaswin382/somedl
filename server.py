@@ -214,6 +214,8 @@ class Desk:
         self.db.execute('CREATE INDEX IF NOT EXISTS published_pending ON published(complete,job)')
         self.db.execute('CREATE INDEX IF NOT EXISTS jobs_queue ON jobs(status,position)')
         self.db.execute('CREATE TABLE IF NOT EXISTS file_dates(folder TEXT,name TEXT,size INTEGER,mtime_ns INTEGER,downloaded REAL,PRIMARY KEY(folder,name))')
+        import reels as reels_mod
+        reels_mod.ensure_schema(self.db)
         if not self.db.execute("SELECT 1 FROM settings WHERE key='instagram_download_fix_v131'").fetchone():
             # v1.3's print-only profile command produced false counts and could leave
             # an empty job stuck in publication. Do not touch direct URLs or files.
@@ -1068,7 +1070,7 @@ class Desk:
                 'torrent_error': self.torrent_error, 'telegram_result':self.get_setting('telegram_last_result',{}), 'settings_schema':engine_settings.schema(), 'settings': {**self.settings(),'instagram_rapidapi_saved_keys':['••••'+k[-4:] if len(k)>4 else '••••' for k in self.get_setting('instagram_rapidapi_keys','').split()],'instagram_rapidapi_keys':'','instagram_rapidapi_key_count':len(self.get_setting('instagram_rapidapi_keys','').split()),'telegram_bot_token':'','telegram_token_set':bool(self.get_setting('telegram_bot_token',''))}, 'speedtest': self.speedtest.snapshot(),
                 'cookies': {s: (self.state / ('cookies-' + s + '.txt')).exists() for s in COOKIE_SLOTS},
                 'platforms': self.platform_settings(), 'cookie_status': {s: platforms.cookie_status(self.state,s) for s in COOKIE_SLOTS},
-                'engine_versions':self.engine_versions,'uptime': int(now()-self.started), 'version': '3.0.0', 'about': {'name': 'ZDL', 'version': '3.0.0', 'semver': {'major': 3, 'minor': 0, 'patch': 0}, 'python': f'{sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}', 'app_dir': str(HERE), 'state_dir': str(self.state), 'storage_root': str(self.root)}, 'tools': {'facebook_browser': profiles.browser_ready(), 'local_url': 'http://zed.local', 'local_enabled': Path('/etc/zedair/local-address-enabled').exists()}, 'session_days': DAYS}
+                'engine_versions':self.engine_versions,'uptime': int(now()-self.started), 'version': '3.1.0', 'about': {'name': 'ZDL', 'version': '3.1.0', 'semver': {'major': 3, 'minor': 1, 'patch': 0}, 'python': f'{sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}', 'app_dir': str(HERE), 'state_dir': str(self.state), 'storage_root': str(self.root)}, 'tools': {'facebook_browser': profiles.browser_ready(), 'local_url': 'http://zed.local', 'local_enabled': Path('/etc/zedair/local-address-enabled').exists()}, 'session_days': DAYS}
 
     def add_stories(self,data):
         from instagram_story import target
@@ -1267,7 +1269,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header('X-Content-Type-Options', 'nosniff')
         self.send_header('X-Frame-Options', 'DENY')
         self.send_header('Referrer-Policy', 'no-referrer')
-        self.send_header('Content-Security-Policy', "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
+        self.send_header('Content-Security-Policy', "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
 
     def reply(self, data, status=200, cookie=None):
         req_path=urllib.parse.urlsplit(self.path).path
@@ -1330,8 +1332,22 @@ class Handler(BaseHTTPRequestHandler):
         p = urllib.parse.urlsplit(self.path)
         query = urllib.parse.parse_qs(p.query)
         d = self.desk
-        if p.path in ('/', '/app.js', '/extras.js', '/queue_ux.js', '/cleaner.js', '/style.css', '/favicon.svg'):
-            file = HERE / 'static' / ('index.html' if p.path == '/' else p.path[1:])
+        static_routes = {
+            '/': 'index.html',
+            '/reels': 'reels.html',
+            '/reels/': 'reels.html',
+            '/reels/settings': 'reels.html',
+            '/app.js': 'app.js',
+            '/extras.js': 'extras.js',
+            '/queue_ux.js': 'queue_ux.js',
+            '/cleaner.js': 'cleaner.js',
+            '/reels.js': 'reels.js',
+            '/style.css': 'style.css',
+            '/reels.css': 'reels.css',
+            '/favicon.svg': 'favicon.svg',
+        }
+        if p.path in static_routes:
+            file = HERE / 'static' / static_routes[p.path]
             raw = file.read_bytes()
             self.send_response(200)
             self.headers_common()
@@ -1535,7 +1551,8 @@ class Handler(BaseHTTPRequestHandler):
             if inline and not media:
                 raise APIError('This file type cannot be previewed safely. Use Download instead.',415)
             with file.open('rb') as stream:
-                size=os.fstat(stream.fileno()).st_size
+                stat_fd=os.fstat(stream.fileno())
+                size=stat_fd.st_size
                 try:
                     start,end=parse_range(self.headers.get('Range'),size)
                 except ValueError:
@@ -1543,8 +1560,9 @@ class Handler(BaseHTTPRequestHandler):
                     self.send_header('Content-Range',f'bytes */{size}')
                     self.send_header('Content-Length','0');self.end_headers();return
                 ranged=self.headers.get('Range') is not None
+                cache_policy='private, max-age=600' if inline and query.get('v',[''])[0]==f'{size}:{stat_fd.st_mtime_ns}' else 'no-store'
                 self.send_response(206 if ranged else 200)
-                self.headers_common()
+                self.headers_common(cache=cache_policy)
                 self.send_header('Content-Type',media if inline else 'application/octet-stream')
                 disposition='inline' if inline else 'attachment'
                 self.send_header('Content-Disposition',disposition+"; filename*=UTF-8''"+urllib.parse.quote(file.name))
@@ -1595,6 +1613,20 @@ class Handler(BaseHTTPRequestHandler):
             job = d.job(query.get('id', [''])[0])
             job.update(d.live_progress(job['id']))
             self.reply(job)
+        elif p.path == '/api/reels/feed':
+            import reels as reels_mod
+            payload={'limit':query.get('limit',['12'])[0]}
+            if query.get('folder',[''])[0]:payload['folder']=query['folder'][0]
+            if query.get('media_type',[''])[0]:payload['media_type']=query['media_type'][0]
+            if query.get('order',[''])[0]:payload['order']=query['order'][0]
+            if 'seen' in query:payload['seen']=query['seen']
+            self.reply(reels_mod.feed(d, payload))
+        elif p.path == '/api/reels/folders':
+            import reels as reels_mod
+            self.reply(reels_mod.folder_tree(d))
+        elif p.path == '/api/reels/settings':
+            import reels as reels_mod
+            self.reply({'settings':reels_mod.get_settings(d)})
         elif p.path == '/api/torrent':
             tid = query.get('id', [''])[0]
             torrents = d.rpc.call('torrent-get', {'ids': [tid], 'fields': ['hashString', 'name', 'files', 'fileStats', 'downloadDir', 'trackerStats', 'peersConnected', 'peersSendingToUs', 'peersGettingFromUs']}).get('torrents', [])
@@ -1892,6 +1924,19 @@ class Handler(BaseHTTPRequestHandler):
                 raise APIError('Unknown speed-test action')
         elif path == '/api/file/delete':
             d.delete_file(data)
+        elif path == '/api/reels/feed':
+            import reels as reels_mod
+            self.reply(reels_mod.feed(d, data));return
+        elif path == '/api/reels/settings':
+            import reels as reels_mod
+            saved=reels_mod.save_settings(d, data)
+            self._audit_detail='Updated Reels settings';self._audit_category='system'
+            self.reply({'ok':True,'settings':saved});return
+        elif path == '/api/reels/reindex':
+            import reels as reels_mod
+            res=reels_mod.reindex(d)
+            self._audit_detail=f"Reindexed Reels catalog ({res.get('total',0)} items)";self._audit_category='storage'
+            self.reply(res);return
         elif path == '/api/platforms':
             key = data.get('platform')
             values = platforms.validate_preferences(key,data.get('values'),safe_relative)
