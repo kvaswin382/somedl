@@ -10,6 +10,7 @@ const state = {
   jobs: [],
   torrents: [],
   storage: { ready: true, free: 0, total: 0 },
+  drives: { drives: [], default_drive: 'primary', drive_failover: true, drive_priority: [], aggregate: {} },
   settings: {},
   settings_schema: {},
   platforms: {},
@@ -18,7 +19,7 @@ const state = {
   speedtest: { status: 'idle', history: [] },
   about: null,
   tools: {},
-  version: '3.1.0',
+  version: '3.2.0',
   uptime: 0,
   session_days: 35,
   threads_policy: {},
@@ -35,6 +36,7 @@ let queuePageSize = 20;
 const selectedJobs = new Set();
 
 let currentPlatform = 'instagram';
+let currentDrive = 'primary';
 let currentFolder = '';
 let fileView = localStorage.getItem('zdl_file_view') || 'grid';
 let filePage = 1;
@@ -42,7 +44,7 @@ let filePageSize = 24;
 let fileSort = 'date-desc';
 let fileSearch = '';
 const selectedFiles = new Set();
-const fileHistory = [{ path: '', page: 1, sort: 'date-desc', pageSize: 24, search: '' }];
+const fileHistory = [{ drive: 'primary', path: '', page: 1, sort: 'date-desc', pageSize: 24, search: '' }];
 let fileHistoryPos = 0;
 const folderViewMemory = new Map();
 let currentEntries = [];
@@ -417,9 +419,11 @@ function attachFolderCombo(inputEl, menuEl, options = {}) {
 
   async function queryFolders() {
     const val = inputEl.value || '';
+    const drv = options.getDrive ? String(options.getDrive() || '') : '';
+    const dq = drv && drv !== 'primary' ? `&drive=${encodeURIComponent(drv)}` : '';
     const seq = ++reqSeq;
     try {
-      const res = await api('folder-suggestions?prefix=' + encodeURIComponent(val));
+      const res = await api(`folder-suggestions?prefix=${encodeURIComponent(val)}${dq}`);
       if (seq === reqSeq && document.activeElement === inputEl) renderMenu(res.paths || [], val);
     } catch {
       if (seq === reqSeq) hideMenu();
@@ -484,7 +488,7 @@ function showSettingsTab(tab) {
   $$('[data-settings-panel]').forEach(p => { p.hidden = p.dataset.settingsPanel !== tab; });
   if (tab === 'platforms') renderPlatform();
   if (tab === 'engines' && typeof loadEnginesView === 'function') loadEnginesView();
-  if (tab === 'storage') renderStoragePanel();
+  if (tab === 'storage') { renderStoragePanel(); loadDrivesData(); }
   if (tab === 'cleaner' && typeof renderCleaner === 'function') renderCleaner();
   if (tab === 'backup' && typeof loadCloud === 'function') loadCloud();
   if (tab === 'usage' && typeof loadUsage === 'function') loadUsage();
@@ -572,10 +576,81 @@ function setConnectionStatus(ok) {
   badge.textContent = ok ? 'Connected' : 'Reconnecting…';
 }
 
+function driveParam(driveId = currentDrive) {
+  return driveId && driveId !== 'primary' ? `&drive=${encodeURIComponent(driveId)}` : '';
+}
+
+function driveLabelById(id) {
+  const list = state.drives?.drives || [];
+  const hit = list.find(d => d.id === id);
+  return hit ? hit.label : (id === 'primary' || !id ? 'External Storage' : id);
+}
+
+function populateDriveSelect(el, wrap, includeAuto = true) {
+  if (!el || !wrap) return;
+  const list = state.drives?.drives || [];
+  if (list.length <= 1) {
+    wrap.hidden = true;
+    return;
+  }
+  const prev = el.value;
+  const opts = [];
+  if (includeAuto) {
+    const defLabel = driveLabelById(state.drives?.default_drive || list[0]?.id);
+    opts.push(`<option value="">Auto (${E(defLabel)} + Overflow)</option>`);
+  }
+  for (const d of list) {
+    const tag = d.writable ? `${bytes(d.free)} free` : d.full ? 'Full' : d.ready ? 'Disabled' : 'Offline';
+    opts.push(`<option value="${E(d.id)}" ${d.id === prev ? 'selected' : ''}>${E(d.label)} (${E(tag)})</option>`);
+  }
+  const html = opts.join('');
+  if (el.dataset.lastOpts !== html) {
+    el.innerHTML = html;
+    el.dataset.lastOpts = html;
+    if (prev && [...el.options].some(o => o.value === prev)) el.value = prev;
+  }
+  wrap.hidden = false;
+}
+
+function populateDriveSelects() {
+  populateDriveSelect($('#dlDrive'), $('#dlDriveWrap'), true);
+  populateDriveSelect($('#torrentDrive'), $('#torrentDriveWrap'), true);
+  populateDriveSelect($('#organizeDrive'), $('#organizeDriveWrap'), false);
+}
+
+function renderFileDriveBar() {
+  const bar = $('#fileDriveBar');
+  if (!bar) return;
+  const list = state.drives?.drives || [];
+  if (list.length <= 1) {
+    bar.hidden = true;
+    if (list[0] && currentDrive !== list[0].id) currentDrive = list[0].id;
+    return;
+  }
+  if (!list.some(d => d.id === currentDrive)) currentDrive = list[0].id;
+  bar.hidden = false;
+  bar.innerHTML = list.map(d => `
+    <button type="button" class="pill ${d.id === currentDrive ? 'selected' : ''}" data-file-drive="${E(d.id)}">
+      <span>${E(d.label)}</span>
+      <small class="muted">${d.ready ? bytes(d.free) : 'Offline'}</small>
+    </button>
+  `).join('');
+}
+
 function renderOverview() {
   const s = state.storage || {};
-  $('#storageBanner').hidden = !!s.ready;
-  if (!s.ready) $('#storageBanner').textContent = s.reason || 'External Storage is not ready.';
+  const banner = $('#storageBanner');
+  if (!s.ready) {
+    banner.hidden = false;
+    banner.className = 'banner error';
+    banner.textContent = s.reason || 'External Storage is not ready.';
+  } else if (s.failover_active && s.failover_notice) {
+    banner.hidden = false;
+    banner.className = 'banner warn';
+    banner.textContent = s.failover_notice;
+  } else {
+    banner.hidden = true;
+  }
 
   const held = !!state.settings?.hold;
   $('#holdBanner').hidden = !held;
@@ -586,24 +661,29 @@ function renderOverview() {
   $('#queueResourceBanner').hidden = !resNotice;
   $('#queueResourceBanner').textContent = resNotice;
 
-  $('#appVersion').textContent = 'v' + (state.version || '3.0.0');
+  $('#appVersion').textContent = 'v' + (state.version || '3.2.0');
 
   const jobs = state.jobs || [];
   const running = jobs.filter(j => j.status === 'running');
   const waiting = jobs.filter(j => ['queued', 'retry', 'blocked'].includes(j.status));
   const doneBytes = jobs.reduce((acc, j) => acc + (Number(j.bytes) || 0), 0);
   const usedPct = s.total ? Math.min(100, Math.round(((s.total - (s.free || 0)) / s.total) * 100)) : 0;
+  const driveCount = state.drives?.drives?.length || 1;
+  const storageHeading = driveCount > 1 ? `Storage (${s.aggregate?.writable_count ?? driveCount}/${driveCount} drives)` : 'External Storage';
 
   $('#stats').innerHTML = `
     <div class="stat-card"><span>Downloading Now</span><strong>${running.length}</strong></div>
     <div class="stat-card"><span>Waiting / Retry</span><strong>${waiting.length}</strong></div>
     <div class="stat-card"><span>Active Queue Session</span><strong>${bytes(doneBytes)}</strong></div>
     <div class="stat-card storage-stat ${s.ready ? '' : 'is-down'}">
-      <span>External Storage</span>
+      <span>${E(storageHeading)}</span>
       <strong>${s.ready ? `${bytes(s.free)} free` : 'Unavailable'}</strong>
       ${s.total ? `<div class="disk-track"><i style="width:${usedPct}%"></i></div>` : ''}
     </div>
   `;
+
+  populateDriveSelects();
+  renderFileDriveBar();
 
   const agg = $('#aggregateSpeed');
   if (agg) {
@@ -709,9 +789,12 @@ function renderJobRow(el, job) {
   const indet = !!job.progress_unknown;
   const pct = Math.max(0, Math.min(100, Number(job.progress) || 0));
   const detailText = job.detail || (job.status === 'done' ? 'Completed' : '');
+  const jDrive = job.resolved_drive || job.drive || '';
+  const showDriveTag = (state.drives?.drives?.length || 1) > 1 && jDrive;
   main.innerHTML = `
     <div class="job-title-line">
       ${jobStatusBadge(job)}
+      ${showDriveTag ? `<span class="badge">${E(driveLabelById(jDrive))}</span>` : ''}
       <span class="job-title" title="${E(job.name || job.url)}">${E(job.name || job.url)}</span>
     </div>
     <div class="job-meta">
@@ -986,6 +1069,7 @@ $('#downloadForm').onsubmit = async ev => {
   await action(async () => {
     const res = await api('jobs', {
       urls,
+      drive: String(fd.get('drive') || ''),
       folder: String(fd.get('folder') || '').trim(),
       quality: fd.get('quality'),
       container: fd.get('container'),
@@ -1178,6 +1262,7 @@ $('#torrentForm').onsubmit = async ev => {
   const magnet = String(fd.get('magnet') || '').trim();
   const files = [...($('#torrentFiles').files || [])];
   const folder = String(fd.get('folder') || '').trim();
+  const drive = String(fd.get('drive') || '').trim();
   const paused = !!fd.get('paused');
   if (!magnet && !files.length) { toast('Provide a magnet link or select .torrent files.', 'warning'); return; }
   if (files.length > 20) { toast('Select up to 20 torrent files per batch.', 'warning'); return; }
@@ -1185,7 +1270,7 @@ $('#torrentForm').onsubmit = async ev => {
   const batchList = $('#torrentBatchList');
   if (magnet) {
     await action(async () => {
-      const r = await api('torrents', { magnet, folder, paused });
+      const r = await api('torrents', { magnet, folder, drive, paused });
       if (r.status === 'duplicate') toast(`Torrent already queued: ${r.name}`, 'warning');
       else toast(`Added torrent: ${r.name}`, 'success');
       closeDialog($('#torrentDialog'));
@@ -1205,7 +1290,7 @@ $('#torrentForm').onsubmit = async ev => {
       const row = $('#torrent-batch-' + i);
       try {
         const metainfo = await readFileBase64(files[i]);
-        const r = await api('torrents', { metainfo, folder, paused });
+        const r = await api('torrents', { metainfo, folder, drive, paused });
         if (r.status === 'duplicate' && r.can_fresh) {
           const fresh = await uiMessage(`"${r.name}" already exists in External Storage (${r.old_folder || 'Root'}).\n\nIf confirmed, a fresh copy downloads into "${r.folder}" and your old files are kept untouched.`, {
             title: 'Duplicate torrent detected', accept: 'Download Fresh Copy',
@@ -1240,6 +1325,7 @@ $('#torrentForm').onsubmit = async ev => {
 /* File Explorer */
 function explorerSnapshot() {
   return {
+    drive: currentDrive || 'primary',
     path: currentFolder || '',
     page: Math.max(1, Number(filePage) || 1),
     sort: fileSort || 'date-desc',
@@ -1248,8 +1334,8 @@ function explorerSnapshot() {
   };
 }
 
-function folderViewKey(path, sort = fileSort, pageSize = filePageSize, search = fileSearch) {
-  return `${path || ''}\0${sort || 'date-desc'}\0${Number(pageSize) || 24}\0${search || ''}`;
+function folderViewKey(path, sort = fileSort, pageSize = filePageSize, search = fileSearch, drive = currentDrive) {
+  return `${drive || 'primary'}\0${path || ''}\0${sort || 'date-desc'}\0${Number(pageSize) || 24}\0${search || ''}`;
 }
 
 function syncExplorerControls() {
@@ -1264,7 +1350,7 @@ function syncExplorerControls() {
 function saveExplorerViewState() {
   const snap = explorerSnapshot();
   if (fileHistory[fileHistoryPos]) fileHistory[fileHistoryPos] = snap;
-  folderViewMemory.set(folderViewKey(snap.path, snap.sort, snap.pageSize, snap.search), snap.page);
+  folderViewMemory.set(folderViewKey(snap.path, snap.sort, snap.pageSize, snap.search, snap.drive), snap.page);
   return snap;
 }
 
@@ -1277,8 +1363,9 @@ function syncBrowserExplorerPos(push = false) {
 
 function applyHistoryEntry(entry, fromPopstate = false) {
   const snap = typeof entry === 'string'
-    ? { path: entry, page: 1, sort: fileSort, pageSize: filePageSize, search: '' }
+    ? { drive: 'primary', path: entry, page: 1, sort: fileSort, pageSize: filePageSize, search: '' }
     : entry;
+  currentDrive = snap.drive || 'primary';
   currentFolder = snap.path || '';
   filePage = Math.max(1, Number(snap.page) || 1);
   fileSort = snap.sort || 'date-desc';
@@ -1286,7 +1373,29 @@ function applyHistoryEntry(entry, fromPopstate = false) {
   fileSearch = snap.search || '';
   selectedFiles.clear();
   syncExplorerControls();
+  renderFileDriveBar();
   if (!fromPopstate) syncBrowserExplorerPos(false);
+  loadFiles();
+}
+
+function navigateDrive(driveId) {
+  const targetDrive = driveId || 'primary';
+  if (targetDrive === currentDrive && currentFolder === '') {
+    loadFiles();
+    return;
+  }
+  saveExplorerViewState();
+  currentDrive = targetDrive;
+  currentFolder = '';
+  fileSearch = '';
+  filePage = Math.max(1, Number(folderViewMemory.get(folderViewKey('', fileSort, filePageSize, '', targetDrive))) || 1);
+  selectedFiles.clear();
+  syncExplorerControls();
+  fileHistory.splice(fileHistoryPos + 1);
+  fileHistory.push(explorerSnapshot());
+  fileHistoryPos = fileHistory.length - 1;
+  syncBrowserExplorerPos(true);
+  renderFileDriveBar();
   loadFiles();
 }
 
@@ -1302,14 +1411,14 @@ function navigateFolder(path, pushHistory = true, opts = {}) {
   fileSearch = '';
   currentFolder = target;
   if (restoreParentView) {
-    const savedPage = folderViewMemory.get(folderViewKey(target, fileSort, filePageSize, ''));
+    const savedPage = folderViewMemory.get(folderViewKey(target, fileSort, filePageSize, '', currentDrive));
     filePage = Math.max(1, Number(savedPage) || 1);
   } else {
     filePage = 1;
   }
   selectedFiles.clear();
   syncExplorerControls();
-  if (pushHistory && fileHistory[fileHistoryPos]?.path !== currentFolder) {
+  if (pushHistory && (fileHistory[fileHistoryPos]?.path !== currentFolder || fileHistory[fileHistoryPos]?.drive !== currentDrive)) {
     fileHistory.splice(fileHistoryPos + 1);
     fileHistory.push(explorerSnapshot());
     fileHistoryPos = fileHistory.length - 1;
@@ -1323,7 +1432,8 @@ function navigateFolder(path, pushHistory = true, opts = {}) {
 function renderBreadcrumbs() {
   const parts = currentFolder ? currentFolder.split('/') : [];
   let acc = '';
-  const items = [`<button type="button" class="crumb-btn" data-file-folder="">External Storage</button>`];
+  const rootTitle = (state.drives?.drives?.length || 1) > 1 ? driveLabelById(currentDrive) : 'External Storage';
+  const items = [`<button type="button" class="crumb-btn" data-file-folder="">${E(rootTitle)}</button>`];
   for (const p of parts) {
     acc = acc ? acc + '/' + p : p;
     items.push(`<span class="muted">/</span><button type="button" class="crumb-btn" data-file-folder="${E(acc)}">${E(p)}</button>`);
@@ -1358,12 +1468,13 @@ function renderFiles(data) {
   if (!currentEntries.length) {
     container.innerHTML = '<div class="sub-card muted">This folder is empty.</div>';
   } else if (fileView === 'list') {
+    const dq = driveParam(currentDrive);
     container.innerHTML = currentEntries.map(e => {
       const rel = entryRelPath(e.name);
       const thumbSrc = e.directory
-        ? (e.thumbnail ? `/api/thumbnail?path=${encodeURIComponent(rel)}&v=${encodeURIComponent(e.thumbnail_version || '')}` : '')
-        : e.preview === 'image' ? `/api/preview?path=${encodeURIComponent(rel)}`
-        : e.thumbnail ? `/api/thumbnail?path=${encodeURIComponent(rel)}&v=${encodeURIComponent(e.thumbnail_version || '')}` : '';
+        ? (e.thumbnail ? `/api/thumbnail?path=${encodeURIComponent(rel)}&v=${encodeURIComponent(e.thumbnail_version || '')}${dq}` : '')
+        : e.preview === 'image' ? `/api/preview?path=${encodeURIComponent(rel)}${dq}`
+        : e.thumbnail ? `/api/thumbnail?path=${encodeURIComponent(rel)}&v=${encodeURIComponent(e.thumbnail_version || '')}${dq}` : '';
       return `
         <div class="file-row">
           ${e.directory ? '<span></span>' : `<input type="checkbox" data-select-file="${E(e.name)}" ${selectedFiles.has(e.name) ? 'checked' : ''}>`}
@@ -1377,18 +1488,19 @@ function renderFiles(data) {
             ${e.directory
               ? `<button type="button" class="icon-btn act-neutral" data-rename-folder="${E(rel)}" data-stamp="${E(e.stamp)}" title="Rename Folder" aria-label="Rename Folder">${svgIcon('edit', 14)}</button>`
               : `${currentFolder && e.preview === 'image' ? `<button type="button" class="icon-btn act-info" data-set-cover="${E(e.name)}" title="Set Cover" aria-label="Set Cover">${svgIcon('image', 14)}</button>` : ''}<button type="button" class="icon-btn act-neutral" data-manage-file="rename" data-name="${E(e.name)}" data-stamp="${E(e.stamp)}" title="Rename" aria-label="Rename">${svgIcon('edit', 14)}</button>
-                 <a class="btn-like icon-btn act-ok" href="/api/file?path=${encodeURIComponent(rel)}" download title="Download" aria-label="Download">${svgIcon('download', 14)}</a>`}
+                 <a class="btn-like icon-btn act-ok" href="/api/file?path=${encodeURIComponent(rel)}${dq}" download title="Download" aria-label="Download">${svgIcon('download', 14)}</a>`}
           </div>
         </div>
       `;
     }).join('');
   } else {
+    const dq = driveParam(currentDrive);
     container.innerHTML = currentEntries.map(e => {
       const rel = entryRelPath(e.name);
       const thumbSrc = e.directory
-        ? (e.thumbnail ? `/api/thumbnail?path=${encodeURIComponent(rel)}&v=${encodeURIComponent(e.thumbnail_version || '')}` : '')
-        : e.preview === 'image' ? `/api/preview?path=${encodeURIComponent(rel)}`
-        : e.thumbnail ? `/api/thumbnail?path=${encodeURIComponent(rel)}&v=${encodeURIComponent(e.thumbnail_version || '')}` : '';
+        ? (e.thumbnail ? `/api/thumbnail?path=${encodeURIComponent(rel)}&v=${encodeURIComponent(e.thumbnail_version || '')}${dq}` : '')
+        : e.preview === 'image' ? `/api/preview?path=${encodeURIComponent(rel)}${dq}`
+        : e.thumbnail ? `/api/thumbnail?path=${encodeURIComponent(rel)}&v=${encodeURIComponent(e.thumbnail_version || '')}${dq}` : '';
       return `
         <article class="file-card">
           ${e.directory ? '' : `<input type="checkbox" class="file-card-check" data-select-file="${E(e.name)}" ${selectedFiles.has(e.name) ? 'checked' : ''}>`}
@@ -1403,7 +1515,7 @@ function renderFiles(data) {
             ${e.directory
               ? `<button type="button" class="icon-btn act-neutral" data-rename-folder="${E(rel)}" data-stamp="${E(e.stamp)}" title="Rename Folder" aria-label="Rename Folder">${svgIcon('edit', 14)}</button>`
               : `${currentFolder && e.preview === 'image' ? `<button type="button" class="icon-btn act-info" data-set-cover="${E(e.name)}" title="Set Cover" aria-label="Set Cover">${svgIcon('image', 14)}</button>` : ''}<button type="button" class="icon-btn act-neutral" data-manage-file="rename" data-name="${E(e.name)}" data-stamp="${E(e.stamp)}" title="Rename" aria-label="Rename">${svgIcon('edit', 14)}</button>
-                 <a class="btn-like icon-btn act-ok" href="/api/file?path=${encodeURIComponent(rel)}" download title="Download" aria-label="Download">${svgIcon('download', 14)}</a>`}
+                 <a class="btn-like icon-btn act-ok" href="/api/file?path=${encodeURIComponent(rel)}${dq}" download title="Download" aria-label="Download">${svgIcon('download', 14)}</a>`}
           </div>
         </article>
       `;
@@ -1430,10 +1542,11 @@ function renderFiles(data) {
 
 async function pollVideoThumbnails(names) {
   const folderAtCall = currentFolder;
+  const driveAtCall = currentDrive;
   try {
     const qs = names.slice(0, 40).map(n => 'name=' + encodeURIComponent(n)).join('&');
-    const r = await api(`thumbnails?path=${encodeURIComponent(folderAtCall)}&${qs}`);
-    if (currentFolder !== folderAtCall || currentPage !== 'files') return;
+    const r = await api(`thumbnails?path=${encodeURIComponent(folderAtCall)}&${qs}${driveParam(driveAtCall)}`);
+    if (currentFolder !== folderAtCall || currentDrive !== driveAtCall || currentPage !== 'files') return;
     let changed = false;
     for (const item of r.entries || []) {
       const target = currentEntries.find(e => e.name === item.name);
@@ -1446,7 +1559,7 @@ async function pollVideoThumbnails(names) {
     }
     if (changed) loadFiles(false);
     else if ((r.entries || []).some(x => x.thumbnail_state === 'pending')) {
-      setTimeout(() => { if (currentPage === 'files' && currentFolder === folderAtCall) pollVideoThumbnails(names); }, 1800);
+      setTimeout(() => { if (currentPage === 'files' && currentFolder === folderAtCall && currentDrive === driveAtCall) pollVideoThumbnails(names); }, 1800);
     }
   } catch {}
 }
@@ -1459,7 +1572,7 @@ async function loadFiles(clampRetry = true) {
   const [sort, order] = fileSort.split('-');
   const offset = (filePage - 1) * filePageSize;
   try {
-    const res = await api(`folders?path=${encodeURIComponent(currentFolder)}&offset=${offset}&limit=${filePageSize}&sort=${sort}&order=${order}&search=${encodeURIComponent(fileSearch)}`);
+    const res = await api(`folders?path=${encodeURIComponent(currentFolder)}&offset=${offset}&limit=${filePageSize}&sort=${sort}&order=${order}&search=${encodeURIComponent(fileSearch)}${driveParam(currentDrive)}`);
     if (seq !== filesSeq) return;
     const totalPages = Math.max(1, Math.ceil((res.total || 0) / filePageSize));
     if (clampRetry && filePage > totalPages) {
@@ -1551,7 +1664,7 @@ $('#folderForm').onsubmit = async ev => {
   if (!name) return;
   const rel = currentFolder ? `${currentFolder}/${name}` : name;
   await action(async () => {
-    await api('folders', { path: rel });
+    await api('folders', { path: rel, drive: currentDrive });
     closeDialog($('#folderDialog'));
     form.reset();
     toast('Folder created.', 'success');
@@ -1561,15 +1674,20 @@ $('#folderForm').onsubmit = async ev => {
 
 $('#deleteFolder').onclick = () => action(async () => {
   if (!currentFolder) return;
-  const inv = await api('folders/inspect', { path: currentFolder });
+  const inv = await api('folders/inspect', { path: currentFolder, drive: currentDrive });
   if (!await uiMessage(`Delete "${currentFolder}" and all ${inv.files} file(s) (${bytes(inv.bytes)})?`, { title: 'Delete Folder', accept: 'Delete Permanently', danger: true })) return;
-  await api('folders/delete', { path: currentFolder, stamp: inv.stamp, confirm: true });
+  await api('folders/delete', { path: currentFolder, drive: currentDrive, stamp: inv.stamp, confirm: true });
   toast('Folder deleted.', 'success');
   const up = currentFolder.split('/'); up.pop();
   navigateFolder(up.join('/'), true, { mode: 'up' });
 });
 
 $('#filesPage').addEventListener('click', e => {
+  const driveBtn = e.target.closest('[data-file-drive]');
+  if (driveBtn) {
+    navigateDrive(driveBtn.dataset.fileDrive);
+    return;
+  }
   const folderBtn = e.target.closest('[data-file-folder]');
   if (folderBtn && !e.target.closest('[data-rename-folder]')) {
     const mode = folderBtn.closest('#filePath') ? 'breadcrumb' : 'open';
@@ -1589,7 +1707,7 @@ $('#filesPage').addEventListener('click', e => {
   const coverBtn = e.target.closest('[data-set-cover]');
   if (coverBtn && currentFolder) {
     action(async () => {
-      await api('folders/cover', { path: currentFolder, name: coverBtn.dataset.setCover });
+      await api('folders/cover', { path: currentFolder, name: coverBtn.dataset.setCover, drive: currentDrive });
       toast('Folder cover updated.', 'success');
       await loadFiles();
     });
@@ -1625,11 +1743,17 @@ $('#selectAllFiles').onchange = e => {
 
 let organizeCtx = null;
 function openOrganize(mode, items, initialName = '') {
-  organizeCtx = { mode, items };
+  organizeCtx = { mode, items, sourceDrive: currentDrive };
   const rename = mode === 'rename' || mode === 'rename-folder';
   $('#organizeTitle').textContent = mode === 'rename-folder' ? 'Rename Folder' : mode === 'rename' ? 'Rename File' : mode === 'move' ? `Move ${items.length} File(s)` : `Copy ${items.length} File(s)`;
   $('#organizeNameWrap').hidden = !rename;
   $('#organizeFolderWrap').hidden = rename;
+  if (!rename) {
+    populateDriveSelect($('#organizeDrive'), $('#organizeDriveWrap'), false);
+    if ($('#organizeDrive') && [...$('#organizeDrive').options].some(o => o.value === currentDrive)) {
+      $('#organizeDrive').value = currentDrive;
+    }
+  }
   $('#organizeForm [name=name]').value = rename ? (mode === 'rename-folder' ? items[0].path.split('/').pop() : initialName) : '';
   $('#organizeForm [name=folder]').value = '';
   openDialog('organizeDialog');
@@ -1638,16 +1762,17 @@ function openOrganize(mode, items, initialName = '') {
 $('#organizeForm').onsubmit = ev => action(async () => {
   ev.preventDefault();
   if (!organizeCtx) return;
-  const { mode, items } = organizeCtx;
+  const { mode, items, sourceDrive } = organizeCtx;
   if (mode === 'rename-folder') {
-    await api('folders/rename', { path: items[0].path, stamp: items[0].stamp, name: $('#organizeForm [name=name]').value.trim() });
+    await api('folders/rename', { path: items[0].path, stamp: items[0].stamp, name: $('#organizeForm [name=name]').value.trim(), drive: sourceDrive });
     toast('Folder renamed.', 'success');
   } else if (mode === 'rename') {
-    await api('file/manage', { action: 'rename', path: items[0].path, stamp: items[0].stamp, name: $('#organizeForm [name=name]').value.trim() });
+    await api('file/manage', { action: 'rename', path: items[0].path, stamp: items[0].stamp, name: $('#organizeForm [name=name]').value.trim(), drive: sourceDrive });
     toast('File renamed.', 'success');
   } else {
     const folder = $('#organizeForm [name=folder]').value.trim();
-    const res = await api('files/manage', { action: mode, folder, files: items });
+    const targetDrive = $('#organizeDriveWrap').hidden ? sourceDrive : ($('#organizeDrive').value || sourceDrive);
+    const res = await api('files/manage', { action: mode, folder, files: items, drive: sourceDrive, target_drive: targetDrive });
     if (res.error) throw new Error(res.error);
     selectedFiles.clear();
     toast(`${res.results.length} file(s) updated.`, 'success');
@@ -1659,7 +1784,7 @@ $('#organizeForm').onsubmit = ev => action(async () => {
 function selectedFileItems() {
   return [...selectedFiles].map(name => {
     const e = currentEntries.find(x => x.name === name);
-    return e ? { path: entryRelPath(name), stamp: e.stamp } : null;
+    return e ? { path: entryRelPath(name), stamp: e.stamp, drive: currentDrive } : null;
   }).filter(Boolean);
 }
 
@@ -1669,7 +1794,7 @@ $('#deleteSelected').onclick = () => action(async () => {
   const files = selectedFileItems();
   if (!files.length) return;
   if (!await uiMessage(`Permanently delete ${files.length} selected file(s)?`, { title: 'Delete Files', accept: 'Delete', danger: true })) return;
-  await api('files/delete', { files, confirm: true });
+  await api('files/delete', { files, confirm: true, drive: currentDrive });
   selectedFiles.clear();
   toast(`Deleted ${files.length} file(s).`, 'success');
   await loadFiles();
@@ -1691,7 +1816,7 @@ $('#uploadFiles').onchange = async e => {
       box.appendChild(row);
       const statusSpan = row.querySelector('span');
       try {
-        const started = await api('files/upload', { action: 'start', folder: currentFolder, name: file.name, size: file.size });
+        const started = await api('files/upload', { action: 'start', folder: currentFolder, drive: currentDrive, name: file.name, size: file.size });
         const chunkBytes = started.chunk_bytes || (4 * 1024 * 1024);
         const t0 = performance.now();
         let offset = 0;
@@ -1767,10 +1892,11 @@ function renderPreviewItem() {
 }
 
 function openExplorerPreview(name) {
+  const dq = driveParam(currentDrive);
   const media = currentEntries.filter(e => !e.directory && e.preview);
   const idx = media.findIndex(e => e.name === name);
   if (idx < 0) {
-    window.location.href = `/api/file?path=${encodeURIComponent(entryRelPath(name))}`;
+    window.location.href = `/api/file?path=${encodeURIComponent(entryRelPath(name))}${dq}`;
     return;
   }
   previewList = media.map(e => {
@@ -1780,8 +1906,8 @@ function openExplorerPreview(name) {
       title: e.name,
       meta: `${bytes(e.size)} · ${appDateShort(e.date)}`,
       kind: e.preview === 'video' ? 'video' : 'image',
-      src: `/api/preview?path=${encodeURIComponent(rel)}`,
-      downloadUrl: `/api/file?path=${encodeURIComponent(rel)}`,
+      src: `/api/preview?path=${encodeURIComponent(rel)}${dq}`,
+      downloadUrl: `/api/file?path=${encodeURIComponent(rel)}${dq}`,
     };
   });
   previewIndex = idx;
@@ -2303,17 +2429,167 @@ $('#clearRapidApiBtn').onclick = () => action(async () => {
 });
 
 /* Settings -> Storage, Account, About */
+let detectedDisks = [];
+
+async function loadDrivesData() {
+  try {
+    const res = await api('drives');
+    state.drives = res;
+    detectedDisks = res.detected || [];
+    renderMultiDrivePanel();
+  } catch (err) {
+    toast(err.message || 'Could not inspect drives', 'error');
+  }
+}
+
+function renderMultiDrivePanel() {
+  const info = state.drives || { drives: [], default_drive: 'primary', drive_failover: true, drive_priority: [] };
+  const list = info.drives || [];
+  const policyEl = $('#drivePolicyPanel');
+  const cardsEl = $('#configuredDrivesList');
+  if (policyEl && list.length) {
+    policyEl.innerHTML = `
+      <div>
+        <label for="defaultDriveSelect">Default Write Drive</label>
+        <select id="defaultDriveSelect" class="control">
+          ${list.map(d => `<option value="${E(d.id)}" ${d.id === info.default_drive ? 'selected' : ''}>${E(d.label)}${d.ready ? ` (${bytes(d.free)} free)` : ' (Offline)'}</option>`).join('')}
+        </select>
+      </div>
+      <div>
+        <label class="switch-row"><input id="driveFailoverCheck" type="checkbox" ${info.drive_failover ? 'checked' : ''}><span>Auto-failover to next drive when full or offline</span></label>
+      </div>
+      <div>
+        <button id="saveDrivePolicyBtn" type="button" class="primary">Save Policy</button>
+      </div>
+    `;
+  }
+  if (cardsEl) {
+    cardsEl.innerHTML = list.length ? list.map((d, idx) => {
+      const usedPct = d.total ? Math.min(100, Math.round((d.used / d.total) * 100)) : 0;
+      const badgeCls = !d.ready ? 'err' : !d.enabled ? '' : d.full ? 'warn' : 'ok';
+      const badgeText = !d.ready ? 'Offline' : !d.enabled ? 'Disabled' : d.full ? 'Full (Overflow)' : d.is_default ? 'Default · Ready' : 'Ready';
+      return `
+        <div class="drive-card" data-drive-card="${E(d.id)}">
+          <div class="drive-card-head">
+            <div class="drive-card-title">
+              <strong>#${idx + 1} ${E(d.label)}</strong>
+              <span class="badge ${badgeCls}">${E(badgeText)}</span>
+            </div>
+            <div class="drive-card-actions">
+              ${!d.is_default ? `<button type="button" class="small-btn" data-drive-default="${E(d.id)}">Set Default</button>` : ''}
+              ${list.length > 1 ? `<button type="button" class="small-btn" data-drive-up="${E(d.id)}" ${idx === 0 ? 'disabled' : ''}>↑</button><button type="button" class="small-btn" data-drive-down="${E(d.id)}" ${idx === list.length - 1 ? 'disabled' : ''}>↓</button>` : ''}
+              ${!d.is_default ? `<button type="button" class="small-btn" data-drive-toggle="${E(d.id)}" data-enabled="${d.enabled ? '1' : '0'}">${d.enabled ? 'Disable' : 'Enable'}</button>` : ''}
+              <button type="button" class="small-btn" data-drive-rename="${E(d.id)}" data-label="${E(d.label)}">Rename</button>
+            </div>
+          </div>
+          <div class="disk-track"><i style="width:${usedPct}%"></i></div>
+          <div class="drive-card-meta">
+            <span>${d.ready ? `${bytes(d.free)} free of ${bytes(d.total)} (${usedPct}% used)` : (d.reason || 'Not mounted')}</span>
+            <span>Mount: <code>${E(d.mount)}</code></span>
+            ${d.uuid ? `<span>UUID: <code>${E(d.uuid)}</code></span>` : ''}
+          </div>
+        </div>
+      `;
+    }).join('') : '<div class="muted">No drives registered.</div>';
+  }
+  const detEl = $('#detectedDrivesList');
+  $('#detectedDrivesCount').textContent = String(detectedDisks.length);
+  if (detEl) {
+    detEl.innerHTML = detectedDisks.length ? detectedDisks.map(dev => {
+      const cmd = `sudo /opt/zedair/manage-drives.sh add --uuid "${dev.uuid}" --fstype "${dev.fstype}" --label "${(dev.label || dev.model || 'Extra Drive').replace(/"/g, '')}"`;
+      return `
+        <div class="sub-card stack">
+          <div class="drive-card-head">
+            <strong>${E(dev.name)} · ${E(bytes(dev.size))} (${E(dev.fstype.toUpperCase())})</strong>
+            <span class="badge ${dev.already_managed ? 'ok' : ''}">${dev.already_managed ? `Managed (${E(dev.configured_id || 'active')})` : 'Available to Add'}</span>
+          </div>
+          <div class="drive-card-meta">
+            <span>UUID: <code>${E(dev.uuid)}</code></span>
+            ${dev.label ? `<span>Label: ${E(dev.label)}</span>` : ''}
+            ${dev.model ? `<span>Model: ${E(dev.model)}</span>` : ''}
+          </div>
+          ${!dev.already_managed ? `<div class="stream-url-row"><code class="copyable" data-copy-text="${E(cmd)}" data-copy-label="Mount command copied.">${E(cmd)}</code></div>` : ''}
+        </div>
+      `;
+    }).join('') : '<div class="muted">No external disks reported by lsblk. Connect an exFAT or ext4 drive and click Scan Connected Disks.</div>';
+  }
+}
+
+$('#refreshDrivesBtn')?.addEventListener('click', () => loadDrivesData());
+$('#multiDriveCard')?.addEventListener('click', e => {
+  if (e.target.id === 'saveDrivePolicyBtn') {
+    action(async () => {
+      const dd = $('#defaultDriveSelect').value;
+      const fo = $('#driveFailoverCheck').checked;
+      state.drives = await api('drives/settings', { default_drive: dd, drive_failover: fo });
+      renderMultiDrivePanel();
+      await refresh();
+      toast('Drive policy saved.', 'success');
+    });
+    return;
+  }
+  const defBtn = e.target.closest('[data-drive-default]');
+  if (defBtn) {
+    action(async () => {
+      state.drives = await api('drives/settings', { default_drive: defBtn.dataset.driveDefault });
+      renderMultiDrivePanel();
+      await refresh();
+      toast('Default write drive updated.', 'success');
+    });
+    return;
+  }
+  const moveBtn = e.target.closest('[data-drive-up],[data-drive-down]');
+  if (moveBtn) {
+    action(async () => {
+      const prio = [...(state.drives?.drive_priority || (state.drives?.drives || []).map(d => d.id))];
+      const id = moveBtn.dataset.driveUp || moveBtn.dataset.driveDown;
+      const idx = prio.indexOf(id);
+      const swapIdx = moveBtn.dataset.driveUp ? idx - 1 : idx + 1;
+      if (idx < 0 || swapIdx < 0 || swapIdx >= prio.length) return;
+      [prio[idx], prio[swapIdx]] = [prio[swapIdx], prio[idx]];
+      state.drives = await api('drives/settings', { drive_priority: prio });
+      renderMultiDrivePanel();
+      toast('Failover priority updated.', 'success');
+    });
+    return;
+  }
+  const togBtn = e.target.closest('[data-drive-toggle]');
+  if (togBtn) {
+    action(async () => {
+      const id = togBtn.dataset.driveToggle;
+      const next = togBtn.dataset.enabled !== '1';
+      state.drives = await api('drives/settings', { drive_prefs: { [id]: { enabled: next } } });
+      renderMultiDrivePanel();
+      await refresh();
+      toast(next ? 'Drive enabled.' : 'Drive disabled.', 'success');
+    });
+    return;
+  }
+  const renBtn = e.target.closest('[data-drive-rename]');
+  if (renBtn) {
+    action(async () => {
+      const nextLabel = await uiMessage('Enter a display name for this drive:', { title: 'Rename Drive', accept: 'Save', prompt: true, defaultValue: renBtn.dataset.label || '' });
+      if (typeof nextLabel !== 'string' || !nextLabel.trim()) return;
+      state.drives = await api('drives/settings', { drive_prefs: { [renBtn.dataset.driveRename]: { label: nextLabel.trim() } } });
+      renderMultiDrivePanel();
+      await refresh();
+      toast('Drive label updated.', 'success');
+    });
+  }
+});
+
 function renderStoragePanel() {
   const s = state.storage || {};
   const pct = s.total ? Math.round(100 * (s.total - s.free) / s.total) : 0;
   $('#storageDetailCard').innerHTML = `
     <div class="tools-grid">
-      <div class="about-kv"><span>Status</span><strong class="${s.ready ? 'ok' : ''}">${E(s.ready ? 'Mounted & Ready' : (s.reason || 'Unavailable'))}</strong></div>
+      <div class="about-kv"><span>Status</span><strong class="${s.ready ? 'ok' : ''}">${E(s.ready ? (s.failover_active ? 'Failover Active' : 'Mounted & Ready') : (s.reason || 'Unavailable'))}</strong></div>
       <div class="about-kv"><span>Capacity</span><strong>${s.total ? `${bytes(s.free)} free of ${bytes(s.total)} (${pct}% used)` : '—'}</strong></div>
-      <div class="about-kv copyable" data-copy-text="${E(s.mount || '')}" data-copy-label="Mount point copied." title="Tap to copy"><span>Mount Point</span><strong>${E(s.mount || '—')}</strong></div>
-      <div class="about-kv copyable" data-copy-text="${E(s.root || '')}" data-copy-label="Media root copied." title="Tap to copy"><span>Media Root</span><strong>${E(s.root || '—')}</strong></div>
+      <div class="about-kv copyable" data-copy-text="${E(s.mount || '')}" data-copy-label="Mount point copied." title="Tap to copy"><span>Primary Mount Point</span><strong>${E(s.mount || '—')}</strong></div>
+      <div class="about-kv copyable" data-copy-text="${E(s.root || '')}" data-copy-label="Media root copied." title="Tap to copy"><span>Active Media Root</span><strong>${E(s.root || '—')}</strong></div>
     </div>
   `;
+  renderMultiDrivePanel();
 }
 
 function renderAbout() {
@@ -2402,9 +2678,9 @@ async function boot() {
   hydrateIcons();
   applyTheme(darkMode);
   syncBrowserExplorerPos(false);
-  attachFolderCombo($('#dlFolder'), $('#folderSuggestionsMenu'));
-  attachFolderCombo($('#torrentFolder'), $('#torrentForm .folder-menu'));
-  attachFolderCombo($('#organizeFolder'), $('#organizeForm .folder-menu'));
+  attachFolderCombo($('#dlFolder'), $('#folderSuggestionsMenu'), { getDrive: () => $('#dlDrive')?.value || '' });
+  attachFolderCombo($('#torrentFolder'), $('#torrentForm .folder-menu'), { getDrive: () => $('#torrentDrive')?.value || '' });
+  attachFolderCombo($('#organizeFolder'), $('#organizeForm .folder-menu'), { getDrive: () => ($('#organizeDriveWrap')?.hidden ? currentDrive : $('#organizeDrive')?.value) || currentDrive });
   attachFolderCombo($('#profileFolder'), $('#profileForm .folder-menu'));
   attachFolderCombo($('#storiesFolder'), $('#storiesForm .folder-menu'));
 

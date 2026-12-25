@@ -174,7 +174,7 @@ def main():
         (root/folder).mkdir(exist_ok=True)
     if previous and Path('/etc/systemd/system/zedair.service').exists():
         run('systemctl', 'stop', 'zedair.service')
-    for name in ('instagram_browser.py','instagram_fallback.py','instagram_rapidapi.py','rapidapi_config.py','remote_serve.py','remote_ftp.py','app_time.py','gallery_meter.py','torrent_add.py','activities.py','job_logs.py','storage_tools.py','remotes.py','remote_download.py','schedules.py','backups.py','system_control.py','reddit_media.py','url_input.py','download_http.py','engine_settings.py','web_session.py','notifications.py','health_alerts.py','browser_capture.py','download_engine.py','instagram_story.py','maintenance.py','server.py', 'media.py', 'platforms.py', 'publishing.py', 'speedcheck.py','systemstats.py', 'profiles.py', 'facebook_profile.py', 'instagram_profile.py', 'browser_video.py', 'page_media.py', 'fileops.py','torrent_ownership.py','worker_activity.py','instagram_policy.py','ytdlp_plugins.py','cleaner.py', 'reels.py', 'setup-local.py', 'setup-local.sh', 'install-facebook.sh', 'install-browser.sh', 'install-speedtest.py', 'install-speedtest.sh', 'README.md', 'MIGRATION.md', 'AGENT.md', 'LICENSE', 'requirements.txt', 'update.sh', 'upgrade.sh', 'upgrade.py'):
+    for name in ('instagram_browser.py','instagram_fallback.py','instagram_rapidapi.py','rapidapi_config.py','remote_serve.py','remote_ftp.py','app_time.py','gallery_meter.py','torrent_add.py','activities.py','job_logs.py','storage_tools.py','storage_drives.py','drive_control.py','remotes.py','remote_download.py','schedules.py','backups.py','system_control.py','reddit_media.py','url_input.py','download_http.py','engine_settings.py','web_session.py','notifications.py','health_alerts.py','browser_capture.py','download_engine.py','instagram_story.py','maintenance.py','server.py', 'media.py', 'platforms.py', 'publishing.py', 'speedcheck.py','systemstats.py', 'profiles.py', 'facebook_profile.py', 'instagram_profile.py', 'browser_video.py', 'page_media.py', 'fileops.py','torrent_ownership.py','worker_activity.py','instagram_policy.py','ytdlp_plugins.py','cleaner.py', 'reels.py', 'setup-local.py', 'setup-local.sh', 'install-facebook.sh', 'install-browser.sh', 'install-speedtest.py', 'install-speedtest.sh', 'manage-drives.sh', 'README.md', 'MIGRATION.md', 'AGENT.md', 'LICENSE', 'requirements.txt', 'update.sh', 'upgrade.sh', 'upgrade.py'):
         shutil.copy2(BASE/name, APP/name)
     shutil.copytree(BASE/'static', APP/'static', dirs_exist_ok=True)
     run('python3', '-m', 'venv', APP/'venv')
@@ -207,13 +207,12 @@ def main():
     retire_update_service()
     from system_control import install as install_system_control
     install_system_control()
-    mount_unit = run('systemd-escape', '--path', '--suffix=mount', MOUNT, capture=True).strip()
+    DRIVES_BASE = Path('/srv/zedair-drives')
+    DRIVES_BASE.mkdir(parents=True, exist_ok=True, mode=0o755)
     save(Path('/etc/systemd/system/zedair-transmission.service'), f'''[Unit]
 Description=ZDL private torrent engine
-After=network-online.target {mount_unit}
+After=network-online.target local-fs.target
 Wants=network-online.target
-RequiresMountsFor={MOUNT}
-BindsTo={mount_unit}
 
 [Service]
 Type=simple
@@ -231,7 +230,7 @@ NoNewPrivileges=true
 PrivateTmp=true
 ProtectHome=true
 ProtectSystem=strict
-ReadWritePaths={STATE} {MOUNT}
+ReadWritePaths={STATE} {MOUNT} {DRIVES_BASE}
 RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
 StandardOutput=journal
 StandardError=journal
@@ -243,7 +242,7 @@ WantedBy=multi-user.target
 ''')
     save(Path('/etc/systemd/system/zedair.service'), f'''[Unit]
 Description=ZDL Media Server
-After=network-online.target zedair-transmission.service
+After=network-online.target zedair-transmission.service local-fs.target
 Wants=network-online.target zedair-transmission.service
 
 [Service]
@@ -267,7 +266,7 @@ NoNewPrivileges=true
 PrivateTmp=true
 ProtectHome=true
 ProtectSystem=strict
-ReadWritePaths={STATE} {MOUNT}
+ReadWritePaths={STATE} {MOUNT} {DRIVES_BASE}
 RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
 StandardOutput=journal
 StandardError=journal

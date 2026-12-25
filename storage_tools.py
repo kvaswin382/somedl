@@ -53,20 +53,28 @@ def format_dd_mon_yy(ts, tz_name='UTC'):
         return ''
 
 
+def _drive_of(desk, path):
+    if hasattr(desk, 'find_drive_for_path'):
+        spec = desk.find_drive_for_path(path)
+        if spec:
+            return spec.id, spec.root
+    return 'primary', desk.root
+
+
 def created_timestamp_map(desk):
     if not hasattr(desk, 'rows'):
         return {}
     try:
-        rows = desk.rows('SELECT folder, name, size, mtime_ns, downloaded FROM file_dates')
-        return {(r['folder'], r['name']): r for r in rows}
+        rows = desk.rows('SELECT drive, folder, name, size, mtime_ns, downloaded FROM file_dates')
+        return {(r.get('drive') or 'primary', r['folder'], r['name']): r for r in rows}
     except Exception:
         return {}
 
 
-def resolve_created(p, st, dates_map, root):
+def resolve_created(p, st, dates_map, root, drive_id='primary'):
     parent = p.parent.relative_to(root).as_posix()
     folder = '' if parent == '.' else parent
-    saved = dates_map.get((folder, p.name))
+    saved = dates_map.get((drive_id, folder, p.name))
     if saved and saved['size'] == st.st_size and saved['mtime_ns'] == st.st_mtime_ns and saved['downloaded']:
         return float(saved['downloaded'])
     birth = getattr(st, 'st_birthtime', None)
@@ -89,38 +97,43 @@ def _quick_signature(p, size, check=lambda: None):
     return h.hexdigest()
 
 
-def duplicates(desk,job):
-    desk.destination('',reserve=False);sizes={};groups=[];count=0
+def duplicates(desk,job,drive_filter=''):
+    roots=desk.ready_roots(drive_filter) if hasattr(desk,'ready_roots') else [('primary','Primary Drive',desk.root)]
+    if not roots:desk.destination('',reserve=False,drive=drive_filter)
+    sizes={};groups=[];count=0
     dates_map=created_timestamp_map(desk)
     tz_name=desk.get_setting('timezone','Asia/Kolkata') if hasattr(desk,'get_setting') else 'UTC'
-    for p in visible_files(desk.root):
-        desk.tasks.check(job);count+=1
-        if count>100000:raise ValueError('Scan exceeds 100,000 files; no files were deleted')
-        st=p.stat()
-        sizes.setdefault(st.st_size,[]).append((p,f'{st.st_size}:{st.st_mtime_ns}',st))
+    for drive_id,drive_label,root in roots:
+        for p in visible_files(root):
+            desk.tasks.check(job);count+=1
+            if count>100000:raise ValueError('Scan exceeds 100,000 files; no files were deleted')
+            st=p.stat()
+            sizes.setdefault(st.st_size,[]).append((p,f'{st.st_size}:{st.st_mtime_ns}',st,drive_id,drive_label,root))
     for size,items in sizes.items():
         if len(items)<2:continue
         if size>131072:
             quick_groups={}
-            for p,before,st in items:
+            for p,before,st,drive_id,drive_label,root in items:
                 desk.tasks.check(job)
                 sig=_quick_signature(p,size,lambda:desk.tasks.check(job))
-                quick_groups.setdefault(sig,[]).append((p,before,st))
+                quick_groups.setdefault(sig,[]).append((p,before,st,drive_id,drive_label,root))
             candidates=[bucket for bucket in quick_groups.values() if len(bucket)>1]
         else:
             candidates=[items]
         for bucket in candidates:
             hashes={}
-            for p,before,st in bucket:
+            for p,before,st,drive_id,drive_label,root in bucket:
                 h=hashlib.sha256()
                 with p.open('rb') as f:
                     while block:=f.read(1024*1024):
                         desk.tasks.check(job);h.update(block);job['bytes']+=len(block)
                 if stamp(p)!=before:continue
-                created=resolve_created(p,st,dates_map,desk.root)
-                rel=p.relative_to(desk.root).as_posix()
-                folder=p.parent.relative_to(desk.root).as_posix()
+                created=resolve_created(p,st,dates_map,root,drive_id=drive_id)
+                rel=p.relative_to(root).as_posix()
+                folder=p.parent.relative_to(root).as_posix()
                 hashes.setdefault(h.hexdigest(),[]).append({
+                    'drive':drive_id,
+                    'drive_label':drive_label,
                     'path':rel,
                     'name':p.name,
                     'folder':'' if folder=='.' else folder,
@@ -173,11 +186,13 @@ def delete_duplicates(desk,data,job=None):
         ownership=protection(desk)
         # Prevalidate every group before the first deletion. Never compare names alone.
         for g in scan['result']['groups']:
-            check();files=g['files'];chosen=manual.get(g['hash']) if mode=='manual' else sorted(files,key=lambda f:(f['mtime'],f['path']),reverse=mode=='newest')[0]['path']
-            if chosen not in {f['path'] for f in files}:raise ValueError('Select one retained copy in every group')
-            keep=desk.destination(chosen,reserve=False);keep_stamp=stamp(keep)
+            check();files=g['files'];chosen=manual.get(g['hash']) if mode=='manual' else sorted(files,key=lambda f:(f['mtime'],f['path']),reverse=mode=='newest')[0]
+            chosen_key=(chosen.get('drive','primary'),chosen['path']) if isinstance(chosen,dict) else ('primary',chosen)
+            if chosen_key not in {(f.get('drive','primary'),f['path']) for f in files}:raise ValueError('Select one retained copy in every group')
+            keep_info=next(f for f in files if (f.get('drive','primary'),f['path'])==chosen_key)
+            keep=desk.destination(keep_info['path'],reserve=False,drive=keep_info.get('drive','primary'));keep_stamp=stamp(keep)
             for f in files:
-                p=desk.destination(f['path'],reserve=False);guard(desk,p,f['stamp'],ownership)
+                p=desk.destination(f['path'],reserve=False,drive=f.get('drive','primary'));guard(desk,p,f['stamp'],ownership)
                 if p!=keep:
                     job['detail']='Verifying '+f['path'];compare(keep,p)
                     plans.append((keep,keep_stamp,p,f['stamp']))
@@ -197,24 +212,31 @@ def delete_duplicates(desk,data,job=None):
 
 
 def forget_dates(desk,paths):
+    entries=[]
+    reel_targets=[]
+    for p in paths:
+        drive_id,drive_root=_drive_of(desk,p)
+        folder='' if p.parent==drive_root else p.parent.relative_to(drive_root).as_posix()
+        entries.append((drive_id,folder,p.name))
+        try:reel_targets.append((drive_id,p.relative_to(drive_root).as_posix()))
+        except ValueError:pass
     with desk.lock:
-        desk.db.executemany('DELETE FROM file_dates WHERE folder=? AND name=?',
-            [('' if p.parent==desk.root else p.parent.relative_to(desk.root).as_posix(),p.name) for p in paths])
+        desk.db.executemany('DELETE FROM file_dates WHERE drive=? AND folder=? AND name=?',entries)
         desk.db.commit()
     import reels as reels_mod
-    for p in paths:
-        try:reels_mod.remove_path(desk, p.relative_to(desk.root).as_posix())
-        except ValueError:pass
+    for drive_id,rel in reel_targets:
+        reels_mod.remove_path(desk, rel, drive=drive_id)
 
 
 def delete_batch(desk,data,job=None):
     items=data.get('files',[])
     if data.get('confirm') is not True or not isinstance(items,list) or not 1<=len(items)<=100:raise ValueError('Confirm deleting 1–100 files')
-    if len({i.get('path') for i in items})!=len(items):raise ValueError('Duplicate file selection')
+    if len({(i.get('drive') or data.get('drive') or 'primary',i.get('path')) for i in items})!=len(items):raise ValueError('Duplicate file selection')
     with desk.file_lock:
         paths=[]
         for i in items:
-            p=desk.destination(i.get('path',''),reserve=False);check_file(p,i.get('stamp'));paths.append(p)
+            drive_req=i.get('drive') or data.get('drive') or ''
+            p=desk.destination(i.get('path',''),reserve=False,drive=drive_req);check_file(p,i.get('stamp'));paths.append(p)
         ownership=protection(desk)
         for p,i in zip(paths,items):guard(desk,p,i.get('stamp'),ownership)
         if job is not None:job.update(total=len(paths),removed=0,progress=0)
@@ -236,20 +258,25 @@ def upload(desk,data,block=None):
                     if not item['temp'].is_symlink():item['temp'].unlink(missing_ok=True)
                     del desk.tasks.uploads[expired]
             if desk.get_setting('reboot_requested_at'):raise ValueError('Scheduled reboot in progress')
-            folder=desk.destination(data.get('folder',''),create=False)
+            drive_req=data.get('drive') or ''
             name=data.get('name','');size=data.get('size')
             if not isinstance(name,str) or not name or name.startswith('.') or '/' in name or '\\' in name or len(name.encode())>200:raise ValueError('Invalid filename')
             from server import safe_relative
             safe_relative(name)
-            if type(size) is not int or size<0 or size>desk.storage()['free']-desk.get_setting('reserve_gib',5)*1024**3:raise ValueError('Insufficient External Storage space for upload and reserve')
+            if type(size) is not int or size<0:raise ValueError('Invalid upload size')
+            import storage_drives
+            picked=storage_drives.select_write_drive(desk, preferred_id=drive_req, estimated_bytes=size)
+            target_drive=picked['drive']
+            folder=desk.destination(data.get('folder',''),create=False,drive=target_drive.id)
             if len(desk.tasks.uploads)>=20:raise ValueError('Finish or cancel existing uploads first')
             key=secrets.token_hex(16);temp=folder/('.zedair-upload-'+key)
             with temp.open('xb'):pass
-            desk.tasks.uploads[key]={'folder':folder,'temp':temp,'name':name,'size':size,'offset':0,'updated':time.time()}
-            record(desk,'upload started',name);return {'id':key,'offset':0,'chunk_bytes':UPLOAD_CHUNK_BYTES}
+            desk.tasks.uploads[key]={'drive':target_drive.id,'root':target_drive.root,'folder':folder,'temp':temp,'name':name,'size':size,'offset':0,'updated':time.time()}
+            record(desk,'upload started',name);return {'id':key,'offset':0,'chunk_bytes':UPLOAD_CHUNK_BYTES,'drive':target_drive.id}
         item=desk.tasks.uploads.get(key)
         if not item:raise ValueError('Upload expired; start again')
-        temp=item['temp'];desk.destination(item['folder'].relative_to(desk.root).as_posix(),reserve=action=='chunk')
+        drive_id=item.get('drive','primary');drive_root=item.get('root',desk.root)
+        temp=item['temp'];desk.destination(item['folder'].relative_to(drive_root).as_posix(),reserve=action=='chunk',drive=drive_id)
         if action=='cancel':
             temp.unlink(missing_ok=True);del desk.tasks.uploads[key];return {'cancelled':True}
         if action=='chunk':
@@ -270,25 +297,29 @@ def upload(desk,data,block=None):
         with target.open('xb'):pass
         os.replace(temp,target);del desk.tasks.uploads[key]
         import reels as reels_mod
-        reels_mod.upsert_file(desk, target)
-        record(desk,'upload completed',target.relative_to(desk.root).as_posix())
+        reels_mod.upsert_file(desk, target, drive=drive_id)
+        rel_out=target.relative_to(drive_root).as_posix()
+        record(desk,'upload completed',rel_out)
         if target.suffix.lower() in VIDEO:queue_thumbnails(desk,[target],embed=True)
-        return {'path':target.relative_to(desk.root).as_posix()}
+        return {'path':rel_out,'drive':drive_id}
 
 
 def set_cover(desk,data):
     with desk.file_lock:
-        p=desk.destination(data.get('path',''),reserve=False)
+        drive_req=data.get('drive') or ''
+        p=desk.destination(data.get('path',''),reserve=False,drive=drive_req)
+        drive_id,drive_root=_drive_of(desk,p)
         if p.suffix.lower() not in IMAGE or not p.is_file():raise ValueError('Select an image inside the folder')
         guard(desk,p,data.get('stamp'))
-        folder=p.parent.relative_to(desk.root).as_posix()
-        desk.write('INSERT OR REPLACE INTO covers VALUES(?,?)',(folder,p.name))
+        folder=p.parent.relative_to(drive_root).as_posix()
+        desk.write('INSERT OR REPLACE INTO covers(drive,folder,name) VALUES(?,?,?)',(drive_id,folder,p.name))
     record(desk,'folder cover changed',folder)
     return {'ok':True}
 
 
 def folder_cover(desk,path):
-    rows=desk.rows('SELECT name FROM covers WHERE folder=?',(path.relative_to(desk.root).as_posix(),))
+    drive_id,drive_root=_drive_of(desk,path)
+    rows=desk.rows('SELECT name FROM covers WHERE drive=? AND folder=?',(drive_id,path.relative_to(drive_root).as_posix()))
     if not rows:return None
     name=rows[0]['name']
     if not isinstance(name,str) or '/' in name or '\\' in name:return None
@@ -297,8 +328,9 @@ def folder_cover(desk,path):
 
 
 def thumbnail_path(desk,p):
-    key=hashlib.sha256((str(p.relative_to(desk.root))+'\0'+stamp(p)).encode()).hexdigest()
-    return desk.root/'.thumbnails'/(key+'.jpg')
+    _,drive_root=_drive_of(desk,p)
+    key=hashlib.sha256((str(p.relative_to(drive_root))+'\0'+stamp(p)).encode()).hexdigest()
+    return drive_root/'.thumbnails'/(key+'.jpg')
 
 
 def thumbnail(desk,job,p,embed=True):
@@ -324,23 +356,26 @@ def thumbnail(desk,job,p,embed=True):
         finally:tmp.unlink(missing_ok=True)
     # MP4 supports an attached cover without re-encoding video/audio. Other
     # containers still get the same browser thumbnail; do not transcode them.
-    if embed and not cover and p.suffix.lower() in ('.mp4','.m4v') and desk.storage()['free']>p.stat().st_size+desk.get_setting('reserve_gib',5)*1024**3:
-        try:
-            with desk.file_lock:guard(desk,p,before)
-        except Exception:return
-        temp=p.with_name('.cover-'+secrets.token_hex(8)+'.mp4')
-        proc=desk.tasks.process(job,low_priority(['ffmpeg','-nostdin','-v','error','-y','-threads','1','-i',str(p),'-i',str(out),'-map','0','-map','1:v','-c','copy','-disposition:v:'+str(sum(s.get('codec_type')=='video' for s in streams)),'attached_pic','-threads','1',str(temp)]),stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
-        try:
-            desk.tasks.wait(job,proc)
-            with desk.file_lock:
-                guard(desk,p,before)
-                import shutil
-                shutil.copystat(p,temp)
-                os.replace(temp,p)
-                folder=p.parent.relative_to(desk.root).as_posix();folder='' if folder=='.' else folder
-                desk.write('UPDATE file_dates SET size=?,mtime_ns=? WHERE folder=? AND name=?',(p.stat().st_size,p.stat().st_mtime_ns,folder,p.name))
-                os.replace(out,thumbnail_path(desk,p))
-        finally:temp.unlink(missing_ok=True)
+    if embed and not cover and p.suffix.lower() in ('.mp4','.m4v'):
+        d_id,d_root=_drive_of(desk,p)
+        dst_st=desk.storage(drive=d_id)
+        if dst_st['free']>p.stat().st_size+dst_st.get('reserve_gib',desk.get_setting('reserve_gib',5))*1024**3:
+            try:
+                with desk.file_lock:guard(desk,p,before)
+            except Exception:return
+            temp=p.with_name('.cover-'+secrets.token_hex(8)+'.mp4')
+            proc=desk.tasks.process(job,low_priority(['ffmpeg','-nostdin','-v','error','-y','-threads','1','-i',str(p),'-i',str(out),'-map','0','-map','1:v','-c','copy','-disposition:v:'+str(sum(s.get('codec_type')=='video' for s in streams)),'attached_pic','-threads','1',str(temp)]),stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+            try:
+                desk.tasks.wait(job,proc)
+                with desk.file_lock:
+                    guard(desk,p,before)
+                    import shutil
+                    shutil.copystat(p,temp)
+                    os.replace(temp,p)
+                    folder=p.parent.relative_to(d_root).as_posix();folder='' if folder=='.' else folder
+                    desk.write('UPDATE file_dates SET size=?,mtime_ns=? WHERE drive=? AND folder=? AND name=?',(p.stat().st_size,p.stat().st_mtime_ns,d_id,folder,p.name))
+                    os.replace(out,thumbnail_path(desk,p))
+            finally:temp.unlink(missing_ok=True)
 
 
 def low_priority(args):
@@ -361,7 +396,12 @@ def scan_thumbnails(desk,job,paths=None,embed=False):
     count=0;deadline=time.monotonic()+60
     failures=getattr(desk,'thumbnail_failures',None)
     if failures is None:failures={};desk.thumbnail_failures=failures
-    for p in paths if paths is not None else visible_files(desk.root):
+    if paths is not None:
+        source_iter=paths
+    else:
+        roots=desk.ready_roots() if hasattr(desk,'ready_roots') else [('primary','Primary Drive',desk.root)]
+        source_iter=(p for _,_,root in roots for p in visible_files(root))
+    for p in source_iter:
         desk.tasks.check(job)
         from web_session import available_memory
         if count>=20 or time.monotonic()>deadline or (paths is None and desk.workers) or available_memory()<128*1024**2:break
@@ -369,7 +409,8 @@ def scan_thumbnails(desk,job,paths=None,embed=False):
             if p.suffix.lower() not in VIDEO or not p.is_file():continue
             state=thumbnail_status(desk,p)
             if state!='pending' and not (embed and state=='ready'):continue
-            p=desk.destination(p.relative_to(desk.root).as_posix(),reserve=False)
+            d_id,d_root=_drive_of(desk,p)
+            p=desk.destination(p.relative_to(d_root).as_posix(),reserve=False,drive=d_id)
             if any(t.get('status') in (1,2,3,4,5,6) and p.is_relative_to(Path(t['downloadDir'])) for t in desk.torrents):continue
             count+=1;job['detail']='Creating preview: '+p.name
             thumbnail(desk,job,p,embed=embed)

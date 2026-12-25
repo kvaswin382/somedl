@@ -63,7 +63,7 @@ def _save(desk,data):
 def backup_options(desk,data):
     name=data.get('remote');path=data.get('path','');desk.remotes.target(name,path)
     scope=data.get('scope','system');days=data.get('days',30)
-    if scope not in ('system','ssd','both','selected') or type(days) is not int or not 1<=days<=3650:raise ValueError('Choose backup scope and retention of 1–3650 days')
+    if scope not in ('system','ssd','both','selected','all_drives') or type(days) is not int or not 1<=days<=3650:raise ValueError('Choose backup scope and retention of 1–3650 days')
     selected=[]
     if scope=='selected':
         raw=data.get('selected',[])

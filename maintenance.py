@@ -87,58 +87,69 @@ def inspect_cache(desk):
     tz_name=_tz(desk)
     with desk.file_lock,desk.lock:
         active=set(desk.workers)|set(desk.processes)
-        root=desk.root/'.incomplete'
-        if root.is_dir() and not root.is_symlink():
-            for stage in sorted(root.iterdir(),key=lambda p:p.name):
-                if not stage.is_dir() or stage.is_symlink() or stage.name in active:continue
-                jobs=desk.rows('SELECT status,name,url FROM jobs WHERE id=?',(stage.name,))
-                job_status=jobs[0]['status'] if jobs else 'orphan'
-                job_name=(jobs[0]['name'] or jobs[0]['url']) if jobs else 'Orphaned staging directory'
-                if job_status in ('queued','running','retry','blocked','paused'):continue
-                files=[];total_bytes=0;safe_in_stage=0
-                for p in sorted(stage.rglob('*'),key=lambda item:item.as_posix()):
-                    if not p.is_file() or p.is_symlink():continue
-                    rel=p.relative_to(stage).as_posix()
-                    st=p.stat();created=getattr(st,'st_birthtime',None) or st.st_mtime
-                    suffix=p.suffix.lower()
-                    preview_kind='image' if suffix in PREVIEW_EXT else 'text' if suffix in TEXT_EXT or p.name in SAFE_CACHE_NAMES else ''
-                    if p.name in SAFE_CACHE_NAMES and '/' not in rel:
-                        safe_cache.append({
-                            'category':'stage-cache',
-                            'label':p.name,
+        roots=desk.ready_roots() if hasattr(desk,'ready_roots') else [('primary','Primary Drive',desk.root)]
+        for drive_id,drive_label,drive_root in roots:
+            root=drive_root/'.incomplete'
+            if root.is_dir() and not root.is_symlink():
+                for stage in sorted(root.iterdir(),key=lambda p:p.name):
+                    if not stage.is_dir() or stage.is_symlink() or stage.name in active:continue
+                    jobs=desk.rows('SELECT status,name,url FROM jobs WHERE id=?',(stage.name,))
+                    job_status=jobs[0]['status'] if jobs else 'orphan'
+                    job_name=(jobs[0]['name'] or jobs[0]['url']) if jobs else 'Orphaned staging directory'
+                    if job_status in ('queued','running','retry','blocked','paused'):continue
+                    files=[];total_bytes=0;safe_in_stage=0
+                    for p in sorted(stage.rglob('*'),key=lambda item:item.as_posix()):
+                        if not p.is_file() or p.is_symlink():continue
+                        rel=p.relative_to(stage).as_posix()
+                        st=p.stat();created=getattr(st,'st_birthtime',None) or st.st_mtime
+                        suffix=p.suffix.lower()
+                        preview_kind='image' if suffix in PREVIEW_EXT else 'text' if suffix in TEXT_EXT or p.name in SAFE_CACHE_NAMES else ''
+                        if p.name in SAFE_CACHE_NAMES and '/' not in rel:
+                            safe_cache.append({
+                                'category':'stage-cache',
+                                'label':p.name,
+                                'drive':drive_id,
+                                'drive_label':drive_label,
+                                'stage':stage.name,
+                                'relpath':rel,
+                                'job_name':job_name,
+                                'size':st.st_size,
+                                'mtime':st.st_mtime,
+                                'created':created,
+                                'created_label':format_dd_mon_yy(created,tz_name),
+                                'preview':preview_kind,
+                            })
+                            safe_in_stage+=1
+                            continue
+                        total_bytes+=st.st_size
+                        if len(files)<40:
+                            files.append({
+                                'name':p.name,
+                                'relpath':rel,
+                                'size':st.st_size,
+                                'mtime':st.st_mtime,
+                                'created':created,
+                                'created_label':format_dd_mon_yy(created,tz_name),
+                                'preview':preview_kind,
+                            })
+                    if files or total_bytes>0 or safe_in_stage==0:
+                        incomplete.append({
+                            'drive':drive_id,
+                            'drive_label':drive_label,
                             'stage':stage.name,
-                            'relpath':rel,
+                            'job_status':job_status,
                             'job_name':job_name,
-                            'size':st.st_size,
-                            'mtime':st.st_mtime,
-                            'created':created,
-                            'created_label':format_dd_mon_yy(created,tz_name),
-                            'preview':preview_kind,
+                            'total_bytes':total_bytes,
+                            'file_count':len(files),
+                            'files':files,
+                            'abandoned':job_status in ('orphan','cancelled','done'),
+                            'removable':job_status not in ('queued','running','retry','blocked','paused'),
                         })
-                        safe_in_stage+=1
-                        continue
-                    total_bytes+=st.st_size
-                    if len(files)<40:
-                        files.append({
-                            'name':p.name,
-                            'relpath':rel,
-                            'size':st.st_size,
-                            'mtime':st.st_mtime,
-                            'created':created,
-                            'created_label':format_dd_mon_yy(created,tz_name),
-                            'preview':preview_kind,
-                        })
-                if files or total_bytes>0 or safe_in_stage==0:
-                    incomplete.append({
-                        'stage':stage.name,
-                        'job_status':job_status,
-                        'job_name':job_name,
-                        'total_bytes':total_bytes,
-                        'file_count':len(files),
-                        'files':files,
-                        'abandoned':job_status in ('orphan','cancelled','done'),
-                        'removable':job_status not in ('queued','running','retry','blocked','paused'),
-                    })
+            thumbs=drive_root/'.thumbnails'
+            if thumbs.is_dir() and not thumbs.is_symlink():
+                for p in thumbs.iterdir():
+                    if p.is_file() and not p.is_symlink():
+                        thumb_count+=1;thumb_bytes+=p.stat().st_size
         cache=desk.state/'favicon-cache'
         if cache.is_dir() and not cache.is_symlink():
             for p in sorted(cache.iterdir(),key=lambda item:item.name):
@@ -147,6 +158,8 @@ def inspect_cache(desk):
                 safe_cache.append({
                     'category':'favicon',
                     'label':'Site favicon cache',
+                    'drive':'',
+                    'drive_label':'System',
                     'stage':'',
                     'relpath':p.name,
                     'job_name':p.name,
@@ -156,11 +169,6 @@ def inspect_cache(desk):
                     'created_label':format_dd_mon_yy(created,tz_name),
                     'preview':'image' if st.st_size>0 else '',
                 })
-        thumbs=desk.root/'.thumbnails'
-        if thumbs.is_dir() and not thumbs.is_symlink():
-            for p in thumbs.iterdir():
-                if p.is_file() and not p.is_symlink():
-                    thumb_count+=1;thumb_bytes+=p.stat().st_size
     safe_bytes=sum(i['size'] for i in safe_cache)
     incomplete_bytes=sum(i['total_bytes'] for i in incomplete)
     return {
@@ -174,7 +182,7 @@ def inspect_cache(desk):
     }
 
 
-def preview_cache_file(desk,scope,relpath,stage=''):
+def preview_cache_file(desk,scope,relpath,stage='',drive=''):
     """Read a bounded safe cache/staging file for in-UI preview before deletion."""
     if not isinstance(relpath,str) or not relpath or relpath.startswith(('/','\\')) or '..' in Path(relpath).parts:
         raise ValueError('Invalid cache file path')
@@ -185,7 +193,8 @@ def preview_cache_file(desk,scope,relpath,stage=''):
             target=(root/relpath).resolve()
         elif scope=='incomplete':
             if not _safe_stage_name(stage):raise ValueError('Invalid staging folder')
-            root=(desk.root/'.incomplete'/stage).resolve()
+            drive_root=desk.resolve_drive(drive).root if hasattr(desk,'resolve_drive') else desk.root
+            root=(drive_root/'.incomplete'/stage).resolve()
             target=(root/relpath).resolve()
         else:
             raise ValueError('Invalid cache preview scope')
@@ -250,32 +259,34 @@ def clear_cache(desk,data):
     selected_stages={s for s in requested_stages if _safe_stage_name(s)}
     with desk.file_lock,desk.lock:
         active=set(desk.workers)|set(desk.processes)
-        root=desk.root/'.incomplete'
-        if root.is_dir() and not root.is_symlink():
-            for stage in root.iterdir():
-                if not stage.is_dir() or stage.is_symlink() or stage.name in active:continue
-                jobs=desk.rows('SELECT status FROM jobs WHERE id=?',(stage.name,))
-                job_status=jobs[0]['status'] if jobs else 'orphan'
-                # Partial files and archives are never ordinary cache unless explicitly selected.
-                remove_abandoned=data.get('remove_abandoned') is True and data.get('confirm') is True and (not jobs or job_status=='cancelled')
-                remove_selected=stage.name in selected_stages and job_status not in ('queued','running','retry','blocked','paused')
-                if remove_abandoned or remove_selected:
-                    for p in stage.rglob('*'):
-                        if p.is_file() and not p.is_symlink():freed+=p.stat().st_size
-                    shutil.rmtree(stage);removed+=1;continue
-                if jobs and job_status in ('queued','running','retry','blocked','paused'):continue
-                for name in SAFE_CACHE_NAMES:
-                    p=stage/name
-                    if p.is_file() and not p.is_symlink():freed+=p.stat().st_size;p.unlink();removed+=1
+        roots=desk.ready_roots() if hasattr(desk,'ready_roots') else [('primary','Primary Drive',desk.root)]
+        for _,_,drive_root in roots:
+            root=drive_root/'.incomplete'
+            if root.is_dir() and not root.is_symlink():
+                for stage in root.iterdir():
+                    if not stage.is_dir() or stage.is_symlink() or stage.name in active:continue
+                    jobs=desk.rows('SELECT status FROM jobs WHERE id=?',(stage.name,))
+                    job_status=jobs[0]['status'] if jobs else 'orphan'
+                    # Partial files and archives are never ordinary cache unless explicitly selected.
+                    remove_abandoned=data.get('remove_abandoned') is True and data.get('confirm') is True and (not jobs or job_status=='cancelled')
+                    remove_selected=stage.name in selected_stages and job_status not in ('queued','running','retry','blocked','paused')
+                    if remove_abandoned or remove_selected:
+                        for p in stage.rglob('*'):
+                            if p.is_file() and not p.is_symlink():freed+=p.stat().st_size
+                        shutil.rmtree(stage);removed+=1;continue
+                    if jobs and job_status in ('queued','running','retry','blocked','paused'):continue
+                    for name in SAFE_CACHE_NAMES:
+                        p=stage/name
+                        if p.is_file() and not p.is_symlink():freed+=p.stat().st_size;p.unlink();removed+=1
+            if data.get('clear_thumbnails') is True and data.get('confirm') is True:
+                thumbs=drive_root/'.thumbnails'
+                if thumbs.is_dir() and not thumbs.is_symlink():
+                    for p in thumbs.iterdir():
+                        if p.is_file() and not p.is_symlink():freed+=p.stat().st_size;p.unlink();removed+=1
         cache=desk.state/'favicon-cache'
         if cache.is_dir() and not cache.is_symlink():
             for p in cache.iterdir():
                 if p.is_file() and not p.is_symlink():freed+=p.stat().st_size;p.unlink();removed+=1
-        if data.get('clear_thumbnails') is True and data.get('confirm') is True:
-            thumbs=desk.root/'.thumbnails'
-            if thumbs.is_dir() and not thumbs.is_symlink():
-                for p in thumbs.iterdir():
-                    if p.is_file() and not p.is_symlink():freed+=p.stat().st_size;p.unlink();removed+=1
     if removed and hasattr(desk,'db'):
         from activities import record
         record(desk,'cache cleared',f'{removed} items · {freed} bytes freed')

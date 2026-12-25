@@ -27,8 +27,9 @@ def backup(desk,job,options):
     staging=None;archive=None
     if archive_format=='7z':
         import py7zr
-        desk.destination('',reserve=False)
-        staging=desk.root/'.incomplete'/('backup-'+job['id'])
+        import storage_drives
+        picked=storage_drives.select_write_drive(desk)
+        staging=picked['drive'].root/'.incomplete'/('backup-'+job['id'])
         archive=staging/'backup.7z'
     appid=desk.get_setting('backup_app_id')
     if not appid:appid=secrets.token_hex(16);desk.set_setting('backup_app_id',appid)
@@ -46,6 +47,8 @@ def backup(desk,job,options):
             with desk.lock,sqlite3.connect(snapshot) as conn:desk.db.backup(conn)
             snapshot.chmod(0o600)
         if scope in ('ssd','both','selected'):desk.destination('',reserve=False)
+        elif scope=='all_drives':
+            if not (desk.ready_roots() if hasattr(desk,'ready_roots') else [1]):desk.destination('',reserve=False)
         def start_upload(args,total=None):
             nonlocal sink,monitor
             desk.tasks.check(job)
@@ -130,16 +133,24 @@ def backup(desk,job,options):
                     if p.name in ('desk.sqlite3','desk.sqlite3-wal','desk.sqlite3-shm') or p.name.startswith(('video-','profile-','gallery-')):continue
                     if p.suffix in ('.txt','.json','.conf') or p.name=='backup-password' or 'cookies' in rel.parts:add(tar,p,'system/state/'+rel.as_posix())
                 config=json.dumps(desk.config).encode();info=tarfile.TarInfo('system/config.json');info.size=len(config);info.mode=0o600;tar.addfile(info,io.BytesIO(config))
-            if scope in ('ssd','both','selected'):
+            if scope in ('ssd','both','selected','all_drives'):
                 from storage_tools import visible_files
-                roots=[desk.destination(item,reserve=False) for item in options.get('selected',[])] if scope=='selected' else [desk.root]
-                included=[]
-                for selected_root in sorted(set(roots),key=lambda p:len(p.parts)):
-                    if any(selected_root.is_relative_to(parent) for parent in included):continue
-                    included.append(selected_root)
-                    for p in ([selected_root] if selected_root.is_file() else visible_files(selected_root)):
-                        desk.destination(p.relative_to(desk.root).as_posix(),reserve=False)
-                        add(tar,p,'ssd/'+p.relative_to(desk.root).as_posix())
+                if scope=='all_drives':
+                    targets=[]
+                    for d_id,_,d_root in (desk.ready_roots() if hasattr(desk,'ready_roots') else [('primary','Primary Drive',desk.root)]):
+                        arc_prefix='ssd' if d_id=='primary' else 'drives/'+d_id
+                        for p in visible_files(d_root):
+                            desk.destination(p.relative_to(d_root).as_posix(),reserve=False,drive=d_id)
+                            add(tar,p,arc_prefix+'/'+p.relative_to(d_root).as_posix())
+                else:
+                    roots=[desk.destination(item,reserve=False) for item in options.get('selected',[])] if scope=='selected' else [desk.root]
+                    included=[]
+                    for selected_root in sorted(set(roots),key=lambda p:len(p.parts)):
+                        if any(selected_root.is_relative_to(parent) for parent in included):continue
+                        included.append(selected_root)
+                        for p in ([selected_root] if selected_root.is_file() else visible_files(selected_root)):
+                            desk.destination(p.relative_to(desk.root).as_posix(),reserve=False)
+                            add(tar,p,'ssd/'+p.relative_to(desk.root).as_posix())
         if archive:
             total=archive.stat().st_size
             start_upload(remote.stream_args(name,target,size=total),total)

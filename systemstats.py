@@ -54,7 +54,7 @@ class SystemStats:
         self.last=current;self.last_time=stamp
         return self.cpu
 
-    def snapshot(self,ssd=None):
+    def snapshot(self,ssd=None,drives=None):
         with self.lock:
             cpu=self._cpu(time.monotonic())
             try:memory,swap=memory_stats((self.proc/'meminfo').read_text())
@@ -71,6 +71,24 @@ class SystemStats:
                     value=float((zone/'temp').read_text())/1000
                     if -20<=value<=130:temperatures.append(value)
                 except (OSError,ValueError):continue
+            drive_cards=[]
+            for d in (drives or []):
+                stats=disk_stats(d.get('root')) if d.get('ready') else None
+                drive_cards.append({
+                    'id':d.get('id',''),
+                    'label':d.get('label','Drive'),
+                    'mount':d.get('mount',''),
+                    'is_default':bool(d.get('is_default')),
+                    'ready':bool(d.get('ready')),
+                    'writable':bool(d.get('writable')),
+                    'full':bool(d.get('full')),
+                    'enabled':d.get('enabled',True),
+                    'total':stats['total'] if stats else d.get('total',0),
+                    'used':stats['used'] if stats else d.get('used',0),
+                    'available':stats['available'] if stats else d.get('free',0),
+                    'percent':stats['percent'] if stats else 0,
+                })
             return {'sampled_at':time.time(),'cpu_percent':cpu,'cores':os.cpu_count() or 1,
                     'memory':memory,'swap':swap,'system_disk':disk_stats('/'),'ssd':disk_stats(ssd),
+                    'drives':drive_cards,
                     'uptime_seconds':uptime,'load':load,'temperature_c':max(temperatures) if temperatures else None}

@@ -31,18 +31,41 @@ DEFAULT_SETTINGS = {
 
 
 def ensure_schema(db):
+    cols = {r[1] for r in db.execute('PRAGMA table_info(reels_media)')}
+    if cols and 'drive' not in cols:
+        db.executescript('''
+            CREATE TABLE IF NOT EXISTS reels_media_v32(
+                drive TEXT NOT NULL DEFAULT 'primary',
+                path TEXT NOT NULL,
+                folder TEXT NOT NULL,
+                name TEXT NOT NULL,
+                kind TEXT NOT NULL,
+                ext TEXT NOT NULL,
+                size INTEGER NOT NULL,
+                mtime_ns INTEGER NOT NULL,
+                created REAL NOT NULL,
+                PRIMARY KEY(drive, path)
+            );
+            INSERT OR REPLACE INTO reels_media_v32(drive, path, folder, name, kind, ext, size, mtime_ns, created)
+            SELECT 'primary', path, folder, name, kind, ext, size, mtime_ns, created FROM reels_media;
+            DROP TABLE reels_media;
+            ALTER TABLE reels_media_v32 RENAME TO reels_media;
+        ''')
     db.executescript('''
         CREATE TABLE IF NOT EXISTS reels_media(
-            path TEXT PRIMARY KEY,
+            drive TEXT NOT NULL DEFAULT 'primary',
+            path TEXT NOT NULL,
             folder TEXT NOT NULL,
             name TEXT NOT NULL,
             kind TEXT NOT NULL,
             ext TEXT NOT NULL,
             size INTEGER NOT NULL,
             mtime_ns INTEGER NOT NULL,
-            created REAL NOT NULL
+            created REAL NOT NULL,
+            PRIMARY KEY(drive, path)
         );
         CREATE INDEX IF NOT EXISTS idx_reels_folder_kind ON reels_media(folder, kind);
+        CREATE INDEX IF NOT EXISTS idx_reels_drive_folder_kind ON reels_media(drive, folder, kind);
     ''')
 
 
@@ -141,8 +164,8 @@ def classify(suffix):
 def _reserved_set(desk):
     try:
         return {
-            (r['folder'], r['subdir'], r['target'])
-            for r in desk.rows('SELECT p.target,j.folder,j.subdir FROM published p JOIN jobs j ON p.job=j.id WHERE p.complete=0')
+            (r.get('resolved_drive') or r.get('drive') or 'primary', r['folder'], r['subdir'], r['target'])
+            for r in desk.rows('SELECT p.target,j.folder,j.subdir,j.drive,j.resolved_drive FROM published p JOIN jobs j ON p.job=j.id WHERE p.complete=0')
         }
     except Exception:
         return set()
@@ -150,82 +173,87 @@ def _reserved_set(desk):
 
 def _reserved_paths(desk):
     out = set()
-    for folder, subdir, target in _reserved_set(desk):
+    for drive_id, folder, subdir, target in _reserved_set(desk):
         parts = [p for p in (folder, subdir, target) if p]
-        out.add('/'.join(parts))
+        out.add((drive_id, '/'.join(parts)))
     return out
 
 
-def upsert_file(desk, abs_path, downloaded_ts=None):
+def upsert_file(desk, abs_path, downloaded_ts=None, drive=''):
     """Incrementally index or update one published/moved file in reels_media."""
     p = Path(abs_path)
     kind, ext = classify(p.suffix)
     if not kind or not p.is_file() or p.is_symlink() or p.name.startswith('.'):
         return
+    spec = desk.find_drive_for_path(p) if (not drive and hasattr(desk, 'find_drive_for_path')) else (desk.resolve_drive(drive) if hasattr(desk, 'resolve_drive') else None)
+    drive_id = spec.id if spec else (drive or 'primary')
+    drive_root = spec.root if spec else desk.root
     try:
-        rel = p.relative_to(desk.root).as_posix()
+        rel = p.relative_to(drive_root).as_posix()
         st = p.stat()
     except (ValueError, OSError):
         return
     if any(part.startswith('.') for part in rel.split('/')):
         return
-    folder = p.parent.relative_to(desk.root).as_posix()
+    folder = p.parent.relative_to(drive_root).as_posix()
     folder = '' if folder == '.' else folder
     created = float(downloaded_ts if downloaded_ts is not None else (getattr(st, 'st_birthtime', None) or st.st_mtime))
     with desk.lock:
         ensure_schema(desk.db)
         desk.db.execute(
-            'INSERT OR REPLACE INTO reels_media(path,folder,name,kind,ext,size,mtime_ns,created) VALUES(?,?,?,?,?,?,?,?)',
-            (rel, folder, p.name, kind, ext, st.st_size, st.st_mtime_ns, created),
+            'INSERT OR REPLACE INTO reels_media(drive,path,folder,name,kind,ext,size,mtime_ns,created) VALUES(?,?,?,?,?,?,?,?,?)',
+            (drive_id, rel, folder, p.name, kind, ext, st.st_size, st.st_mtime_ns, created),
         )
         desk.db.commit()
 
 
-def remove_path(desk, rel_path):
+def remove_path(desk, rel_path, drive='primary'):
     clean = str(rel_path or '').strip().replace('\\', '/')
     if not clean:
         return
     with desk.lock:
         ensure_schema(desk.db)
-        desk.db.execute('DELETE FROM reels_media WHERE path=?', (clean,))
+        desk.db.execute('DELETE FROM reels_media WHERE drive=? AND path=?', (drive or 'primary', clean))
         desk.db.commit()
 
 
-def remove_folder_prefix(desk, prefix):
+def remove_folder_prefix(desk, prefix, drive='primary'):
     clean = str(prefix or '').strip().strip('/')
     if not clean:
         return
     with desk.lock:
         ensure_schema(desk.db)
         desk.db.execute(
-            "DELETE FROM reels_media WHERE folder=? OR folder LIKE ? ESCAPE '\\'",
-            (clean, _like_prefix(clean)),
+            "DELETE FROM reels_media WHERE drive=? AND (folder=? OR folder LIKE ? ESCAPE '\\')",
+            (drive or 'primary', clean, _like_prefix(clean)),
         )
         desk.db.commit()
 
 
-def rename_folder_prefix(desk, old_prefix, new_prefix):
+def rename_folder_prefix(desk, old_prefix, new_prefix, drive='primary'):
     old = str(old_prefix or '').strip('/')
     new = str(new_prefix or '').strip('/')
     if not old or not new:
         return
+    d_id = drive or 'primary'
     with desk.lock:
         ensure_schema(desk.db)
         rows = desk.db.execute(
-            "SELECT path,folder,name FROM reels_media WHERE folder=? OR folder LIKE ? ESCAPE '\\'",
-            (old, _like_prefix(old)),
+            "SELECT path,folder,name FROM reels_media WHERE drive=? AND (folder=? OR folder LIKE ? ESCAPE '\\')",
+            (d_id, old, _like_prefix(old)),
         ).fetchall()
         for r in rows:
             nf = new + r['folder'][len(old):]
             np = f"{nf}/{r['name']}" if nf else r['name']
-            desk.db.execute('UPDATE reels_media SET path=?, folder=? WHERE path=?', (np, nf, r['path']))
+            desk.db.execute('UPDATE reels_media SET path=?, folder=? WHERE drive=? AND path=?', (np, nf, d_id, r['path']))
         desk.db.commit()
 
 
 def reindex(desk):
-    """Scan External Storage safely and refresh reels_media catalog."""
-    st_info = desk.storage()
-    if not st_info.get('ready') or not desk.root.is_dir():
+    """Scan all ready External Storage drives safely and refresh reels_media catalog."""
+    roots = desk.ready_roots() if hasattr(desk, 'ready_roots') else [('primary', 'Primary Drive', desk.root)]
+    if not roots:
+        st_info = desk.storage(reserve=False)
         return {'ready': False, 'reason': st_info.get('reason', 'External Storage is unavailable'), 'total': 0, 'images': 0, 'videos': 0, 'indexed_at': 0}
 
     reserved = _reserved_paths(desk)
@@ -234,45 +262,46 @@ def reindex(desk):
     images = 0
     videos = 0
 
-    for current, dirs, names in os.walk(desk.root, followlinks=False):
-        cur_path = Path(current)
-        dirs[:] = sorted(
-            n for n in dirs
-            if not n.startswith('.') and not (cur_path / n).is_symlink() and not os.path.ismount(cur_path / n)
-        )
-        folder = cur_path.relative_to(desk.root).as_posix()
-        folder = '' if folder == '.' else folder
-        for name in sorted(names):
-            if name.startswith('.'):
-                continue
-            item = cur_path / name
-            if item.is_symlink():
-                continue
-            kind, ext = classify(item.suffix)
-            if not kind:
-                continue
-            rel = f'{folder}/{name}' if folder else name
-            if rel in reserved:
-                continue
-            try:
-                st = item.stat(follow_symlinks=False)
-            except OSError:
-                continue
-            if not os.path.isfile(item) or st.st_size <= 0:
-                continue
-            created = resolve_created(item, st, dates_map, desk.root)
-            rows.append((rel, folder, name, kind, ext, st.st_size, st.st_mtime_ns, created))
-            if kind == 'image':
-                images += 1
-            else:
-                videos += 1
+    for drive_id, _, drive_root in roots:
+        for current, dirs, names in os.walk(drive_root, followlinks=False):
+            cur_path = Path(current)
+            dirs[:] = sorted(
+                n for n in dirs
+                if not n.startswith('.') and not (cur_path / n).is_symlink() and not os.path.ismount(cur_path / n)
+            )
+            folder = cur_path.relative_to(drive_root).as_posix()
+            folder = '' if folder == '.' else folder
+            for name in sorted(names):
+                if name.startswith('.'):
+                    continue
+                item = cur_path / name
+                if item.is_symlink():
+                    continue
+                kind, ext = classify(item.suffix)
+                if not kind:
+                    continue
+                rel = f'{folder}/{name}' if folder else name
+                if (drive_id, rel) in reserved:
+                    continue
+                try:
+                    st = item.stat(follow_symlinks=False)
+                except OSError:
+                    continue
+                if not os.path.isfile(item) or st.st_size <= 0:
+                    continue
+                created = resolve_created(item, st, dates_map, drive_root, drive_id=drive_id)
+                rows.append((drive_id, rel, folder, name, kind, ext, st.st_size, st.st_mtime_ns, created))
+                if kind == 'image':
+                    images += 1
+                else:
+                    videos += 1
 
     now_ts = time.time()
     with desk.lock:
         ensure_schema(desk.db)
         desk.db.execute('DELETE FROM reels_media')
         desk.db.executemany(
-            'INSERT INTO reels_media(path,folder,name,kind,ext,size,mtime_ns,created) VALUES(?,?,?,?,?,?,?,?)',
+            'INSERT INTO reels_media(drive,path,folder,name,kind,ext,size,mtime_ns,created) VALUES(?,?,?,?,?,?,?,?,?)',
             rows,
         )
         desk.db.execute("INSERT OR REPLACE INTO settings(key,value) VALUES(?,?)", (INDEXED_AT_KEY, str(now_ts)))
@@ -294,7 +323,7 @@ def ensure_indexed(desk):
     by_kind = {r['kind']: r['c'] for r in counts}
     imgs = by_kind.get('image', 0)
     vids = by_kind.get('video', 0)
-    return {'ready': bool(desk.storage().get('ready')), 'total': imgs + vids, 'images': imgs, 'videos': vids, 'indexed_at': float(ts)}
+    return {'ready': bool(desk.storage(reserve=False).get('ready')), 'total': imgs + vids, 'images': imgs, 'videos': vids, 'indexed_at': float(ts)}
 
 
 def _like_prefix(folder):
@@ -303,21 +332,23 @@ def _like_prefix(folder):
 
 
 def folder_tree(desk):
-    """Return every visible folder and recursive media counts for Reels folder configuration."""
+    """Return every visible folder across ready drives and recursive media counts."""
     summary = ensure_indexed(desk)
-    if not summary.get('ready') or not desk.root.is_dir():
+    roots = desk.ready_roots() if hasattr(desk, 'ready_roots') else [('primary', 'Primary Drive', desk.root)]
+    if not summary.get('ready') or not roots:
         return {**summary, 'folders': []}
 
     all_dirs = {''}
-    for current, dirs, _names in os.walk(desk.root, followlinks=False):
-        cur_path = Path(current)
-        dirs[:] = sorted(
-            n for n in dirs
-            if not n.startswith('.') and not (cur_path / n).is_symlink() and not os.path.ismount(cur_path / n)
-        )
-        for n in dirs:
-            rel = (cur_path / n).relative_to(desk.root).as_posix()
-            all_dirs.add(rel)
+    for _, _, drive_root in roots:
+        for current, dirs, _names in os.walk(drive_root, followlinks=False):
+            cur_path = Path(current)
+            dirs[:] = sorted(
+                n for n in dirs
+                if not n.startswith('.') and not (cur_path / n).is_symlink() and not os.path.ismount(cur_path / n)
+            )
+            for n in dirs:
+                rel = (cur_path / n).relative_to(drive_root).as_posix()
+                all_dirs.add(rel)
 
     direct = {}
     rows = desk.rows('SELECT folder, kind, COUNT(*) AS c FROM reels_media GROUP BY folder, kind')
@@ -405,12 +436,14 @@ def _build_where(cfg, folder_override=None):
     return (' AND '.join(clauses) if clauses else '1=1'), params
 
 
-def _preview_url(rel, stamp):
-    return f"/api/preview?path={urllib.parse.quote(rel, safe='/')}&v={urllib.parse.quote(stamp)}"
+def _preview_url(rel, stamp, drive='primary'):
+    q = f"/api/preview?path={urllib.parse.quote(rel, safe='/')}&v={urllib.parse.quote(stamp)}"
+    return q if not drive or drive == 'primary' else f"{q}&drive={urllib.parse.quote(drive)}"
 
 
-def _download_url(rel):
-    return f"/api/file?path={urllib.parse.quote(rel, safe='/')}"
+def _download_url(rel, drive='primary'):
+    q = f"/api/file?path={urllib.parse.quote(rel, safe='/')}"
+    return q if not drive or drive == 'primary' else f"{q}&drive={urllib.parse.quote(drive)}"
 
 
 def feed(desk, data=None):
@@ -444,15 +477,17 @@ def feed(desk, data=None):
         seen = {str(x) for x in raw_seen[:2000]}
 
     where_sql, params = _build_where(cfg, folder_override=folder_override)
-    rows = desk.rows(f'SELECT path, folder, name, kind, ext, size, mtime_ns, created FROM reels_media WHERE {where_sql}', tuple(params))
+    rows = desk.rows(f'SELECT drive, path, folder, name, kind, ext, size, mtime_ns, created FROM reels_media WHERE {where_sql}', tuple(params))
 
+    ready_ids = {d_id for d_id, _, _ in desk.ready_roots()} if hasattr(desk, 'ready_roots') else {'primary'}
     reserved = _reserved_paths(desk)
-    pool = [dict(r) for r in rows if r['path'] not in reserved]
+    pool = [dict(r) for r in rows if (r.get('drive') or 'primary') in ready_ids and (r.get('drive') or 'primary', r['path']) not in reserved]
     total_matching = len(pool)
     if not pool:
         return {'items': [], 'total': 0, 'cycled': False, 'settings': cfg}
 
-    unseen = [r for r in pool if r['path'] not in seen]
+    item_key = lambda r: f"{r.get('drive') or 'primary'}::{r['path']}"
+    unseen = [r for r in pool if item_key(r) not in seen and r['path'] not in seen]
     cycled = False
     rng = random.SystemRandom()
 
@@ -475,14 +510,16 @@ def feed(desk, data=None):
     chosen = pick(unseen, limit)
     if len(chosen) < limit:
         cycled = True
-        picked_paths = {c['path'] for c in chosen}
-        remainder = [r for r in pool if r['path'] not in picked_paths]
+        picked_keys = {item_key(c) for c in chosen}
+        remainder = [r for r in pool if item_key(r) not in picked_keys]
         chosen.extend(pick(remainder, limit - len(chosen)))
 
     items = []
     for r in chosen:
         stamp = f"{r['size']}:{r['mtime_ns']}"
+        drive_id = r.get('drive') or 'primary'
         items.append({
+            'drive': drive_id,
             'path': r['path'],
             'folder': r['folder'],
             'name': r['name'],
@@ -491,7 +528,7 @@ def feed(desk, data=None):
             'size': r['size'],
             'stamp': stamp,
             'created': r['created'],
-            'url': _preview_url(r['path'], stamp),
-            'download_url': _download_url(r['path']),
+            'url': _preview_url(r['path'], stamp, drive=drive_id),
+            'download_url': _download_url(r['path'], drive=drive_id),
         })
     return {'items': items, 'total': total_matching, 'cycled': cycled, 'settings': cfg}

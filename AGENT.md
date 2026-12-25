@@ -1,6 +1,6 @@
 # AGENT.md — Architecture & Development Guide for AI Agents
 
-Welcome to **ZDL** (`v3.1.0`). This document captures the complete codebase architecture, runtime invariants, security rules, test structure, and development conventions so any AI agent can work safely and effectively on this repository.
+Welcome to **ZDL** (`v3.2.0`). This document captures the complete codebase architecture, runtime invariants, security rules, test structure, and development conventions so any AI agent can work safely and effectively on this repository.
 
 ---
 
@@ -49,7 +49,8 @@ ZDL is a zero-build, single-host Python + vanilla JS web server built on Python'
 ## 3. Repository Code Map
 
 ### Backend Modules
-- `server.py` — HTTP router (`Handler`), DB schema/migrations, `Desk` state/queues/notifications/snapshot (`version: '3.1.0'`).
+- `server.py` — HTTP router (`Handler`), DB schema/migrations, `Desk` state/queues/notifications/snapshot (`version: '3.2.0'`).
+- `storage_drives.py`, `drive_control.py`, `manage-drives.sh` — Multi-drive registry, UUID validation, default drive + overflow failover selection, SQLite schema migration, and root mount management helper.
 - `reels.py` — Standalone Reels slideshow backend (`reels_media` SQLite catalog, recursive subfolder matching & roll-up tree, incremental index hooks, random/recent batching).
 - `download_engine.py` — Single-URL resolution pipeline, share redirect unwrapping, DASH audio/video muxing via FFmpeg, fallback to `browser_capture.py`.
 - `media.py` — URL validation/normalization, yt-dlp/gallery-dl CLI assembly, DASH MPD XML parser, exact-post `threads_media_items()` & `threads_media()`.

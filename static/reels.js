@@ -325,10 +325,11 @@ async function fetchMoreSlides(limit = 12) {
     reelsState.totalMatching = Number(res.total) || 0;
     const added = [];
     for (const item of res.items || []) {
+      const key = `${item.drive || 'primary'}::${item.path}`;
       const last = reelsState.history.at(-1);
-      if (last && last.path === item.path && reelsState.totalMatching > 1) continue;
+      if (last && `${last.drive || 'primary'}::${last.path}` === key && reelsState.totalMatching > 1) continue;
       reelsState.history.push(item);
-      reelsState.seenPaths.add(item.path);
+      reelsState.seenPaths.add(key);
       added.push(item);
     }
     if (res.cycled) reelsState.seenPaths.clear();
@@ -383,7 +384,7 @@ function updateEmptyState() {
 }
 
 function resolveImageSrc(item) {
-  const cached = blobCache.get(item.path);
+  const cached = blobCache.get(`${item.drive || 'primary'}::${item.path}`);
   if (cached && cached.stamp === item.stamp) return cached.objectUrl;
   return item.url;
 }
@@ -473,16 +474,17 @@ function reconcileWindow(centerIdx) {
 
 async function prefetchSlide(item) {
   if (!item) return;
+  const cacheKey = `${item.drive || 'primary'}::${item.path}`;
   if (item.kind === 'image') {
-    const existing = blobCache.get(item.path);
+    const existing = blobCache.get(cacheKey);
     if (existing && existing.stamp === item.stamp) {
-      blobCache.delete(item.path);
-      blobCache.set(item.path, existing);
+      blobCache.delete(cacheKey);
+      blobCache.set(cacheKey, existing);
       return;
     }
-    if (inflightPrefetch.has(item.path)) return;
+    if (inflightPrefetch.has(cacheKey)) return;
     const ctrl = new AbortController();
-    inflightPrefetch.set(item.path, ctrl);
+    inflightPrefetch.set(cacheKey, ctrl);
     try {
       const res = await fetch(item.url, { signal: ctrl.signal, credentials: 'same-origin' });
       if (!res.ok) return;
@@ -493,7 +495,7 @@ async function prefetchSlide(item) {
       if (typeof probe.decode === 'function') {
         await probe.decode().catch(() => {});
       }
-      blobCache.set(item.path, { objectUrl, stamp: item.stamp, kind: 'image' });
+      blobCache.set(cacheKey, { objectUrl, stamp: item.stamp, kind: 'image' });
       while (blobCache.size > 8) {
         const oldestKey = blobCache.keys().next().value;
         const oldest = blobCache.get(oldestKey);
@@ -501,13 +503,13 @@ async function prefetchSlide(item) {
         if (oldest) try { URL.revokeObjectURL(oldest.objectUrl); } catch {}
       }
     } catch {} finally {
-      inflightPrefetch.delete(item.path);
+      inflightPrefetch.delete(cacheKey);
     }
   } else if (item.kind === 'video') {
     if (videoWarmCache.has(item.url)) return;
     videoWarmCache.add(item.url);
     const ctrl = new AbortController();
-    inflightPrefetch.set(item.path, ctrl);
+    inflightPrefetch.set(cacheKey, ctrl);
     try {
       await fetch(item.url, {
         headers: { Range: 'bytes=0-2097151' },
@@ -518,7 +520,7 @@ async function prefetchSlide(item) {
         videoWarmCache.delete(videoWarmCache.values().next().value);
       }
     } catch {} finally {
-      inflightPrefetch.delete(item.path);
+      inflightPrefetch.delete(cacheKey);
     }
   }
 }
@@ -803,7 +805,7 @@ $('#deleteBtn').onclick = async () => {
     return;
   }
   try {
-    await api('files/delete', { confirm: true, files: [{ path: item.path, stamp: item.stamp }] });
+    await api('files/delete', { confirm: true, files: [{ drive: item.drive || 'primary', path: item.path, stamp: item.stamp }] });
     toast(`Deleted ${item.name}`, 'success');
     const rmIdx = reelsState.activeIndex;
     unmountSlotMedia(rmIdx);
