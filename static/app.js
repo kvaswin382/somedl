@@ -18,7 +18,7 @@ const state = {
   speedtest: { status: 'idle', history: [] },
   about: null,
   tools: {},
-  version: '3.0.0',
+  version: '3.1.0',
   uptime: 0,
   session_days: 35,
   threads_policy: {},
@@ -160,6 +160,7 @@ function svgIcon(name, size = 16) {
     edit: '<path d="M12 20h9"></path><path d="M16.5 3.5a2.121 2.121 0 013 3L7 19l-4 1 1-4L16.5 3.5z"></path>',
     globe: '<circle cx="12" cy="12" r="10"></circle><line x1="2" y1="12" x2="22" y2="12"></line><path d="M12 2a15.3 15.3 0 014 10 15.3 15.3 0 01-4 10 15.3 15.3 0 01-4-10 15.3 15.3 0 014-10z"></path>',
     download: '<path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line>',
+    reels: '<rect x="5" y="2" width="14" height="20" rx="2.5"></rect><polygon points="10 9 15 12 10 15 10 9"></polygon>',
     list: '<line x1="8" y1="6" x2="21" y2="6"></line><line x1="8" y1="12" x2="21" y2="12"></line><line x1="8" y1="18" x2="21" y2="18"></line><line x1="3" y1="6" x2="3.01" y2="6"></line><line x1="3" y1="12" x2="3.01" y2="12"></line><line x1="3" y1="18" x2="3.01" y2="18"></line>',
   };
   const body = paths[name] || paths.file;
@@ -212,6 +213,8 @@ function hydrateIcons() {
   $('#copyPluginCode').innerHTML = svgIcon('copy', 15);
   $('#copyPluginCode').onclick = () => copyText($('#pluginCodeBody').textContent || '', 'Plugin source copied to clipboard.');
   $('#mobileLogoutBtn').innerHTML = svgIcon('logout', 16);
+  const mobileReels = $('#mobileReelsBtn');
+  if (mobileReels) mobileReels.innerHTML = svgIcon('reels', 16);
   $('#toggleAuthPass').innerHTML = svgIcon('eye', 16);
 }
 
@@ -1414,6 +1417,8 @@ function renderFiles(data) {
   $('#selectedFileActions').hidden = selectedFiles.size === 0;
 
   const totalPages = Math.max(1, Math.ceil((data.total || 0) / filePageSize));
+  const reelsFiles = $('#openReelsFiles');
+  if (reelsFiles) reelsFiles.href = currentFolder ? `/reels?folder=${encodeURIComponent(currentFolder)}` : '/reels';
   $('#filesPager').hidden = totalPages <= 1;
   $('#filesPageInfo').textContent = `Page ${filePage} of ${totalPages}`;
   $('#filesPrev').disabled = filePage <= 1;

@@ -1088,6 +1088,46 @@ with sync_playwright() as pw:
                         else:
                             page.evaluate('()=>scrollTo(0,0)');no_overflow(page)
                             screenshot(page,f'matrix-settings-{tab}-{dev}-{mode}')
+            # Standalone Reels (/reels and /reels/settings): recursive subfolders, scroll next/prev, lookahead & mobile/desktop screenshots.
+            png_1x1=base64.b64decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aA9sAAAAASUVORK5CYII=')
+            for rel in ('ReelsRoot/SubOne/Deep/slide1.png','ReelsRoot/SubOne/slide2.png','ReelsOther/ignored.png'):
+                p=desk.root/rel;p.parent.mkdir(parents=True,exist_ok=True);p.write_bytes(png_1x1)
+            page.set_viewport_size({'width':1360,'height':940})
+            page.evaluate('()=>applyTheme(false)')
+            expect(page.locator('#openReelsSide')).to_be_visible()
+            page.locator('#openReelsSide').click()
+            expect(page.locator('#playerView')).to_be_visible(timeout=10000)
+            page.locator('#openSettingsBtn').click()
+            expect(page.locator('#settingsView')).to_be_visible()
+            page.locator('[data-scope-mode=selected]').click()
+            page.locator('[data-inc-folder="ReelsRoot"]').check()
+            for width,height,dev in [(1360,940,'desktop'),(390,844,'mobile')]:
+                page.set_viewport_size({'width':width,'height':height})
+                for dark,mode in [(False,'light'),(True,'dark')]:
+                    if dark:
+                        page.locator('#settingsThemeBtn').click()
+                    no_overflow(page)
+                    screenshot(page,f'matrix-reels-settings-{dev}-{mode}')
+                    if dark:
+                        page.locator('#settingsThemeBtn').click()
+            page.locator('#saveAndWatchBtn').click()
+            expect(page.locator('#playerView')).to_be_visible()
+            expect(page.locator('#hudCounter')).to_have_text('1 / 2')
+            expect(page.locator('.reel-slot')).to_have_count(2)
+            # Only the 2 nested items inside ReelsRoot should load (ReelsOther excluded).
+            first_title=page.locator('#hudTitle').text_content()
+            assert first_title in ('slide1.png','slide2.png'),first_title
+            page.set_viewport_size({'width':1360,'height':940})
+            page.locator('#nextSlideBtn').click()
+            expect(page.locator('#hudCounter')).to_have_text('2 / 2')
+            second_title=page.locator('#hudTitle').text_content()
+            assert second_title!=first_title and second_title in ('slide1.png','slide2.png'),second_title
+            no_overflow(page);screenshot(page,'matrix-reels-player-desktop')
+            page.locator('#prevSlideBtn').click()
+            expect(page.locator('#hudCounter')).to_have_text('1 / 2')
+            assert page.locator('#hudTitle').text_content()==first_title
+            page.set_viewport_size({'width':390,'height':844})
+            no_overflow(page);screenshot(page,'matrix-reels-player-mobile')
             assert not errors,errors
             print('PASS: original blue/neutral light and dark palettes, centered settings, border-free slider tracks and compact engine rows verified; real UI verified default MP4, live link count, stable single favicon, range autosave 1–20 step 1, masked token, release-aware engine cards, usage chart, exact highlight share, backdrop dismissal and mobile/dark layouts without overflow.')
         finally:

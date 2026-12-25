@@ -201,6 +201,10 @@ def forget_dates(desk,paths):
         desk.db.executemany('DELETE FROM file_dates WHERE folder=? AND name=?',
             [('' if p.parent==desk.root else p.parent.relative_to(desk.root).as_posix(),p.name) for p in paths])
         desk.db.commit()
+    import reels as reels_mod
+    for p in paths:
+        try:reels_mod.remove_path(desk, p.relative_to(desk.root).as_posix())
+        except ValueError:pass
 
 
 def delete_batch(desk,data,job=None):
@@ -265,6 +269,8 @@ def upload(desk,data,block=None):
         else:raise ValueError('Too many filename collisions')
         with target.open('xb'):pass
         os.replace(temp,target);del desk.tasks.uploads[key]
+        import reels as reels_mod
+        reels_mod.upsert_file(desk, target)
         record(desk,'upload completed',target.relative_to(desk.root).as_posix())
         if target.suffix.lower() in VIDEO:queue_thumbnails(desk,[target],embed=True)
         return {'path':target.relative_to(desk.root).as_posix()}

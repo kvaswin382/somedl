@@ -1,6 +1,6 @@
 # AGENT.md — Architecture & Development Guide for AI Agents
 
-Welcome to **ZDL** (`v3.0.0`). This document captures the complete codebase architecture, runtime invariants, security rules, test structure, and development conventions so any AI agent can work safely and effectively on this repository.
+Welcome to **ZDL** (`v3.1.0`). This document captures the complete codebase architecture, runtime invariants, security rules, test structure, and development conventions so any AI agent can work safely and effectively on this repository.
 
 ---
 
@@ -49,7 +49,8 @@ ZDL is a zero-build, single-host Python + vanilla JS web server built on Python'
 ## 3. Repository Code Map
 
 ### Backend Modules
-- `server.py` — HTTP router (`Handler`), DB schema/migrations, `Desk` state/queues/notifications/snapshot (`version: '3.0.0'`).
+- `server.py` — HTTP router (`Handler`), DB schema/migrations, `Desk` state/queues/notifications/snapshot (`version: '3.1.0'`).
+- `reels.py` — Standalone Reels slideshow backend (`reels_media` SQLite catalog, recursive subfolder matching & roll-up tree, incremental index hooks, random/recent batching).
 - `download_engine.py` — Single-URL resolution pipeline, share redirect unwrapping, DASH audio/video muxing via FFmpeg, fallback to `browser_capture.py`.
 - `media.py` — URL validation/normalization, yt-dlp/gallery-dl CLI assembly, DASH MPD XML parser, exact-post `threads_media_items()` & `threads_media()`.
 - `browser_capture.py` — Sandboxed Playwright headless Chromium inspector; intercepts GraphQL/JSON responses (stripping `for (;;);`) and ranked media streams/variants.
@@ -69,6 +70,7 @@ ZDL is a zero-build, single-host Python + vanilla JS web server built on Python'
 - `static/queue_ux.js` — 2-step Download wizard, Queue policy banners & lane bulk actions, Touch range slider `Adjust` guard.
 - `static/extras.js` — Rclone suite (One-Time/Scheduled backups, Remotes wizard + provider filter, Cloud browse/downloads, Streaming server), Process Monitor drawer, Usage SVG bar chart, Categorized Activity journal, Engines & Custom Extractor Plugin manager (`Inspect Code` + `Domain Rule Tester`).
 - `static/cleaner.js` — Unified Cleaner (`Duplicates`, `Large Files`, `Cache & Incomplete`), thumbnail/date (`DD Mon YY`)/size cards, auto-select older/newer duplicate helpers, cache & incomplete stage inspector + preview modal.
+- `static/reels.html`, `static/reels.css`, `static/reels.js` — Standalone Instagram Reels–style vertical media player (`/reels`) and standalone Reels Settings (`/reels/settings`) with active lookahead Blob/video caching.
 
 ---
 

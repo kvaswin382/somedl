@@ -36,6 +36,8 @@ def finish_folder_rename(desk):
             desk.db.commit()
         except Exception:desk.db.rollback();raise
     journal.unlink()
+    import reels as reels_mod
+    reels_mod.rename_folder_prefix(desk, old, new)
 
 
 def rename_folder(desk,data):
@@ -152,6 +154,10 @@ def manage(desk,data):
                 desk.db.execute('INSERT OR REPLACE INTO file_dates VALUES(?,?,?,?,?)',(tf,target.name,stat.st_size,stat.st_mtime_ns,date))
                 if action!='copy':desk.db.execute('DELETE FROM file_dates WHERE folder=? AND name=?',(oldfolder,source.name))
                 desk.db.commit()
+            import reels as reels_mod
+            reels_mod.upsert_file(desk, target, downloaded_ts=date)
+            if action!='copy':
+                reels_mod.remove_path(desk, f'{oldfolder}/{source.name}' if oldfolder else source.name)
             return {'path':target.relative_to(desk.root).as_posix()}
         finally:
             temporary.unlink(missing_ok=True)
@@ -228,3 +234,5 @@ def delete_folder(desk,data):
                 if row['folder']==relative or row['folder'].startswith(relative+'/'):
                     desk.db.execute('DELETE FROM file_dates WHERE folder=?',(row['folder'],))
             desk.db.commit()
+        import reels as reels_mod
+        reels_mod.remove_folder_prefix(desk, relative)

@@ -1,0 +1,293 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>ZDL Reels</title>
+<link rel="icon" type="image/svg+xml" href="/favicon.svg">
+<link rel="stylesheet" href="/reels.css">
+</head>
+<body>
+<div id="toast" class="toast" role="alert" aria-live="polite" popover="manual" hidden>
+  <div class="toast-body"><strong id="toastLabel">Notice</strong><span id="toastText"></span></div>
+  <button id="toastClose" type="button" class="toast-close" aria-label="Dismiss notification">×</button>
+</div>
+
+<main id="authView" class="auth-wrap" hidden>
+  <section class="auth-card">
+    <div class="auth-head">
+      <img src="/favicon.svg" alt="" class="brand-logo" width="36" height="36">
+      <div>
+        <h1 id="authHeading">Sign in to ZDL Reels</h1>
+        <p id="authIntro" class="muted">Enter your ZDL credentials to open the media stream</p>
+      </div>
+    </div>
+    <form id="authForm" class="stack" autocomplete="on">
+      <div id="setupKeyField" hidden>
+        <label for="authSetupKey">Setup Key</label>
+        <input id="authSetupKey" name="setup_key" autocomplete="off" placeholder="From /etc/zedair/setup-key">
+      </div>
+      <div>
+        <label for="authUsername">Username</label>
+        <input id="authUsername" name="username" required autocomplete="username">
+      </div>
+      <div>
+        <label for="authPassword">Password</label>
+        <div class="pass-wrap">
+          <input id="authPassword" name="password" type="password" required autocomplete="current-password" minlength="12">
+          <button type="button" id="toggleAuthPass" class="icon-btn pass-eye" aria-label="Show password"></button>
+        </div>
+        <small id="authPasswordHint" class="hint" hidden>Minimum 12 characters.</small>
+      </div>
+      <p id="authError" class="inline-alert error" hidden></p>
+      <button id="authSubmit" class="primary full-btn" type="submit">Sign In</button>
+    </form>
+  </section>
+</main>
+
+<div id="reelsApp" class="reels-app" hidden>
+  <!-- PLAYER VIEW (/reels) -->
+  <section id="playerView" class="player-view" aria-label="Vertical Media Player">
+    <header class="hud-top" id="hudTop">
+      <div class="hud-top-left">
+        <a id="backToDesk" class="hud-pill hud-link" href="/" title="Back to ZDL Workspace">
+          <span class="ico-slot" data-rico="back"></span>
+          <span>ZDL</span>
+        </a>
+        <span id="hudCounter" class="hud-pill hud-counter">0 / 0</span>
+        <button id="folderChip" type="button" class="hud-pill hud-folder-chip" hidden title="Click to clear folder filter"></button>
+      </div>
+      <div class="hud-top-right">
+        <div class="hud-type-switch" role="group" aria-label="Quick media filter">
+          <button type="button" data-quick-type="all" class="selected">All</button>
+          <button type="button" data-quick-type="image">Images</button>
+          <button type="button" data-quick-type="video">Videos</button>
+        </div>
+        <button id="shuffleBtn" type="button" class="hud-icon-btn" title="Reload fresh random feed" aria-label="Reload fresh random feed"></button>
+        <button id="openSettingsBtn" type="button" class="hud-icon-btn" title="Reels Settings" aria-label="Reels Settings"></button>
+      </div>
+    </header>
+
+    <div class="stage-shell">
+      <div class="theater-frame" id="theaterFrame">
+        <div id="feedViewport" class="feed-viewport" tabindex="0" aria-label="Reels stream"></div>
+
+        <div id="playerEmpty" class="player-empty" hidden>
+          <div class="empty-card">
+            <div id="emptyIcon" class="empty-ico"></div>
+            <h2 id="emptyTitle">No media matched your filters</h2>
+            <p id="emptyReason" class="muted">Select folders or adjust media filters in Reels Settings, or scan External Storage.</p>
+            <div class="empty-actions">
+              <button id="emptySettingsBtn" type="button" class="primary">Open Reels Settings</button>
+              <button id="emptyRescanBtn" type="button">Rescan Media</button>
+            </div>
+          </div>
+        </div>
+
+        <button id="unmutePrompt" type="button" class="unmute-chip" hidden>Tap to unmute</button>
+
+        <div id="hudBottomLeft" class="hud-meta">
+          <div class="hud-folder-row">
+            <span id="hudFolder" class="hud-folder-label">External Storage</span>
+            <span id="hudKindBadge" class="hud-badge">MEDIA</span>
+          </div>
+          <h2 id="hudTitle" class="hud-title">Loading…</h2>
+          <div id="hudSub" class="hud-sub">—</div>
+        </div>
+
+        <div id="hudRail" class="hud-rail" aria-label="Slide actions">
+          <button id="muteBtn" type="button" class="rail-btn" title="Mute / Unmute (M)" aria-label="Mute or unmute"></button>
+          <button id="playBtn" type="button" class="rail-btn" title="Play / Pause (Space)" aria-label="Play or pause"></button>
+          <button id="fitBtn" type="button" class="rail-btn" title="Toggle Contain / Cover (F)" aria-label="Toggle fit mode"></button>
+          <a id="downloadBtn" class="rail-btn" href="#" download title="Download file" aria-label="Download file"></a>
+          <button id="copyPathBtn" type="button" class="rail-btn" title="Copy file path" aria-label="Copy file path"></button>
+          <button id="deleteBtn" type="button" class="rail-btn rail-danger" title="Delete file" aria-label="Delete file"></button>
+          <button id="hudToggleBtn" type="button" class="rail-btn" title="Hide controls (H)" aria-label="Toggle controls visibility"></button>
+        </div>
+
+        <div id="progressBarWrap" class="scrubber-wrap" aria-label="Playback progress">
+          <span id="scrubberTime" class="scrubber-time" hidden>0:00 / 0:00</span>
+          <input id="scrubber" type="range" min="0" max="1000" value="0" aria-label="Seek timeline">
+        </div>
+
+        <button id="hudRestoreBtn" type="button" class="hud-restore" hidden title="Show controls (H)" aria-label="Show controls"></button>
+      </div>
+
+      <div class="desktop-nav" aria-label="Slide navigation">
+        <button id="prevSlideBtn" type="button" class="nav-step-btn" title="Previous slide (Up Arrow / K)" aria-label="Previous slide"></button>
+        <button id="nextSlideBtn" type="button" class="nav-step-btn" title="Next slide (Down Arrow / J)" aria-label="Next slide"></button>
+      </div>
+    </div>
+  </section>
+
+  <!-- STANDALONE REELS SETTINGS VIEW (/reels/settings) -->
+  <section id="settingsView" class="settings-view" hidden aria-label="Reels Settings">
+    <header class="settings-header">
+      <div class="settings-header-inner">
+        <div class="settings-title-group">
+          <button id="backToPlayerBtn" type="button" class="btn-outline">
+            <span class="ico-slot" data-rico="back"></span>
+            <span>Player</span>
+          </button>
+          <div>
+            <h1>Reels Settings</h1>
+            <p class="settings-sub">Standalone slideshow directories, subfolder inheritance, and playback rules</p>
+          </div>
+        </div>
+        <div class="settings-header-actions">
+          <button id="settingsThemeBtn" type="button" class="icon-btn" title="Toggle theme" aria-label="Toggle theme"></button>
+          <button id="rescanReelsBtn" type="button" class="btn-outline">Rescan Media</button>
+          <button id="saveReelsBtn" type="button" class="primary">Save Settings</button>
+        </div>
+      </div>
+    </header>
+
+    <div class="settings-main">
+      <div id="settingsStats" class="settings-stats">
+        <div class="stat-cell"><span>Indexed Media</span><strong id="statTotal">0</strong></div>
+        <div class="stat-cell"><span>Images</span><strong id="statImages">0</strong></div>
+        <div class="stat-cell"><span>Videos</span><strong id="statVideos">0</strong></div>
+        <div class="stat-cell"><span>Catalog Updated</span><strong id="statUpdated">—</strong></div>
+      </div>
+
+      <div class="settings-grid">
+        <article class="settings-card">
+          <div class="card-head">
+            <div>
+              <h2>Source Directories</h2>
+              <p class="muted">Selecting a parent directory automatically includes all media inside its subfolders recursively.</p>
+            </div>
+            <div class="segmented" role="group" aria-label="Directory scope">
+              <button type="button" data-scope-mode="all" class="selected">All Storage</button>
+              <button type="button" data-scope-mode="selected">Selected Folders</button>
+            </div>
+          </div>
+
+          <div id="allScopeNote" class="scope-note">
+            Every supported image and video across External Storage (and every nested subfolder) is included.
+          </div>
+
+          <div id="selectedScopePanel" class="scope-panel" hidden>
+            <div class="folder-toolbar">
+              <input id="folderFilterInput" type="search" placeholder="Filter folders…">
+              <div class="folder-toolbar-btns">
+                <button id="selectAllFoldersBtn" type="button" class="small-btn">Select All</button>
+                <button id="clearFoldersBtn" type="button" class="small-btn">Clear</button>
+              </div>
+            </div>
+            <div id="folderTreeList" class="folder-tree" role="list"></div>
+          </div>
+
+          <details id="excludeDetails" class="exclude-details">
+            <summary>Exclude specific folders or subfolders (<span id="excludeCount">0</span>)</summary>
+            <div id="excludeFolderList" class="folder-tree exclude-tree" role="list"></div>
+          </details>
+        </article>
+
+        <article class="settings-card">
+          <div class="card-head">
+            <div>
+              <h2>Playback &amp; Caching</h2>
+              <p class="muted">Tune ordering, slide timing, lookahead memory, and compatible formats.</p>
+            </div>
+          </div>
+
+          <div class="prefs-form">
+            <div class="field-group">
+              <label for="cfgMediaType">Media Type</label>
+              <select id="cfgMediaType">
+                <option value="all">All Media (Images + Videos)</option>
+                <option value="image">Images Only</option>
+                <option value="video">Videos Only</option>
+              </select>
+            </div>
+
+            <div class="field-group">
+              <label for="cfgOrder">Playback Order</label>
+              <select id="cfgOrder">
+                <option value="smart">Smart Random (avoid recent repeats)</option>
+                <option value="random">Pure Random Shuffle</option>
+                <option value="recent">Recent Downloads Weighted</option>
+              </select>
+            </div>
+
+            <div class="field-group">
+              <label for="cfgAutoAdvance">Image Auto-Advance Timer</label>
+              <select id="cfgAutoAdvance">
+                <option value="0">Off (Manual scroll only)</option>
+                <option value="3">Every 3 seconds</option>
+                <option value="5">Every 5 seconds</option>
+                <option value="8">Every 8 seconds</option>
+                <option value="12">Every 12 seconds</option>
+                <option value="20">Every 20 seconds</option>
+              </select>
+            </div>
+
+            <div class="field-group">
+              <label for="cfgVideoEnd">When Video Finishes</label>
+              <select id="cfgVideoEnd">
+                <option value="loop">Loop current video</option>
+                <option value="next">Advance to next slide</option>
+              </select>
+            </div>
+
+            <div class="field-group">
+              <label for="cfgFit">Default Frame Fit</label>
+              <select id="cfgFit">
+                <option value="contain">Contain (Show full media)</option>
+                <option value="cover">Cover (Fill portrait frame)</option>
+              </select>
+            </div>
+
+            <div class="field-group">
+              <label for="cfgPreload">Lookahead Preload Buffer</label>
+              <select id="cfgPreload">
+                <option value="1">1 upcoming slide (Minimal RAM)</option>
+                <option value="2">2 upcoming slides (Recommended)</option>
+                <option value="3">3 upcoming slides (Maximum smoothness)</option>
+              </select>
+            </div>
+
+            <div class="field-group">
+              <label for="cfgMinSize">Minimum File Size</label>
+              <select id="cfgMinSize">
+                <option value="0">No minimum (All sizes)</option>
+                <option value="50">50 KiB+ (Skip tiny icons/thumbnails)</option>
+                <option value="250">250 KiB+ (Higher resolution media)</option>
+                <option value="1024">1 MiB+ (Large photos &amp; videos)</option>
+              </select>
+            </div>
+
+            <div class="field-group check-field-col">
+              <label class="check-row"><input id="cfgDefaultMuted" type="checkbox"><span>Start videos muted by default</span></label>
+              <label class="check-row"><input id="cfgBrowserSafe" type="checkbox"><span>Browser-playable video formats only (.mp4, .m4v, .webm, .mov, .ogv)</span></label>
+            </div>
+          </div>
+
+          <div class="card-foot">
+            <a class="btn-outline" href="/">Return to ZDL Dashboard</a>
+            <button id="saveAndWatchBtn" type="button" class="primary">Save &amp; Watch Reels</button>
+          </div>
+        </article>
+      </div>
+    </div>
+  </section>
+</div>
+
+<dialog id="confirmDialog" class="dialog">
+  <form method="dialog" class="dialog-box stack">
+    <div class="dialog-head">
+      <strong id="confirmTitle">Delete Media File</strong>
+      <button type="button" class="icon-btn" id="confirmCloseBtn" aria-label="Close">×</button>
+    </div>
+    <p id="confirmMessage" class="confirm-msg"></p>
+    <div class="dialog-actions">
+      <button type="button" id="confirmCancelBtn">Cancel</button>
+      <button type="button" id="confirmAcceptBtn" class="danger">Delete Permanently</button>
+    </div>
+  </form>
+</dialog>
+
+<script src="/reels.js"></script>
+</body>
+</html>
