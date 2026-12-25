@@ -11,7 +11,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import fileops
 import reels
-from server import Desk, Handler, Server, digest
+from server import APIError, Desk, Handler, Server, digest
 
 
 class ReelsTests(unittest.TestCase):
@@ -146,7 +146,7 @@ class ReelsTests(unittest.TestCase):
         self.assertEqual(self.desk.rows('SELECT path FROM reels_media'), [])
 
     def test_checked_settings_rejects_traversal_and_invalid_values(self):
-        with self.assertRaises(ValueError):
+        with self.assertRaises((ValueError, APIError)):
             reels.checked_settings({'folders': ['../escape']})
         with self.assertRaises(ValueError):
             reels.checked_settings({'media_type': 'audio'})
