@@ -214,6 +214,7 @@
         </div>
 
         <div class="card files-shell">
+          <div id="fileDriveBar" class="drive-tabs" role="tablist" aria-label="Storage drives" hidden></div>
           <div class="explorer-nav">
             <div class="nav-cluster">
               <button id="filesBack" type="button" class="icon-btn" title="Back" aria-label="Back"></button>
@@ -648,6 +649,24 @@
               <div id="storageDetailCard"></div>
             </div>
 
+            <div class="card panel-card stack" id="multiDriveCard">
+              <div class="section-head">
+                <div>
+                  <h3>Drives &amp; Overflow Failover</h3>
+                  <p class="muted card-desc">Set your default write drive. When enabled, ZDL automatically writes to the next ready drive if the selected drive fills up.</p>
+                </div>
+                <button id="refreshDrivesBtn" type="button" class="small-btn">Scan Connected Disks</button>
+              </div>
+
+              <div id="drivePolicyPanel" class="drive-policy-grid"></div>
+              <div id="configuredDrivesList" class="stack"></div>
+
+              <details id="detectedDrivesDetails" class="drive-detect-details">
+                <summary>Connected External Disks (<span id="detectedDrivesCount">0</span>)</summary>
+                <div id="detectedDrivesList" class="stack"></div>
+              </details>
+            </div>
+
             <div class="card panel-card stack">
               <div class="section-head">
                 <div>
@@ -753,8 +772,9 @@
                     <label for="backupScope">Scope</label>
                     <select id="backupScope" name="scope" class="control">
                       <option value="system">System &amp; Settings</option>
-                      <option value="ssd">External Storage Only</option>
-                      <option value="both">System + External Storage</option>
+                      <option value="ssd">Primary Drive Only</option>
+                      <option value="both">System + Primary Drive</option>
+                      <option value="all_drives">System + All Connected Drives</option>
                       <option value="selected">Selected External Storage Paths</option>
                     </select>
                   </div>
@@ -1183,7 +1203,7 @@
               <div>
                 <div class="row-actions">
                   <h2 style="margin:0">ZDL</h2>
-                  <span id="appVersion" class="badge accent">v3.0.0</span>
+                  <span id="appVersion" class="badge accent">v3.2.0</span>
                 </div>
                 <p class="muted card-desc">Self-hosted media downloader, torrent client bridge, and External Storage manager.</p>
               </div>
@@ -1220,6 +1240,10 @@
         <input id="dlFolder" name="folder" autocomplete="off" placeholder="Auto platform folder (e.g. YouTube)">
         <div id="folderSuggestionsMenu" class="folder-menu" hidden></div>
         <small id="dlFolderHint" class="hint">Stored inside External Storage. Existing folders appear as you type.</small>
+      </div>
+      <div id="dlDriveWrap" hidden>
+        <label for="dlDrive">Target Drive</label>
+        <select id="dlDrive" name="drive" class="control"></select>
       </div>
     </div>
 
@@ -1299,6 +1323,10 @@
       </div>
       <input id="torrentFiles" name="torrent" type="file" accept=".torrent,application/x-bittorrent" multiple>
     </div>
+    <div id="torrentDriveWrap" hidden>
+      <label for="torrentDrive">Target Drive</label>
+      <select id="torrentDrive" name="drive" class="control"></select>
+    </div>
     <div class="combo-wrap">
       <label for="torrentFolder">Destination Folder</label>
       <input id="torrentFolder" name="folder" autocomplete="off" placeholder="Torrents">
@@ -1345,6 +1373,10 @@
       <input id="organizeName" name="name">
     </div>
     <div id="organizeFolderWrap" class="combo-wrap" hidden>
+      <div id="organizeDriveWrap" hidden>
+        <label for="organizeDrive">Destination Drive</label>
+        <select id="organizeDrive" name="drive" class="control"></select>
+      </div>
       <label for="organizeFolder">Destination Folder (blank = root)</label>
       <input id="organizeFolder" name="folder" autocomplete="off" placeholder="Target folder path">
       <div class="folder-menu" hidden></div>

@@ -29,33 +29,46 @@ function updateCleanerDeleteBtn() {
   del.textContent = cleanerSelected.size ? `Delete Selected (${cleanerSelected.size})` : 'Delete Selected';
 }
 
+function cleanerDriveParam(item) {
+  return item?.drive && item.drive !== 'primary' ? `&drive=${encodeURIComponent(item.drive)}` : '';
+}
+
+function cleanerItemKey(item) {
+  return `${item?.drive || 'primary'}::${item?.path || ''}`;
+}
+
 function cleanerThumbHtml(item) {
+  const dq = cleanerDriveParam(item);
   if (item.preview === 'image') {
-    return `<img src="/api/preview?path=${encodeURIComponent(item.path)}" alt="" loading="lazy">`;
+    return `<img src="/api/preview?path=${encodeURIComponent(item.path)}${dq}" alt="" loading="lazy">`;
   }
   if (item.preview === 'video' && item.thumbnail) {
-    return `<img src="/api/thumbnail?path=${encodeURIComponent(item.path)}&v=${encodeURIComponent(item.stamp || '')}" alt="" loading="lazy">`;
+    return `<img src="/api/thumbnail?path=${encodeURIComponent(item.path)}&v=${encodeURIComponent(item.stamp || '')}${dq}" alt="" loading="lazy">`;
   }
   return svgIcon(item.preview === 'video' ? 'video' : item.preview === 'image' ? 'image' : 'file', 20);
 }
 
 function cleanerItemCard(item) {
-  const checked = cleanerSelected.has(item.path) ? 'checked' : '';
+  const key = cleanerItemKey(item);
+  const checked = cleanerSelected.has(key) ? 'checked' : '';
   const folderLabel = item.folder || 'Root';
+  const multiDrive = (state.drives?.drives?.length || 1) > 1;
+  const driveTag = multiDrive && item.drive_label ? `[${item.drive_label}] ` : '';
   const dateLabel = item.created_label || appDateShort(item.created || item.mtime);
   const canPreview = !!item.preview;
+  const dq = cleanerDriveParam(item);
   return `
     <div class="cleaner-item">
-      <input type="checkbox" data-cleaner-select="${E(item.path)}" data-group="${E(item.group || '')}" data-created="${Number(item.created || item.mtime || 0)}" ${checked}>
+      <input type="checkbox" data-cleaner-select="${E(key)}" data-group="${E(item.group || '')}" data-created="${Number(item.created || item.mtime || 0)}" ${checked}>
       <div class="cleaner-thumb">${cleanerThumbHtml(item)}</div>
       <div class="cleaner-meta">
         <div class="cleaner-name">${E(item.name || item.path.split('/').pop())}</div>
-        <div class="cleaner-path">${E(folderLabel)}</div>
+        <div class="cleaner-path">${E(driveTag + folderLabel)}</div>
         <div class="cleaner-facts">${bytes(item.size)} · ${E(dateLabel)}</div>
       </div>
       <div class="row-actions">
-        ${canPreview ? `<button type="button" class="small-btn" data-cleaner-preview="${E(item.path)}">Preview</button>` : ''}
-        <a class="btn-like small-btn" href="/api/file?path=${encodeURIComponent(item.path)}" download>Get</a>
+        ${canPreview ? `<button type="button" class="small-btn" data-cleaner-preview="${E(key)}">Preview</button>` : ''}
+        <a class="btn-like small-btn" href="/api/file?path=${encodeURIComponent(item.path)}${dq}" download>Get</a>
       </div>
     </div>
   `;
@@ -199,16 +212,19 @@ $('#cleanerResults').addEventListener('click', e => {
   const prevBtn = e.target.closest('[data-cleaner-preview]');
   if (!prevBtn || !cleanerCurrentData) return;
   const media = (cleanerCurrentData.entries || []).filter(x => x.preview);
-  const idx = media.findIndex(x => x.path === prevBtn.dataset.cleanerPreview);
+  const idx = media.findIndex(x => cleanerItemKey(x) === prevBtn.dataset.cleanerPreview || x.path === prevBtn.dataset.cleanerPreview);
   if (idx < 0) return;
-  openExternalPreview(media.map(item => ({
-    name: item.name || item.path.split('/').pop(),
-    title: item.path,
-    meta: `${bytes(item.size)} · ${item.created_label || ''}`,
-    kind: item.preview === 'video' ? 'video' : 'image',
-    src: `/api/preview?path=${encodeURIComponent(item.path)}`,
-    downloadUrl: `/api/file?path=${encodeURIComponent(item.path)}`,
-  })), idx);
+  openExternalPreview(media.map(item => {
+    const dq = cleanerDriveParam(item);
+    return {
+      name: item.name || item.path.split('/').pop(),
+      title: item.path,
+      meta: `${bytes(item.size)} · ${item.created_label || ''}`,
+      kind: item.preview === 'video' ? 'video' : 'image',
+      src: `/api/preview?path=${encodeURIComponent(item.path)}${dq}`,
+      downloadUrl: `/api/file?path=${encodeURIComponent(item.path)}${dq}`,
+    };
+  }), idx);
 });
 
 function autoSelectDuplicates(keepMode) {
@@ -216,7 +232,7 @@ function autoSelectDuplicates(keepMode) {
   cleanerSelected.clear();
   const byGroup = new Map();
   for (const item of cleanerCurrentData.entries) {
-    const g = item.group || item.path;
+    const g = item.group || cleanerItemKey(item);
     if (!byGroup.has(g)) byGroup.set(g, []);
     byGroup.get(g).push(item);
   }
@@ -225,9 +241,9 @@ function autoSelectDuplicates(keepMode) {
     const sorted = [...items].sort((a, b) => {
       const ca = Number(a.created || a.mtime || 0);
       const cb = Number(b.created || b.mtime || 0);
-      return keepMode === 'oldest' ? (ca - cb || a.path.localeCompare(b.path)) : (cb - ca || a.path.localeCompare(b.path));
+      return keepMode === 'oldest' ? (ca - cb || cleanerItemKey(a).localeCompare(cleanerItemKey(b))) : (cb - ca || cleanerItemKey(a).localeCompare(cleanerItemKey(b)));
     });
-    for (let i = 1; i < sorted.length; i++) cleanerSelected.add(sorted[i].path);
+    for (let i = 1; i < sorted.length; i++) cleanerSelected.add(cleanerItemKey(sorted[i]));
   }
   $$('#cleanerResults [data-cleaner-select]').forEach(box => {
     box.checked = cleanerSelected.has(box.dataset.cleanerSelect);
@@ -302,7 +318,7 @@ function renderCacheInspector() {
             <div class="cleaner-path">${E(item.job_name)}</div>
             <div class="cleaner-facts">${bytes(item.size)} · ${E(item.created_label)}</div>
           </div>
-          ${item.preview ? `<button type="button" class="small-btn" data-cache-preview="${E(item.preview)}" data-scope="${item.category === 'favicon' ? 'favicon' : 'incomplete'}" data-stage="${E(item.stage)}" data-path="${E(item.relpath)}">Preview</button>` : ''}
+          ${item.preview ? `<button type="button" class="small-btn" data-cache-preview="${E(item.preview)}" data-scope="${item.category === 'favicon' ? 'favicon' : 'incomplete'}" data-drive="${E(item.drive || '')}" data-stage="${E(item.stage)}" data-path="${E(item.relpath)}">Preview</button>` : ''}
         </div>
       `).join('') : '<div class="muted">No safe cache entries present.</div>'}
     </div>
@@ -391,8 +407,9 @@ $('#cleanerCachePanel').addEventListener('change', e => {
 $('#cleanerCachePanel').addEventListener('click', e => {
   const prevBtn = e.target.closest('[data-cache-preview]');
   if (!prevBtn) return;
-  const { cachePreview, scope, stage, path } = prevBtn.dataset;
-  const url = `/api/cache/preview?scope=${encodeURIComponent(scope)}&stage=${encodeURIComponent(stage || '')}&path=${encodeURIComponent(path)}`;
+  const { cachePreview, scope, stage, path, drive } = prevBtn.dataset;
+  const dq = drive && drive !== 'primary' ? `&drive=${encodeURIComponent(drive)}` : '';
+  const url = `/api/cache/preview?scope=${encodeURIComponent(scope)}&stage=${encodeURIComponent(stage || '')}&path=${encodeURIComponent(path)}${dq}`;
   openExternalPreview([{
     name: path.split('/').pop(),
     title: path,

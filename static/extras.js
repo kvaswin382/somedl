@@ -790,7 +790,18 @@ async function renderSystemTab() {
       usageRing('Memory', ram.percent, ramLvl, `${bytes(ram.used || 0)} used / ${bytes(ram.total || 0)}`, `${bytes(ram.available ?? ram.free ?? 0)} free`),
       usageRing('System Disk', disk.percent, diskLvl, `${bytes(disk.available || 0)} free of ${bytes(disk.total || 0)}`),
     ];
-    if (sys.ssd) {
+    const drives = Array.isArray(sys.drives) ? sys.drives : [];
+    if (drives.length > 1) {
+      for (const drv of drives) {
+        if (drv.ready) {
+          const dLvl = (drv.percent || 0) >= 90 ? 'critical' : (drv.percent || 0) >= 80 ? 'warning' : 'normal';
+          const title = drv.is_default ? `${drv.label} (Default)` : drv.label;
+          cards.push(usageRing(title, drv.percent, dLvl, `${bytes(drv.available || 0)} free of ${bytes(drv.total || 0)}`, drv.full ? 'Below reserve' : drv.mount));
+        } else {
+          cards.push(usageRing(drv.label || drv.id, 0, 'warning', 'Not mounted', drv.mount || 'Offline', 'Offline'));
+        }
+      }
+    } else if (sys.ssd) {
       const ssdLvl = (sys.ssd.percent || 0) >= 90 ? 'critical' : (sys.ssd.percent || 0) >= 80 ? 'warning' : 'normal';
       cards.push(usageRing('External Storage', sys.ssd.percent, ssdLvl, `${bytes(sys.ssd.available || 0)} free of ${bytes(sys.ssd.total || 0)}`));
     }

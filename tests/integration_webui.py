@@ -1138,6 +1138,89 @@ with sync_playwright() as pw:
             assert page.locator('#downloadBtn').get_attribute('download')==first_file
             page.set_viewport_size({'width':390,'height':844})
             no_overflow(page);screenshot(page,'matrix-reels-player-mobile')
+            # Multi-drive UI verification & screenshots (2 drives: primary + drive-2).
+            (root/'ssd2/Zedair/TwoFolder').mkdir(parents=True)
+            (root/'ssd2/Zedair/two-file.png').write_bytes(png_1x1)
+            (root/'ssd/Zedair/one-move.png').write_bytes(png_1x1)
+            md_desk=Desk({
+                'state':str(root/'md-state'),
+                'mount':str(root/'ssd'),
+                'require_mount':False,
+                'setup_key_hash':digest('fixture-md'),
+                'drives':[
+                    {'id':'primary','label':'Primary Drive','mount':str(root/'ssd'),'require_mount':False},
+                    {'id':'drive-2','label':'Archive 2TB','mount':str(root/'ssd2'),'require_mount':False},
+                ],
+            })
+            md_desk.rpc.call=lambda *a,**k:{'torrents':[]}
+            md_site=Server(('127.0.0.1',0),Handler);md_site.desk=md_desk
+            md_thread=threading.Thread(target=md_site.serve_forever,daemon=True);md_thread.start()
+            md_page=browser.new_page(viewport={'width':1360,'height':940})
+            md_page.on('pageerror',lambda e:errors.append('multidrive: '+str(e)))
+            try:
+                md_page.goto(f'http://127.0.0.1:{md_site.server_port}')
+                md_page.locator('#authForm [name=setup_key]').fill('fixture-md')
+                md_page.locator('#authForm [name=username]').fill('fixture')
+                md_page.locator('#authForm [name=password]').fill('fixture-password-long')
+                md_page.locator('#authSubmit').click()
+                expect(md_page.locator('#shell')).to_be_visible(timeout=12000)
+                expect(md_page.locator('#appVersion')).to_have_text('v3.2.0')
+                # Download & Torrent modals show drive selector when 2+ drives configured
+                for width,height,dev in [(1360,940,'desktop'),(390,844,'mobile')]:
+                    md_page.set_viewport_size({'width':width,'height':height})
+                    md_page.locator('[data-open=downloadDialog]').first.click()
+                    expect(md_page.locator('#dlDriveWrap')).to_be_visible()
+                    expect(md_page.locator('#dlDrive option')).to_have_count(3)
+                    no_overflow(md_page);screenshot(md_page,f'matrix-multidrive-download-{dev}')
+                    md_page.locator('#downloadDialog [data-close]').click()
+                    md_page.locator('[data-page=torrents]').click()
+                    md_page.locator('[data-open=torrentDialog]').click()
+                    expect(md_page.locator('#torrentDriveWrap')).to_be_visible()
+                    no_overflow(md_page);screenshot(md_page,f'matrix-multidrive-torrent-{dev}')
+                    md_page.locator('#torrentDialog [data-close]').click()
+                # Files page shows drive switcher tabs and supports cross-drive move
+                md_page.locator('[data-page=files]').click()
+                expect(md_page.locator('#fileDriveBar')).to_be_visible()
+                expect(md_page.locator('[data-file-drive]')).to_have_count(2)
+                for width,height,dev in [(1360,940,'desktop'),(390,844,'mobile')]:
+                    md_page.set_viewport_size({'width':width,'height':height})
+                    no_overflow(md_page);screenshot(md_page,f'matrix-multidrive-files-{dev}')
+                md_page.set_viewport_size({'width':1360,'height':940})
+                md_page.locator('[data-select-file="one-move.png"]').check()
+                md_page.locator('#moveSelected').click()
+                expect(md_page.locator('#organizeDriveWrap')).to_be_visible()
+                for width,height,dev in [(1360,940,'desktop'),(390,844,'mobile')]:
+                    md_page.set_viewport_size({'width':width,'height':height})
+                    no_overflow(md_page);screenshot(md_page,f'matrix-multidrive-organize-{dev}')
+                md_page.locator('#organizeDrive').select_option('drive-2')
+                md_page.locator('#organizeSubmit').click()
+                md_page.locator('[data-file-drive=drive-2]').click()
+                expect(md_page.locator('#fileList')).to_contain_text('two-file.png')
+                expect(md_page.locator('#fileList')).to_contain_text('one-move.png')
+                # Settings -> Storage multi-drive panel + Set Default
+                md_page.locator('[data-page=settings]').click()
+                md_page.locator('[data-settings-tab=storage]').click()
+                expect(md_page.locator('[data-drive-card]')).to_have_count(2)
+                md_page.locator('[data-drive-default=drive-2]').click()
+                expect(md_page.locator('#defaultDriveSelect')).to_have_value('drive-2')
+                assert md_desk.get_setting('default_drive')=='drive-2'
+                for width,height,dev in [(1360,940,'desktop'),(390,844,'mobile')]:
+                    md_page.set_viewport_size({'width':width,'height':height})
+                    for dark,mode in [(False,'light'),(True,'dark')]:
+                        md_page.evaluate('(d)=>applyTheme(d)',dark)
+                        md_page.evaluate('()=>scrollTo(0,0)');no_overflow(md_page)
+                        screenshot(md_page,f'matrix-multidrive-storage-{dev}-{mode}')
+                # Settings -> System renders per-drive gauges cleanly
+                md_page.evaluate('()=>applyTheme(false)')
+                with md_page.expect_response('**/api/system'):
+                    md_page.locator('[data-settings-tab=system]').click()
+                expect(md_page.locator('#systemGauges')).to_contain_text('Archive 2TB')
+                for width,height,dev in [(1360,940,'desktop'),(390,844,'mobile')]:
+                    md_page.set_viewport_size({'width':width,'height':height})
+                    md_page.evaluate('()=>scrollTo(0,0)');no_overflow(md_page)
+                    screenshot(md_page,f'matrix-multidrive-system-{dev}')
+            finally:
+                md_page.close();md_site.shutdown();md_site.server_close();md_thread.join();md_desk.close()
             assert not errors,errors
             print('PASS: original blue/neutral light and dark palettes, centered settings, border-free slider tracks and compact engine rows verified; real UI verified default MP4, live link count, stable single favicon, range autosave 1–20 step 1, masked token, release-aware engine cards, usage chart, exact highlight share, backdrop dismissal and mobile/dark layouts without overflow.')
         finally:

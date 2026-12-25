@@ -70,10 +70,13 @@ def _publish(desk, job, stage, destination):
     registered=json.loads((stage/'.outputs.json').read_text()) if (stage/'.outputs.json').exists() else []
     candidates=sorted(p for p in stage.iterdir() if p.is_file() and not p.is_symlink() and not p.name.startswith('.') and (p.suffix.lower() in MEDIA or p.name in registered))
     occupied={p.name.casefold() for p in destination.iterdir()}
+    drive_spec=desk.find_drive_for_path(destination) if hasattr(desk,'find_drive_for_path') else None
+    drive_id=drive_spec.id if drive_spec else 'primary'
+    drive_root=drive_spec.root if drive_spec else desk.root
     for source in candidates:
         if desk.rows('SELECT source FROM published WHERE job=? AND source=?',(jid,source.name)):
             continue
-        desk.destination(str(destination.relative_to(desk.root)),reserve=False)
+        desk.destination(str(destination.relative_to(drive_root)),reserve=False,drive=drive_id)
         custom=job.get('filename','')
         import platforms
         stem=filename(Path(custom).stem if Path(custom).suffix.lower() in MEDIA or Path(custom).suffix.lower()==source.suffix.lower() else custom) if custom else title_for(source,platforms.platform_for(job.get('url','')))
@@ -103,7 +106,10 @@ def _publish(desk, job, stage, destination):
 
 def finish(desk,row,stage,destination):
     source=stage/row['source']; target=destination/row['target']
-    desk.destination(str(destination.relative_to(desk.root)),reserve=False)
+    drive_spec=desk.find_drive_for_path(destination) if hasattr(desk,'find_drive_for_path') else None
+    drive_id=drive_spec.id if drive_spec else 'primary'
+    drive_root=drive_spec.root if drive_spec else desk.root
+    desk.destination(str(destination.relative_to(drive_root)),reserve=False,drive=drive_id)
     if source.exists():
         marker=('ZEDAIR-RESERVED:'+row['job']+':'+row['source']).encode()
         if target.is_symlink() or not target.is_file() or target.stat().st_size!=len(marker) or target.read_bytes()!=marker:
@@ -112,13 +118,13 @@ def finish(desk,row,stage,destination):
     elif not target.is_file() or target.is_symlink() or fingerprint(target)!=row['signature']:
         raise ValueError('A published output file is missing or changed; inspect storage before retrying')
     # Persist completion time separately from the source website's original mtime.
-    stat=target.stat();folder=destination.relative_to(desk.root).as_posix()
+    stat=target.stat();folder=destination.relative_to(drive_root).as_posix()
     if folder=='.':folder=''
     downloaded_ts=time.time()
     with desk.lock:
-        desk.db.execute('INSERT INTO file_dates(folder,name,size,mtime_ns,downloaded) VALUES(?,?,?,?,?) ON CONFLICT(folder,name) DO UPDATE SET size=excluded.size,mtime_ns=excluded.mtime_ns,downloaded=excluded.downloaded',
-                        (folder,target.name,stat.st_size,stat.st_mtime_ns,downloaded_ts))
+        desk.db.execute('INSERT INTO file_dates(drive,folder,name,size,mtime_ns,downloaded) VALUES(?,?,?,?,?,?) ON CONFLICT(drive,folder,name) DO UPDATE SET size=excluded.size,mtime_ns=excluded.mtime_ns,downloaded=excluded.downloaded',
+                        (drive_id,folder,target.name,stat.st_size,stat.st_mtime_ns,downloaded_ts))
         desk.db.execute('UPDATE published SET complete=1 WHERE job=? AND source=?',(row['job'],row['source']))
         desk.db.commit()
     import reels as reels_mod
-    reels_mod.upsert_file(desk, target, downloaded_ts=downloaded_ts)
+    reels_mod.upsert_file(desk, target, downloaded_ts=downloaded_ts, drive=drive_id)

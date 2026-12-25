@@ -13,7 +13,8 @@ THRESHOLDS=(100,200,300,400,500,1024)
 
 def torrent_folder(desk,torrent):
     base=Path(torrent['downloadDir']).resolve()
-    root=desk.root.resolve()
+    spec=desk.find_drive_for_path(base) if hasattr(desk,'find_drive_for_path') else None
+    root=spec.root.resolve() if spec else desk.root.resolve()
     base.relative_to(root)
     parents=[]
     for item in torrent.get('files',[]):
@@ -26,44 +27,48 @@ def torrent_folder(desk,torrent):
     return target.relative_to(root).as_posix().removeprefix('./') if target!=root else ''
 
 
-def scan(desk,job,mode):
-    desk.destination('',reserve=False)
+def scan(desk,job,mode,drive_filter=''):
+    roots=desk.ready_roots(drive_filter) if hasattr(desk,'ready_roots') else [('primary','Primary Drive',desk.root)]
+    if not roots:desk.destination('',reserve=False,drive=drive_filter)
     if mode=='duplicates':
-        result=duplicates(desk,job)
+        result=duplicates(desk,job,drive_filter=drive_filter) if hasattr(desk,'ready_roots') else duplicates(desk,job)
         rows=[{**f,'size':g['size'],'group':g['hash']} for g in result['groups'] for f in g['files']]
     else:
         rows=[];count=0
         dates_map=created_timestamp_map(desk)
         tz_name=desk.get_setting('timezone','Asia/Kolkata') if hasattr(desk,'get_setting') else 'UTC'
-        for p in visible_files(desk.root):
-            desk.tasks.check(job);count+=1
-            if count>100000:raise ValueError('Scan exceeds 100,000 files; narrow the media root')
-            st=p.stat()
-            if st.st_size>100*1024**2:
-                created=resolve_created(p,st,dates_map,desk.root)
-                parent=p.parent.relative_to(desk.root).as_posix()
-                rows.append({
-                    'path':p.relative_to(desk.root).as_posix(),
-                    'name':p.name,
-                    'folder':'' if parent=='.' else parent,
-                    'size':st.st_size,
-                    'stamp':f'{st.st_size}:{st.st_mtime_ns}',
-                    'mtime':st.st_mtime,
-                    'created':created,
-                    'created_label':format_dd_mon_yy(created,tz_name),
-                })
-            if count%100==0:job['detail']=f'Checked {count:,} files · {len(rows):,} large files';time.sleep(.005)
+        for drive_id,drive_label,root in roots:
+            for p in visible_files(root):
+                desk.tasks.check(job);count+=1
+                if count>100000:raise ValueError('Scan exceeds 100,000 files; narrow the media root')
+                st=p.stat()
+                if st.st_size>100*1024**2:
+                    created=resolve_created(p,st,dates_map,root,drive_id=drive_id)
+                    parent=p.parent.relative_to(root).as_posix()
+                    rows.append({
+                        'drive':drive_id,
+                        'drive_label':drive_label,
+                        'path':p.relative_to(root).as_posix(),
+                        'name':p.name,
+                        'folder':'' if parent=='.' else parent,
+                        'size':st.st_size,
+                        'stamp':f'{st.st_size}:{st.st_mtime_ns}',
+                        'mtime':st.st_mtime,
+                        'created':created,
+                        'created_label':format_dd_mon_yy(created,tz_name),
+                    })
+                if count%100==0:job['detail']=f'Checked {count:,} files · {len(rows):,} large files';time.sleep(.005)
         result={'files':count}
-    rows.sort(key=lambda f:(-f['size'],f['path']))
+    rows.sort(key=lambda f:(-f['size'],f.get('drive','primary'),f['path']))
     return {'entries':rows,'files':result['files'],'mode':mode,'scanned_at':time.time()}
 
 
-def start(desk,mode):
+def start(desk,mode,drive=''):
     if mode not in ('duplicates','large'):raise ValueError('Choose duplicates or large files')
     with desk.lock,desk.tasks.lock:
         for j in desk.tasks.jobs.values():
             if j['kind']=='cleaner-'+mode and j['status'] in ('queued','running'):return {'id':j['id']}
-        queued=desk.tasks.submit('cleaner-'+mode,lambda job:scan(desk,job,mode))
+        queued=desk.tasks.submit('cleaner-'+mode,lambda job:scan(desk,job,mode,drive_filter=drive or ''))
         # Keep one result per tab; repeated whole-drive scans must not accumulate RAM.
         for key,j in list(desk.tasks.jobs.items()):
             if j['kind']=='cleaner-'+mode and j['status'] not in ('queued','running'):del desk.tasks.jobs[key]
@@ -111,9 +116,13 @@ def result(desk,key,threshold=100,offset=0,sort='size',q=''):
     tz_name=desk.get_setting('timezone','Asia/Kolkata') if hasattr(desk,'get_setting') else 'UTC'
     entries=[];pending=[]
     for row in rows[offset:offset+60]:
-        item=dict(row);p=desk.root/row['path'];suffix=p.suffix.lower()
+        item=dict(row)
+        drive_id=item.get('drive') or 'primary'
+        drive_root=desk.resolve_drive(drive_id).root if hasattr(desk,'resolve_drive') else desk.root
+        p=drive_root/row['path'];suffix=p.suffix.lower()
+        item.setdefault('drive',drive_id)
         item.setdefault('name',p.name)
-        parent=p.parent.relative_to(desk.root).as_posix()
+        parent=p.parent.relative_to(drive_root).as_posix()
         item.setdefault('folder','' if parent=='.' else parent)
         created=item.get('created',item.get('mtime',0))
         item.setdefault('created',created)
@@ -150,20 +159,26 @@ def remove(desk,data,task=None):
         rows=job['result']['entries'];selected=data.get('paths')
         if data.get('confirm') is not True or not isinstance(selected,list) or not 1<=len(selected)<=100 or len(set(selected))!=len(selected):raise ValueError('Confirm deleting 1–100 selected files')
         lookup={r['path']:r for r in rows if not r.get('deleted')}
-        if any(p not in lookup for p in selected):raise ValueError('Selection changed; refresh the scan')
+        # Support optional 'drive::path' keys cleanly alongside plain path strings.
+        by_key={(r.get('drive','primary')+'::'+r['path']):r for r in rows if not r.get('deleted')}
+        def resolve_row(token):
+            return by_key[token] if token in by_key else lookup[token]
+        if any(token not in by_key and token not in lookup for token in selected):raise ValueError('Selection changed; refresh the scan')
+        chosen_rows=[resolve_row(token) for token in selected]
+        chosen_set={(r.get('drive','primary'),r['path']) for r in chosen_rows}
         if job['result']['mode']=='duplicates':
             from storage_tools import identical
             # Keep a currently unchanged, byte-identical copy for every selected file.
-            for name in selected:
-                row=lookup[name]
-                keep=next((r for r in lookup.values() if r.get('group')==row['group'] and r['path'] not in selected),None)
+            for row in chosen_rows:
+                name=row['path'];drive_id=row.get('drive','primary')
+                keep=next((r for r in rows if not r.get('deleted') and r.get('group')==row['group'] and (r.get('drive','primary'),r['path']) not in chosen_set),None)
                 if not keep:raise ValueError('Keep at least one copy in each duplicate group')
-                a=desk.destination(name,reserve=False);b=desk.destination(keep['path'],reserve=False)
+                a=desk.destination(name,reserve=False,drive=drive_id);b=desk.destination(keep['path'],reserve=False,drive=keep.get('drive','primary'))
                 if task:task['detail']='Verifying '+name;desk.tasks.check(task)
                 if stamp(a)!=row['stamp'] or stamp(b)!=keep['stamp'] or not identical(a,b,lambda:desk.tasks.check(task) if task else None) or stamp(b)!=keep['stamp']:raise ValueError('Duplicate files changed; scan again')
-        if task:desk.tasks.check(task);task['detail']=f'Deleting {len(selected)} selected files'
-        answer=delete_batch(desk,{'confirm':True,'files':[{'path':n,'stamp':lookup[n]['stamp']} for n in selected]},task)
-        for n in selected:lookup[n]['deleted']=True
+        if task:desk.tasks.check(task);task['detail']=f'Deleting {len(chosen_rows)} selected files'
+        answer=delete_batch(desk,{'confirm':True,'files':[{'drive':r.get('drive','primary'),'path':r['path'],'stamp':r['stamp']} for r in chosen_rows]},task)
+        for r in chosen_rows:r['deleted']=True
         return answer
 
 

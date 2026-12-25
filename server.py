@@ -179,8 +179,11 @@ class Desk:
         self.config = config
         self.state = Path(config['state']).resolve()
         self.state.mkdir(parents=True, exist_ok=True, mode=0o700)
-        self.mount = Path(config['mount']).resolve()
-        self.root = self.mount / 'Zedair'
+        import storage_drives
+        self.drives_list = storage_drives.normalize_drives(config)
+        self.drives_map = {d.id: d for d in self.drives_list}
+        self.mount = self.drives_list[0].mount
+        self.root = self.drives_list[0].root
         self.lock = threading.RLock()
         self.queue_resource_notice=''
         self.db = sqlite3.connect(self.state / 'desk.sqlite3', check_same_thread=False)
@@ -216,6 +219,8 @@ class Desk:
         self.db.execute('CREATE TABLE IF NOT EXISTS file_dates(folder TEXT,name TEXT,size INTEGER,mtime_ns INTEGER,downloaded REAL,PRIMARY KEY(folder,name))')
         import reels as reels_mod
         reels_mod.ensure_schema(self.db)
+        import storage_drives
+        storage_drives.ensure_schema(self.db)
         if not self.db.execute("SELECT 1 FROM settings WHERE key='instagram_download_fix_v131'").fetchone():
             # v1.3's print-only profile command produced false counts and could leave
             # an empty job stuck in publication. Do not touch direct URLs or files.
@@ -308,12 +313,30 @@ class Desk:
     def platform_settings(self):
         return platforms.preferences(self.get_setting('platforms', {}))
 
-    def staging(self, jid):
+    def resolve_drive(self, drive_id=None):
+        import storage_drives
+        return storage_drives.resolve_drive(self, drive_id)
+
+    def find_drive_for_path(self, path):
+        import storage_drives
+        return storage_drives.find_drive_for_path(self, path)
+
+    def ready_roots(self, drive_filter=''):
+        import storage_drives
+        summary = storage_drives.all_status(self, reserve=False)
+        return [
+            (d['id'], d['label'], Path(d['root']))
+            for d in summary['drives']
+            if d['ready'] and (not drive_filter or d['id'] == drive_filter)
+        ]
+
+    def staging(self, jid, drive=None):
         if not re.fullmatch('[a-f0-9]{12}', jid):
             raise APIError('Invalid job identifier')
-        if not self.storage()['ready']:
-            raise APIError(self.storage()['reason'])
-        base = self.root / '.incomplete'
+        spec = self.resolve_drive(drive)
+        if not self.storage(drive=spec.id)['writable']:
+            raise APIError(self.storage(drive=spec.id)['reason'])
+        base = spec.root / '.incomplete'
         path = base / jid
         if base.is_symlink() or path.is_symlink():
             raise APIError('Partial download folder must not be a symbolic link')
@@ -322,44 +345,27 @@ class Desk:
 
     def delete_file(self, data):
         from storage_tools import delete_batch
-        return delete_batch(self,{'confirm':data.get('confirm'),'files':[{'path':data.get('path',''),'stamp':data.get('stamp')}]})
+        return delete_batch(self,{'confirm':data.get('confirm'),'drive':data.get('drive',''),'files':[{'drive':data.get('drive',''),'path':data.get('path',''),'stamp':data.get('stamp')}]})
 
-    def storage(self, reserve=True):
-        status = {'ready': False, 'root': str(self.root), 'mount': str(self.mount), 'free': 0, 'total': 0, 'reason': ''}
-        try:
-            if self.config.get('require_mount', True):
-                if not os.path.ismount(self.mount):
-                    raise APIError('External Storage is not mounted. Downloads are waiting safely.')
-                uuid = self.config.get('ssd_uuid')
-                if not uuid:
-                    raise APIError('External Storage identity is not configured')
-                device = Path('/dev/disk/by-uuid') / uuid
-                if not device.exists() or device.stat().st_rdev != self.mount.stat().st_dev:
-                    raise APIError('The mounted drive does not match your configured External Storage')
-            if not self.root.is_dir() or self.root.is_symlink():
-                raise APIError('The External Storage media folder is missing or is a symbolic link')
-            disk = shutil.disk_usage(self.root)
-            status.update(free=disk.free, total=disk.total)
-            if reserve and disk.free < self.get_setting('reserve_gib', 5) * 1024**3:
-                raise APIError('External Storage free space is below the configured reserve')
-            if not os.access(self.root, os.W_OK):
-                raise APIError('External Storage folder is not writable by the service user')
-            status['ready'] = True
-        except (OSError, APIError) as exc:
-            status['reason'] = str(exc)
-        return status
+    def storage(self, reserve=True, drive=None):
+        import storage_drives
+        if drive is not None and drive != '':
+            return storage_drives.drive_status(self, drive_id=drive, reserve=reserve)
+        return storage_drives.aggregate_storage_summary(self, reserve=reserve)
 
-    def destination(self, relative='', create=False, check=True, reserve=True):
+    def destination(self, relative='', create=False, check=True, reserve=True, drive=None):
+        spec = self.resolve_drive(drive)
         if check:
-            status = self.storage(reserve=reserve)
-            if not status['ready']:
-                raise APIError(status['reason'], 409)
+            status = self.storage(reserve=reserve, drive=spec.id)
+            ok = status.get('writable', status['ready']) if reserve else status['ready']
+            if not ok:
+                raise APIError(status['reason'] or 'External Storage is unavailable', 409)
         relative = safe_relative(relative)
-        path = self.root / relative
+        path = spec.root / relative
         resolved = path.resolve()
-        if not resolved.is_relative_to(self.root.resolve()):
+        if not resolved.is_relative_to(spec.root.resolve()):
             raise APIError('Folder is outside External Storage', 403)
-        current = self.root
+        current = spec.root
         for part in relative.split('/') if relative else []:
             current /= part
             if current.is_symlink():
@@ -419,6 +425,11 @@ class Desk:
         if cookie not in (*COOKIE_SLOTS, 'auto', 'none'):
             raise APIError('Unknown cookie profile')
         folder = safe_relative(data.get('folder', ''))
+        req_drive = str(data.get('drive') or '').strip()
+        if req_drive in ('', 'auto'):
+            req_drive = ''
+        else:
+            req_drive = self.resolve_drive(req_drive).id
         name = safe_relative(data.get('name', ''))
         custom = safe_relative(data.get('filename', '').strip())
         if '/' in custom or len(custom.encode())>110:raise APIError('Use a filename of at most 110 bytes, without folders')
@@ -460,7 +471,7 @@ class Desk:
                      int(bool(data.get('playlist') or (quality=='platform' and prefs.get('playlist')))), int(bool(data.get('subtitles') or (quality=='platform' and prefs.get('subtitles')))), cookie, 'queued', now(), now(), self.next_position()))
                 self.db.execute('UPDATE jobs SET queue_lane=? WHERE id=?',(kind if kind in ('instagram','threads') else 'base',jid))
                 selected_container=prefs.get('container','auto') if container=='platform' else container
-                self.db.execute('UPDATE jobs SET container=?,filename=?,browser_fallback=? WHERE id=?',(selected_container,custom,int(data.get('browser_fallback',True) is True),jid))
+                self.db.execute('UPDATE jobs SET container=?,filename=?,browser_fallback=?,drive=? WHERE id=?',(selected_container,custom,int(data.get('browser_fallback',True) is True),req_drive,jid))
                 if remote:self.db.execute('UPDATE jobs SET remote=?,remote_path=? WHERE id=?',(remote,remote_path,jid))
                 result.append(jid)
             self.db.commit()
@@ -482,6 +493,8 @@ class Desk:
         if not platforms.cookie_status(self.state,platform)['usable']:raise APIError('Add a usable '+platform+' session in Settings → Platforms first')
         if platform=='facebook' and not profiles.browser_ready():raise APIError('Install the optional collector on the host: sudo bash /opt/zedair/install-facebook.sh')
         folder=safe_relative(data.get('folder',''))
+        req_drive=str(data.get('drive') or '').strip()
+        req_drive='' if req_drive in ('','auto') else self.resolve_drive(req_drive).id
         subdir='' if folder else safe_relative(('Instagram' if platform=='instagram' else 'Facebook')+'/'+username)
         with self.lock:
             if self.db.execute("SELECT id FROM jobs WHERE url=? AND profile_mode=? AND images_only=? AND remove_requested=0 AND status IN ('queued','running','retry','paused','blocked')",(url,mode,int(images_only))).fetchone():
@@ -490,7 +503,7 @@ class Desk:
             jid=secrets.token_hex(6)
             self.db.execute("""INSERT INTO jobs(id,url,kind,folder,name,subdir,quality,playlist,subtitles,cookie_profile,status,created,updated,position,layout,profile_mode,profile_username,scroll_limit)
                 VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,2,?,?,?)""",(jid,url,engine_for(url),folder,platform.title()+' / '+username,subdir,'best',0,0,platform,'queued',now(),now(),self.next_position(),mode,username,limit))
-            self.db.execute('UPDATE jobs SET images_only=?,queue_lane=? WHERE id=?',(int(images_only),'instagram' if platform=='instagram' else 'base',jid))
+            self.db.execute('UPDATE jobs SET images_only=?,queue_lane=?,drive=? WHERE id=?',(int(images_only),'instagram' if platform=='instagram' else 'base',req_drive,jid))
             self.db.commit()
         return {'id':jid,'destination':'/'.join(x for x in ('External Storage',folder,subdir) if x)}
 
@@ -503,9 +516,10 @@ class Desk:
         path = self.state / ('cookies-' + slot + '.txt')
         return path if path.exists() else None
 
-    def clean_metadata(self, stage):
+    def clean_metadata(self, stage, drive=None):
         try:
-            if not self.storage(reserve=False)['ready'] or stage.is_symlink():
+            d_id = self.find_drive_for_path(stage).id if (not drive and self.find_drive_for_path(stage)) else drive
+            if not self.storage(reserve=False, drive=d_id)['ready'] or stage.is_symlink():
                 return
             for item in stage.glob('*.json'):
                 if item.is_file() and not item.is_symlink() and not item.name.startswith('.'):
@@ -694,7 +708,7 @@ class Desk:
         # job's partial workspace is discarded; published SSD files stay intact.
         with self.file_lock:
             if not job.get('remote'):
-                stage=self.staging(job['id'])
+                stage=self.staging(job['id'],drive=job.get('resolved_drive') or job.get('drive') or None)
                 shutil.rmtree(stage);stage.mkdir(mode=0o700)
             with self.lock:
                 self.db.execute('DELETE FROM published WHERE job=?',(job['id'],))
@@ -726,13 +740,34 @@ class Desk:
                 self.live[jid]={}
                 remote_run(self,job)
                 return
+            import storage_drives
+            target_drive_id=job.get('resolved_drive') or ''
+            if job.get('phase')=='publish' and target_drive_id:
+                if not self.storage(reserve=False,drive=target_drive_id)['ready']:
+                    raise APIError(self.storage(reserve=False,drive=target_drive_id)['reason'])
+            else:
+                if target_drive_id and self.storage(reserve=True,drive=target_drive_id)['writable']:
+                    pass
+                else:
+                    picked=storage_drives.select_write_drive(self,preferred_id=job.get('drive'))
+                    new_drive_id=picked['drive'].id
+                    if target_drive_id and new_drive_id!=target_drive_id:
+                        self.update_job(jid,resolved_drive=new_drive_id,restart_pending=1)
+                        self.prepare_fresh_retry(self.job(jid))
+                    elif new_drive_id!=target_drive_id:
+                        self.update_job(jid,resolved_drive=new_drive_id)
+                    if picked['failover']:
+                        import activities
+                        activities.record(self,'drive failover',f"{picked['from_reason']} → {picked['status']['label']}",job=jid,category='storage')
+                    target_drive_id=new_drive_id
+                    job=self.job(jid)
             relative = '/'.join(p for p in (job['folder'], job['subdir']) if p)
-            output = self.destination(relative, create=True)
-            dest = self.staging(jid) if job['layout']==2 else output
+            output = self.destination(relative, create=True, drive=target_drive_id)
+            dest = self.staging(jid, drive=target_drive_id) if job['layout']==2 else output
             if job['phase']=='publish' and job['layout']==2:
                 publish(self, job, dest, output)
                 self.update_job(jid,status='done',progress=100,detail='Saved to '+relative)
-                self.clean_metadata(dest)
+                self.clean_metadata(dest, drive=target_drive_id)
                 return
             key = platforms.platform_for(job['url'])
             prefs = self.platform_settings()[key]
@@ -801,9 +836,17 @@ class Desk:
                     return
                 if activity.stalled(self.live.get(jid,{}).get('activity',started)):
                     self.stop_process(jid);raise APIError('No engine output, nested file changes, or worker CPU/I/O activity for 15 minutes (confirmed twice); process stopped and partial files kept')
-                disk = self.storage()
-                if self.get_setting('hold', False) or not disk['ready']:
+                disk = self.storage(reserve=True, drive=target_drive_id)
+                if self.get_setting('hold', False) or not disk['writable']:
                     self.stop_process(jid)
+                    if not self.get_setting('hold', False) and storage_drives.failover_enabled(self) and job.get('phase','download')=='download':
+                        try:
+                            alt=storage_drives.select_write_drive(self,preferred_id=job.get('drive'))
+                            if alt['drive'].id!=target_drive_id:
+                                self.update_job(jid,status='retry',next_try=now()+2,resolved_drive=alt['drive'].id,restart_pending=1,detail=f"{disk['reason']} — switching to {alt['status']['label']}")
+                                return
+                        except APIError:
+                            pass
                     self.update_job(jid, status='blocked', detail='Queue held' if self.get_setting('hold', False) else disk['reason'])
                     return
             reader.join(timeout=3)
@@ -823,7 +866,7 @@ class Desk:
                 owner=live.get('owner') or job.get('profile_username')
                 if owner:
                     relative='Instagram/'+safe_relative(owner)
-                    output=self.destination(relative,create=True)
+                    output=self.destination(relative,create=True,drive=target_drive_id)
                     self.update_job(jid,subdir=relative,profile_username=owner);job={**job,'subdir':relative}
                 elif process.returncode==0:
                     raise APIError('Instagram did not identify the story owner; media kept in staging. Choose a custom folder to retry.')
@@ -839,7 +882,7 @@ class Desk:
                 self.update_job(jid, status='done', progress=100, detail=('Available profile feed finished; saved to ' if job.get('profile_mode') else 'Saved to ') + relative,
                     name=live.get('name', job['name']), last_error=live.get('log', '')[-8000:])
                 if job['layout']==2:
-                    self.clean_metadata(dest)
+                    self.clean_metadata(dest, drive=target_drive_id)
             else:
                 if job.get('profile_mode') and job['layout']==2:
                     # Keep the original authentication/rate-limit error if nothing was downloaded.
@@ -897,7 +940,8 @@ class Desk:
                 if saved and saved[0]['status']=='done':
                     from storage_tools import queue_thumbnails
                     done_job=self.job(jid)
-                    paths=[self.root/done_job['folder']/done_job['subdir']/r['target'] for r in self.rows('SELECT target FROM published WHERE job=? AND complete=1',(jid,))]
+                    d_root=self.resolve_drive(done_job.get('resolved_drive') or done_job.get('drive') or None).root
+                    paths=[d_root/done_job['folder']/done_job['subdir']/r['target'] for r in self.rows('SELECT target FROM published WHERE job=? AND complete=1',(jid,))]
                     queue_thumbnails(self,paths,embed=True)
             (self.state / ('video-' + jid + '.json')).unlink(missing_ok=True)
             (self.state / ('instagram-' + jid + '.json')).unlink(missing_ok=True)
@@ -932,11 +976,27 @@ class Desk:
                 if available[lane]<=0:continue
                 if row['id'] in self.workers:continue
                 if not row.get('remote'):
-                    storage=self.storage()
-                    if not storage['ready']:
-                        if row['status']!='blocked' or row.get('detail')!=storage['reason']:
-                            self.update_job(row['id'],status='blocked',detail=storage['reason'])
-                        continue
+                    import storage_drives
+                    if row.get('phase')=='publish' and row.get('resolved_drive'):
+                        storage=self.storage(reserve=False,drive=row['resolved_drive'])
+                        if not storage['ready']:
+                            if row['status']!='blocked' or row.get('detail')!=storage['reason']:
+                                self.update_job(row['id'],status='blocked',detail=storage['reason'])
+                            continue
+                    else:
+                        try:
+                            storage_drives.select_write_drive(self,preferred_id=row.get('resolved_drive') or row.get('drive'))
+                        except APIError as exc:
+                            try:
+                                if row.get('resolved_drive') and storage_drives.failover_enabled(self):
+                                    storage_drives.select_write_drive(self,preferred_id=row.get('drive'))
+                                else:
+                                    raise exc
+                            except APIError as exc2:
+                                msg=str(exc2)
+                                if row['status']!='blocked' or row.get('detail')!=msg:
+                                    self.update_job(row['id'],status='blocked',detail=msg)
+                                continue
                 key=platforms.platform_for(row['url'])
                 running=[self.job(jid) for jid in self.workers]
                 if key in ('instagram','threads') and not instagram_policy.eligible(self,row,key):
@@ -972,7 +1032,7 @@ class Desk:
 
     def owned_torrent(self, torrent):
         try:
-            return Path(torrent['downloadDir']).resolve().is_relative_to(self.root.resolve())
+            return self.find_drive_for_path(Path(torrent['downloadDir'])) is not None
         except (KeyError, OSError):
             return False
 
@@ -1017,17 +1077,23 @@ class Desk:
                     with self.lock:
                         self.torrents = items
                         self.torrent_error = ''
-                    active = [t['hashString'] for t in items if t['status'] != 0]
                     blocked = self.get_setting('blocked_torrents', [])
-                    if self.get_setting('hold', False) or not self.storage()['ready']:
-                        if active:
-                            self.set_setting('blocked_torrents', list(set(blocked + active)))
-                            self.rpc.call('torrent-stop', {'ids': active})
-                    elif blocked:
-                        ids = [t['hashString'] for t in items if t['hashString'] in blocked]
-                        if ids:
-                            self.rpc.call('torrent-start', {'ids': ids})
-                        self.set_setting('blocked_torrents', [])
+                    held = bool(self.get_setting('hold', False))
+                    def torrent_writable(t):
+                        if held:return False
+                        spec=self.find_drive_for_path(Path(t.get('downloadDir','')))
+                        return bool(spec and self.storage(reserve=True,drive=spec.id)['writable'])
+                    need_block = [t['hashString'] for t in items if t['status'] != 0 and not torrent_writable(t)]
+                    if need_block:
+                        self.set_setting('blocked_torrents', list(set(blocked + need_block)))
+                        self.rpc.call('torrent-stop', {'ids': need_block})
+                    if blocked and not held:
+                        can_start = [t['hashString'] for t in items if t['hashString'] in blocked and torrent_writable(t)]
+                        if can_start:
+                            self.rpc.call('torrent-start', {'ids': can_start})
+                        remaining = [h for h in blocked if h not in can_start]
+                        if remaining != blocked:
+                            self.set_setting('blocked_torrents', remaining)
             except Exception as exc:
                 self.torrent_error = str(exc)
                 configured = False
@@ -1062,15 +1128,16 @@ class Desk:
         return live
 
     def snapshot(self):
+        import storage_drives
         jobs = self.rows("SELECT * FROM jobs WHERE remove_requested=0 ORDER BY CASE WHEN status='running' THEN 0 WHEN status IN ('queued','retry','blocked','paused') THEN 1 ELSE 2 END, CASE WHEN status IN ('queued','retry','blocked','paused') THEN position ELSE -created END LIMIT 10000")
         for job in jobs:
             job.update(self.live_progress(job['id']))
             job.pop('last_error', None)
-        return {'threads_policy':{'next_start':self.get_setting('threads_next_start',0),'review':self.get_setting('threads_review_required',False),'cooldown_until':self.get_setting('threads_cooldown_until',0)},'instagram_policy':{'review':self.get_setting('instagram_review_required',False),'cooldown_until':self.get_setting('instagram_cooldown_until',0),'next_start':self.get_setting('instagram_next_start',0)},'queue_resource_notice':self.queue_resource_notice,'storage': self.storage(), 'jobs': jobs, 'torrents': self.torrents,
+        return {'threads_policy':{'next_start':self.get_setting('threads_next_start',0),'review':self.get_setting('threads_review_required',False),'cooldown_until':self.get_setting('threads_cooldown_until',0)},'instagram_policy':{'review':self.get_setting('instagram_review_required',False),'cooldown_until':self.get_setting('instagram_cooldown_until',0),'next_start':self.get_setting('instagram_next_start',0)},'queue_resource_notice':self.queue_resource_notice,'storage': self.storage(), 'drives': storage_drives.all_status(self), 'jobs': jobs, 'torrents': self.torrents,
                 'torrent_error': self.torrent_error, 'telegram_result':self.get_setting('telegram_last_result',{}), 'settings_schema':engine_settings.schema(), 'settings': {**self.settings(),'instagram_rapidapi_saved_keys':['••••'+k[-4:] if len(k)>4 else '••••' for k in self.get_setting('instagram_rapidapi_keys','').split()],'instagram_rapidapi_keys':'','instagram_rapidapi_key_count':len(self.get_setting('instagram_rapidapi_keys','').split()),'telegram_bot_token':'','telegram_token_set':bool(self.get_setting('telegram_bot_token',''))}, 'speedtest': self.speedtest.snapshot(),
                 'cookies': {s: (self.state / ('cookies-' + s + '.txt')).exists() for s in COOKIE_SLOTS},
                 'platforms': self.platform_settings(), 'cookie_status': {s: platforms.cookie_status(self.state,s) for s in COOKIE_SLOTS},
-                'engine_versions':self.engine_versions,'uptime': int(now()-self.started), 'version': '3.1.0', 'about': {'name': 'ZDL', 'version': '3.1.0', 'semver': {'major': 3, 'minor': 1, 'patch': 0}, 'python': f'{sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}', 'app_dir': str(HERE), 'state_dir': str(self.state), 'storage_root': str(self.root)}, 'tools': {'facebook_browser': profiles.browser_ready(), 'local_url': 'http://zed.local', 'local_enabled': Path('/etc/zedair/local-address-enabled').exists()}, 'session_days': DAYS}
+                'engine_versions':self.engine_versions,'uptime': int(now()-self.started), 'version': '3.2.0', 'about': {'name': 'ZDL', 'version': '3.2.0', 'semver': {'major': 3, 'minor': 2, 'patch': 0}, 'python': f'{sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}', 'app_dir': str(HERE), 'state_dir': str(self.state), 'storage_root': str(self.root)}, 'tools': {'facebook_browser': profiles.browser_ready(), 'local_url': 'http://zed.local', 'local_enabled': Path('/etc/zedair/local-address-enabled').exists()}, 'session_days': DAYS}
 
     def add_stories(self,data):
         from instagram_story import target
@@ -1156,7 +1223,8 @@ class Desk:
     def queue_notice(self,job,error):
         settings=self.settings()
         if not settings.get('telegram_errors') and not settings.get('telegram_snapshots'):return
-        photo=None;path=self.root/'.incomplete'/job['id']/'.browser-error.jpg'
+        d_root=self.resolve_drive(job.get('resolved_drive') or job.get('drive') or None).root
+        photo=None;path=d_root/'.incomplete'/job['id']/'.browser-error.jpg'
         if settings.get('telegram_snapshots') and path.is_file() and not path.is_symlink():
             if path.stat().st_size<=1024*1024:photo=path.read_bytes()
             path.unlink(missing_ok=True)
@@ -1171,8 +1239,11 @@ class Desk:
         monitor=Monitor()
         while not self.stop.is_set():
             try:
+                import storage_drives
                 settings=self.settings()
-                snapshot=self.systemstats.snapshot(self.root if self.storage(reserve=False)['ready'] else None)
+                summary=storage_drives.all_status(self,reserve=False)
+                storage=self.storage(reserve=False)
+                snapshot=self.systemstats.snapshot(self.root if storage['ready'] else None, drives=summary['drives'])
                 for message in monitor.sample(snapshot,settings,time.monotonic()):
                     try:self.critical_notices.put_nowait((message,None))
                     except queue.Full:pass
@@ -1406,9 +1477,10 @@ class Handler(BaseHTTPRequestHandler):
             self.reply({k:d.get_setting(k+'_schedule',{}) for k in ('backup','reboot')})
         elif p.path == '/api/folder-suggestions':
             prefix=query.get('prefix',[''])[0]
+            drive_req=query.get('drive',[''])[0]
             if len(prefix)>220:raise APIError('Folder path too long')
             parent,_,leaf=prefix.rpartition('/')
-            root=d.destination(parent,reserve=False)
+            root=d.destination(parent,reserve=False,drive=drive_req)
             paths=[]
             with os.scandir(root) as entries:
                 for entry in entries:
@@ -1416,18 +1488,23 @@ class Handler(BaseHTTPRequestHandler):
                         paths.append('/'.join(p for p in (parent,entry.name) if p))
                         if len(paths)>=50:break
             self.reply({'paths':sorted(paths,key=str.casefold)});return
+        elif p.path == '/api/drives':
+            import storage_drives
+            self.reply({**storage_drives.all_status(d), 'detected': storage_drives.discover_block_devices(d)})
         elif p.path == '/api/system/control':
             try:self.reply(json.loads(Path('/var/lib/zedair-updates/system.json').read_text()))
             except (OSError,ValueError):self.reply({})
         elif p.path == '/api/thumbnails':
             from storage_tools import VIDEO,thumbnail_status,queue_thumbnails,stamp
             names=query.get('name',[])
+            drive_req=query.get('drive',[''])[0]
+            spec=d.resolve_drive(drive_req)
             if len(names)>100:raise APIError('Request at most 100 previews')
-            folder=d.destination(query.get('path',[''])[0],reserve=False)
+            folder=d.destination(query.get('path',[''])[0],reserve=False,drive=spec.id)
             pending=[];entries=[]
             for name in names:
                 if '/' in name or '\\' in name or not name:raise APIError('Use filenames inside the current folder')
-                target=d.destination(str((folder/name).relative_to(d.root)),reserve=False)
+                target=d.destination(str((folder/name).relative_to(spec.root)),reserve=False,drive=spec.id)
                 if target.suffix.lower() not in VIDEO or not target.is_file():continue
                 state=thumbnail_status(d,target)
                 entries.append({'name':name,'thumbnail':state=='ready','thumbnail_state':state,'thumbnail_version':stamp(target)})
@@ -1436,13 +1513,15 @@ class Handler(BaseHTTPRequestHandler):
             self.reply({'entries':entries})
         elif p.path == '/api/thumbnail':
             from storage_tools import thumbnail_path,IMAGE
-            target=d.destination(query.get('path',[''])[0],reserve=False)
+            drive_req=query.get('drive',[''])[0]
+            spec=d.resolve_drive(drive_req)
+            target=d.destination(query.get('path',[''])[0],reserve=False,drive=spec.id)
             if target.is_dir():
-                key=target.relative_to(d.root).as_posix();cover=d.rows('SELECT name FROM covers WHERE folder=?',(key,))
+                key=target.relative_to(spec.root).as_posix();cover=d.rows('SELECT name FROM covers WHERE drive=? AND folder=?',(spec.id,key))
                 if not cover:raise APIError('No folder cover',404)
                 name=cover[0]['name']
                 if '/' in name or '\\' in name:raise APIError('Invalid cover',404)
-                target=d.destination(str((target/name).relative_to(d.root)),reserve=False)
+                target=d.destination(str((target/name).relative_to(spec.root)),reserve=False,drive=spec.id)
                 file=target if target.suffix.lower() in IMAGE else None
             else:file=thumbnail_path(d,target)
             if not file or file.is_symlink() or not file.is_file():raise APIError('Thumbnail pending',404)
@@ -1461,8 +1540,10 @@ class Handler(BaseHTTPRequestHandler):
             self.send_response(200);self.headers_common();self.send_header('Content-Type',mime);self.send_header('Content-Length',str(len(raw)));self.end_headers()
             if self.command!='HEAD':self.wfile.write(raw)
         elif p.path == '/api/system':
+            import storage_drives
+            summary=storage_drives.all_status(d,reserve=False)
             storage=d.storage(reserve=False)
-            self.reply(d.systemstats.snapshot(d.root if storage['ready'] else None))
+            self.reply(d.systemstats.snapshot(d.root if storage['ready'] else None, drives=summary['drives']))
         elif p.path == '/api/progress':
             jobs=d.rows("SELECT id,status,name,progress,items,engine FROM jobs WHERE status='running' AND remove_requested=0")
             for job in jobs:
@@ -1470,10 +1551,12 @@ class Handler(BaseHTTPRequestHandler):
             self.reply({'jobs':jobs})
         elif p.path == '/api/folders':
             relative = query.get('path', [''])[0]
+            drive_req = query.get('drive', [''])[0]
+            spec = d.resolve_drive(drive_req)
             from fileops import finish_folder_rename
             if (d.state/'folder-rename.json').exists():
                 with d.file_lock:finish_folder_rename(d)
-            path = d.destination(relative, reserve=False)
+            path = d.destination(relative, reserve=False, drive=spec.id)
             if not path.is_dir():
                 raise APIError('Folder not found', 404)
             try:
@@ -1488,8 +1571,12 @@ class Handler(BaseHTTPRequestHandler):
             if sort=='size':
                 from cleaner import directory_sizes
                 folder_sizes,sizes_pending,sizes_error=directory_sizes(d,path)
-            dates={r['name']:r for r in d.rows('SELECT name,size,mtime_ns,downloaded FROM file_dates WHERE folder=?',(relative,))}
-            reserved = {d.root/r['folder']/r['subdir']/r['target'] for r in d.rows('SELECT p.target,j.folder,j.subdir FROM published p JOIN jobs j ON p.job=j.id WHERE p.complete=0')}
+            dates={r['name']:r for r in d.rows('SELECT name,size,mtime_ns,downloaded FROM file_dates WHERE drive=? AND folder=?',(spec.id,relative))}
+            reserved = set()
+            for r in d.rows('SELECT p.target,j.folder,j.subdir,j.drive,j.resolved_drive FROM published p JOIN jobs j ON p.job=j.id WHERE p.complete=0'):
+                jdrive = r.get('resolved_drive') or r.get('drive') or 'primary'
+                if jdrive == spec.id:
+                    reserved.add(spec.root/r['folder']/r['subdir']/r['target'])
             # Sort the complete directory before slicing a page; never sort just 24 items.
             with os.scandir(path) as listing:
                 for child in listing:
@@ -1534,7 +1621,7 @@ class Handler(BaseHTTPRequestHandler):
                         if state=='pending':pending.append(target)
                 except FileNotFoundError:pass
             if pending:queue_thumbnails(d,pending)
-            self.reply({'path':relative,'entries':entries,'limit':limit,'offset':offset,'total':total,'more':offset+len(entries)<total,'sort':sort,'order':order,'sizes_pending':sizes_pending,'sizes_error':sizes_error})
+            self.reply({'drive':spec.id,'path':relative,'entries':entries,'limit':limit,'offset':offset,'total':total,'more':offset+len(entries)<total,'sort':sort,'order':order,'sizes_pending':sizes_pending,'sizes_error':sizes_error})
         elif p.path == '/api/speedtest/history.csv':
             raw=history_csv(d.speedtest.history(),d.get_setting('timezone','Asia/Kolkata'))
             self.send_response(200);self.headers_common()
@@ -1543,7 +1630,8 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header('Content-Length',str(len(raw)));self.end_headers()
             if self.command!='HEAD':self.wfile.write(raw)
         elif p.path in ('/api/file','/api/preview'):
-            file = d.destination(query.get('path', [''])[0], reserve=False)
+            drive_req = query.get('drive', [''])[0]
+            file = d.destination(query.get('path', [''])[0], reserve=False, drive=drive_req)
             if not file.is_file():
                 raise APIError('File not found', 404)
             inline=p.path=='/api/preview'
@@ -1592,7 +1680,7 @@ class Handler(BaseHTTPRequestHandler):
             self.reply(inspect_cache(d))
         elif p.path == '/api/cache/preview':
             from maintenance import preview_cache_file
-            raw,mime,fname=preview_cache_file(d,query.get('scope',[''])[0],query.get('path',[''])[0],query.get('stage',[''])[0])
+            raw,mime,fname=preview_cache_file(d,query.get('scope',[''])[0],query.get('path',[''])[0],query.get('stage',[''])[0],query.get('drive',[''])[0])
             self.send_response(200);self.headers_common()
             self.send_header('Content-Type',mime)
             self.send_header('Content-Disposition',"inline; filename*=UTF-8''"+urllib.parse.quote(fname))
@@ -1768,7 +1856,7 @@ class Handler(BaseHTTPRequestHandler):
             d.write('DELETE FROM activity');self.reply({'ok':True});return
         if path == '/api/cleaner/scan':
             import cleaner
-            self.reply(cleaner.start(d,data.get('mode')));return
+            self.reply(cleaner.start(d,data.get('mode'),drive=data.get('drive','')));return
         if path == '/api/cleaner/delete':
             import cleaner
             self.reply(d.tasks.submit('cleaner-delete',lambda job:cleaner.remove(d,data,job)));return
@@ -1830,9 +1918,15 @@ class Handler(BaseHTTPRequestHandler):
             from fileops import delete_folder
             delete_folder(d,data)
         elif path == '/api/folders':
-            d.destination(data.get('path', ''), create=True)
+            d.destination(data.get('path', ''), create=True, drive=data.get('drive', ''))
             self._audit_detail='Created folder: '+(data.get('path','') or 'Root')
             self._audit_category='storage'
+        elif path == '/api/drives/settings':
+            import storage_drives
+            res=storage_drives.save_drive_settings(d,data)
+            self._audit_detail=f"Updated drive settings (default: {res['default_drive']}, failover: {'on' if res['drive_failover'] else 'off'})"
+            self._audit_category='storage'
+            self.reply(res);return
         elif path == '/api/hold':
             held=bool(data.get('hold'))
             d.set_setting('hold', held)

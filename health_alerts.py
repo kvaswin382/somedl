@@ -13,12 +13,19 @@ class Monitor:
             self.active.clear()
             return []
         sustain=settings['alert_sustain_seconds']
+        drives=[d for d in (snapshot.get('drives') or []) if d.get('enabled',True) and d.get('ready')]
+        if len(drives)>1:
+            ssd_gib=max((d.get('available',0)/1024**3) for d in drives)
+            ssd_label='External Storage free space (all ready drives)'
+        else:
+            ssd_gib=(snapshot['ssd']['available']/1024**3) if (snapshot.get('ssd') or {}).get('available') is not None else None
+            ssd_label='External Storage free space'
         conditions=[
             ('cpu','CPU usage',snapshot.get('cpu_percent'),settings['alert_cpu_percent'],'%',sustain,False,'🔥'),
             ('ram','RAM usage',(snapshot.get('memory') or {}).get('percent'),settings['alert_ram_percent'],'%',sustain,False,'🧠'),
             ('disk','System disk usage',(snapshot.get('system_disk') or {}).get('percent'),settings['alert_disk_percent'],'%',sustain,False,'💾'),
             ('temperature','CPU temperature',snapshot.get('temperature_c'),settings['alert_temperature_c'],'°C',0,False,'🌡️'),
-            ('ssd','External Storage free space',(snapshot['ssd']['available']/1024**3) if (snapshot.get('ssd') or {}).get('available') is not None else None,settings['reserve_gib'],'GiB',0,True,'🗄️'),
+            ('ssd',ssd_label,ssd_gib,settings['reserve_gib'],'GiB',0,True,'🗄️'),
         ]
         messages=[]
         for key,label,value,limit,unit,delay,low,icon in conditions:
