@@ -411,15 +411,6 @@ body.dark input[type=checkbox]:checked {
   color: #fff;
   flex: 0 0 auto;
 }
-.hud-title {
-  margin: 0;
-  font-size: 14px;
-  font-weight: 650;
-  color: #fff;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
 .hud-sub {
   font-size: 11.5px;
   color: #c2c6d0;

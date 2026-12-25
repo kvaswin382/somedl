@@ -605,7 +605,6 @@ async function activateSlide(idx) {
   $('#hudCounter').textContent = `${displayPos} / ${poolTotal}`;
   $('#hudFolder').textContent = item.folder || 'External Storage';
   $('#hudKindBadge').textContent = item.ext ? item.ext.toUpperCase() : item.kind.toUpperCase();
-  $('#hudTitle').textContent = item.name;
   $('#hudSub').textContent = `${bytes(item.size)} · ${shortDate(item.created)}`;
   $('#downloadBtn').href = item.download_url;
   $('#downloadBtn').setAttribute('download', item.name);
