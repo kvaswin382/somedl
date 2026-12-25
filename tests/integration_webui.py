@@ -1168,6 +1168,7 @@ with sync_playwright() as pw:
                 # Download & Torrent modals show drive selector when 2+ drives configured
                 for width,height,dev in [(1360,940,'desktop'),(390,844,'mobile')]:
                     md_page.set_viewport_size({'width':width,'height':height})
+                    md_page.locator('[data-page=queue]').click()
                     md_page.locator('[data-open=downloadDialog]').first.click()
                     expect(md_page.locator('#dlDriveWrap')).to_be_visible()
                     expect(md_page.locator('#dlDrive option')).to_have_count(3)
@@ -1194,6 +1195,7 @@ with sync_playwright() as pw:
                     no_overflow(md_page);screenshot(md_page,f'matrix-multidrive-organize-{dev}')
                 md_page.locator('#organizeDrive').select_option('drive-2')
                 md_page.locator('#organizeSubmit').click()
+                expect(md_page.locator('#organizeDialog')).not_to_be_visible()
                 md_page.locator('[data-file-drive=drive-2]').click()
                 expect(md_page.locator('#fileList')).to_contain_text('two-file.png')
                 expect(md_page.locator('#fileList')).to_contain_text('one-move.png')
@@ -1219,6 +1221,13 @@ with sync_playwright() as pw:
                     md_page.set_viewport_size({'width':width,'height':height})
                     md_page.evaluate('()=>scrollTo(0,0)');no_overflow(md_page)
                     screenshot(md_page,f'matrix-multidrive-system-{dev}')
+                # Settings -> Cleaner & Backup multi-drive UI
+                for ctab_name in ('cleaner','backup'):
+                    md_page.locator(f'[data-settings-tab={ctab_name}]').click()
+                    for width,height,dev in [(1360,940,'desktop'),(390,844,'mobile')]:
+                        md_page.set_viewport_size({'width':width,'height':height})
+                        md_page.evaluate('()=>scrollTo(0,0)');no_overflow(md_page)
+                        screenshot(md_page,f'matrix-multidrive-{ctab_name}-{dev}')
             finally:
                 md_page.close();md_site.shutdown();md_site.server_close();md_thread.join();md_desk.close()
             assert not errors,errors
