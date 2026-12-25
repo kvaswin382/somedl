@@ -326,6 +326,7 @@ body.dark .segmented button:not(.selected){color:#cbd0dc}
 .files-shell{padding:14px;display:grid;gap:12px}
 .drive-tabs{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
 .drive-tabs .pill{display:inline-flex;align-items:center;gap:6px}
+.pill.selected .muted,.dark .pill.selected .muted{color:rgba(255,255,255,.84)}
 .drive-policy-grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) auto;gap:10px;align-items:end;padding:12px;background:var(--paper);border:1px solid var(--line);border-radius:7px}
 .drive-card{display:grid;gap:8px;padding:12px;background:var(--paper);border:1px solid var(--line);border-radius:7px;color:var(--ink)}
 .drive-card-head{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
