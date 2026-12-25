@@ -22,7 +22,7 @@ DEFAULT_SETTINGS = {
     'order': 'smart',        # 'smart' | 'recent' | 'random'
     'auto_advance_sec': 0,   # 0 (manual) | 3 | 5 | 8 | 12 | 20
     'video_end': 'loop',     # 'loop' | 'next'
-    'muted': True,
+    'default_muted': True,
     'fit': 'contain',        # 'contain' | 'cover'
     'preload_count': 2,      # 1..3 upcoming slides pre-cached
     'min_size_kb': 0,        # 0 | 20 | 100 | 500
@@ -95,8 +95,8 @@ def checked_settings(raw, current=None):
         raise ValueError('Auto-advance interval must be 0, 3, 5, 8, 12, or 20 seconds')
     if not 1 <= preload <= 3:
         raise ValueError('Preload count must be between 1 and 3')
-    if min_kb not in (0, 20, 100, 500):
-        raise ValueError('Minimum size must be 0, 20, 100, or 500 KB')
+    if min_kb not in (0, 50, 250, 1024):
+        raise ValueError('Minimum size must be 0, 50, 250, or 1024 KiB')
     return {
         'scope': scope,
         'folders': _folder_list(merged.get('folders', [])),
@@ -105,7 +105,7 @@ def checked_settings(raw, current=None):
         'order': order,
         'auto_advance_sec': auto_sec,
         'video_end': video_end,
-        'muted': bool(merged.get('muted', True)),
+        'default_muted': bool(merged.get('default_muted', merged.get('muted', True))),
         'fit': fit,
         'preload_count': preload,
         'min_size_kb': min_kb,
