@@ -80,13 +80,14 @@ class MultiDriveTests(unittest.TestCase):
                 single.close()
 
     def test_default_drive_and_overflow_failover(self):
+        from types import SimpleNamespace
         def fake_usage(path):
             p = Path(path).resolve()
             if p == (self.m1 / 'Zedair').resolve():
                 # 2 GiB free (below default 5 GiB reserve -> full!)
-                return (100 * 1024**3, 98 * 1024**3, 2 * 1024**3)
+                return SimpleNamespace(total=100 * 1024**3, used=98 * 1024**3, free=2 * 1024**3)
             # 200 GiB free
-            return (500 * 1024**3, 300 * 1024**3, 200 * 1024**3)
+            return SimpleNamespace(total=500 * 1024**3, used=300 * 1024**3, free=200 * 1024**3)
 
         with patch('storage_drives.shutil.disk_usage', side_effect=fake_usage):
             # Auto failover enabled -> routes Primary (full) -> drive-2
@@ -157,12 +158,13 @@ class MultiDriveTests(unittest.TestCase):
             return {'torrents': []}
         self.desk.rpc.call = rpc
 
+        from types import SimpleNamespace
         def fake_usage(path):
             p = Path(path).resolve()
             if p == (self.m1 / 'Zedair').resolve():
                 # 12 GiB free: passes reserve_gib (5) alone, but cannot fit 20 GiB torrent!
-                return (100 * 1024**3, 88 * 1024**3, 12 * 1024**3)
-            return (500 * 1024**3, 200 * 1024**3, 300 * 1024**3)
+                return SimpleNamespace(total=100 * 1024**3, used=88 * 1024**3, free=12 * 1024**3)
+            return SimpleNamespace(total=500 * 1024**3, used=200 * 1024**3, free=300 * 1024**3)
 
         with patch('storage_drives.shutil.disk_usage', side_effect=fake_usage):
             res = torrent_add.add(self.desk, {'metainfo': meta, 'folder': 'Torrents', 'paused': True})

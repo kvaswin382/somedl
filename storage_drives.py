@@ -275,12 +275,14 @@ def drive_status(desk, drive_id=None, reserve=True, min_free_bytes=0):
         if not d.root.is_dir():
             raise ValueError(f'{label} media folder is missing')
         disk = shutil.disk_usage(d.root)
-        status.update(free=disk.free, total=disk.total, used=max(0, disk.total - disk.free))
+        d_total = disk.total if hasattr(disk, 'total') else disk[0]
+        d_free = disk.free if hasattr(disk, 'free') else disk[2]
+        status.update(free=d_free, total=d_total, used=max(0, d_total - d_free))
         if not os.access(d.root, os.W_OK):
             raise ValueError(f'{label} folder is not writable by the service user')
         status['ready'] = True
         need = reserve_gib * 1024**3 + max(0, int(min_free_bytes or 0))
-        if disk.free < reserve_gib * 1024**3 or (min_free_bytes > 0 and disk.free < need):
+        if d_free < reserve_gib * 1024**3 or (min_free_bytes > 0 and d_free < need):
             status['full'] = True
             status['reason'] = f'{label} free space is below the configured reserve'
         elif reserve and not enabled:

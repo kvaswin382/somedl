@@ -217,6 +217,7 @@ class Desk:
         self.db.execute('CREATE INDEX IF NOT EXISTS published_pending ON published(complete,job)')
         self.db.execute('CREATE INDEX IF NOT EXISTS jobs_queue ON jobs(status,position)')
         self.db.execute('CREATE TABLE IF NOT EXISTS file_dates(folder TEXT,name TEXT,size INTEGER,mtime_ns INTEGER,downloaded REAL,PRIMARY KEY(folder,name))')
+        self.db.execute('CREATE TABLE IF NOT EXISTS covers(folder TEXT PRIMARY KEY,name TEXT)')
         import reels as reels_mod
         reels_mod.ensure_schema(self.db)
         import storage_drives
@@ -244,7 +245,6 @@ class Desk:
             for day,domain,down,up in legacy:
                 if down>0 or up>0:self.db.execute('INSERT INTO usage_hourly VALUES(?,?,?,?) ON CONFLICT(hour,domain) DO UPDATE SET bytes=bytes+excluded.bytes,uploaded=uploaded+excluded.uploaded',(day+'T12',domain,max(0,down),max(0,up)))
             self.db.execute("INSERT INTO settings VALUES('usage_bucket_reconcile_v227','true')")
-        self.db.execute('CREATE TABLE IF NOT EXISTS covers(folder TEXT PRIMARY KEY,name TEXT)')
         self.db.execute('CREATE TABLE IF NOT EXISTS backups(remote TEXT,path TEXT,created REAL,owner TEXT,PRIMARY KEY(remote,path))')
         self.db.commit()
         import activities
@@ -726,11 +726,12 @@ class Desk:
                 if job['status'] not in ('queued', 'retry', 'blocked'):
                     return
                 self.current=jid
-                self.update_job(jid, status='running', attempts=job['attempts']+1, engine='video', detail='Connecting…')
+                attempt_num = job['attempts'] + 1
+                self.update_job(jid, status='running', attempts=attempt_num, engine='video', detail='Connecting…')
             try:
                 import job_logs
                 job_logs.prune(self.state,self.live.keys())
-                job_logs.append(self.state,jid,'--- Attempt '+str(job['attempts']+1)+' ---')
+                job_logs.append(self.state,jid,'--- Attempt '+str(attempt_num)+' ---')
             except (OSError,ValueError):
                 pass
             validate_url(job['url'])
@@ -892,7 +893,7 @@ class Desk:
         except Exception as exc:
             fresh = self.job(jid)
             if fresh['status']=='running':
-                attempts = max(fresh['attempts'], job['attempts'] + 1)
+                attempts = max(fresh['attempts'], attempt_num)
                 error = ( '\n'.join(self.live.get(jid,{}).get('diagnostic_errors',[]))[:2500]+'\n'+platforms.redact(str(exc), self.state)[-5500:]).strip()
                 try:
                     import job_logs
@@ -976,27 +977,35 @@ class Desk:
                 if available[lane]<=0:continue
                 if row['id'] in self.workers:continue
                 if not row.get('remote'):
-                    import storage_drives
-                    if row.get('phase')=='publish' and row.get('resolved_drive'):
-                        storage=self.storage(reserve=False,drive=row['resolved_drive'])
-                        if not storage['ready']:
-                            if row['status']!='blocked' or row.get('detail')!=storage['reason']:
-                                self.update_job(row['id'],status='blocked',detail=storage['reason'])
+                    if 'storage' in self.__dict__:
+                        storage=self.storage(reserve=True)
+                        if not storage.get('writable',storage.get('ready')):
+                            msg=storage.get('reason') or 'External Storage is unavailable'
+                            if row['status']!='blocked' or row.get('detail')!=msg:
+                                self.update_job(row['id'],status='blocked',detail=msg)
                             continue
                     else:
-                        try:
-                            storage_drives.select_write_drive(self,preferred_id=row.get('resolved_drive') or row.get('drive'))
-                        except APIError as exc:
-                            try:
-                                if row.get('resolved_drive') and storage_drives.failover_enabled(self):
-                                    storage_drives.select_write_drive(self,preferred_id=row.get('drive'))
-                                else:
-                                    raise exc
-                            except APIError as exc2:
-                                msg=str(exc2)
-                                if row['status']!='blocked' or row.get('detail')!=msg:
-                                    self.update_job(row['id'],status='blocked',detail=msg)
+                        import storage_drives
+                        if row.get('phase')=='publish' and row.get('resolved_drive'):
+                            storage=self.storage(reserve=False,drive=row['resolved_drive'])
+                            if not storage['ready']:
+                                if row['status']!='blocked' or row.get('detail')!=storage['reason']:
+                                    self.update_job(row['id'],status='blocked',detail=storage['reason'])
                                 continue
+                        else:
+                            try:
+                                storage_drives.select_write_drive(self,preferred_id=row.get('resolved_drive') or row.get('drive'))
+                            except APIError as exc:
+                                try:
+                                    if row.get('resolved_drive') and storage_drives.failover_enabled(self):
+                                        storage_drives.select_write_drive(self,preferred_id=row.get('drive'))
+                                    else:
+                                        raise exc
+                                except APIError as exc2:
+                                    msg=str(exc2)
+                                    if row['status']!='blocked' or row.get('detail')!=msg:
+                                        self.update_job(row['id'],status='blocked',detail=msg)
+                                    continue
                 key=platforms.platform_for(row['url'])
                 running=[self.job(jid) for jid in self.workers]
                 if key in ('instagram','threads') and not instagram_policy.eligible(self,row,key):
