@@ -7,7 +7,7 @@
 Use the exact backup path printed by the updater:
 
 ```bash
-cd ~/Zedair-Download-Desk
+cd ~/zdl
 sudo ls /var/backups/zedair
 sudo bash upgrade.sh --rollback /var/backups/zedair/REPLACE_WITH_TIMESTAMP
 ```
@@ -143,7 +143,7 @@ This keeps files and configuration. To re-enable: `sudo systemctl enable --now z
 
 | Path | Purpose |
 | --- | --- |
-| Your Git checkout, e.g. `~/Zedair-Download-Desk` | Source you pull from GitHub |
+| Your Git checkout, e.g. `~/zdl` | Source you pull from GitHub |
 | `/opt/zedair` | Installed application, Python environment and Deno |
 | `/opt/zedair/browsers` | Optional playback-detection / Facebook Chromium installation |
 | `/etc/systemd/system/zedair-local.socket` and `.service` | Optional port-80 local address proxy |

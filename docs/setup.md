@@ -14,14 +14,14 @@ Using GitHub:
 sudo apt update
 sudo apt install -y git
 cd ~
-git clone https://github.com/kvaswin382/somedl.git Zedair-Download-Desk
-cd Zedair-Download-Desk
+git clone https://github.com/kvaswin382/somedl.git zdl
+cd zdl
 ```
 
 Or download the ZIP on Windows, then copy it using PowerShell:
 
 ```powershell
-scp "$env:USERPROFILE\Downloads\Zedair-Download-Desk.zip" YOUR_UBUNTU_USERNAME@LAPTOP_IP:~/
+scp "$env:USERPROFILE\Downloads\zdl.zip" YOUR_UBUNTU_USERNAME@LAPTOP_IP:~/
 ```
 
 On Ubuntu:
@@ -30,8 +30,8 @@ On Ubuntu:
 sudo apt update
 sudo apt install -y unzip
 cd ~
-unzip Zedair-Download-Desk.zip
-cd Zedair-Download-Desk
+unzip zdl.zip
+cd zdl
 ```
 
 Find your Ubuntu username with `whoami` and the laptop IP with `hostname -I`. WinSCP/SFTP is also suitable for copying the ZIP. Extract into a clean folder so old files do not get mixed into a new release.

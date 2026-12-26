@@ -13,7 +13,7 @@ if [ -f /etc/zedair/config.json ]; then
 fi
 
 REPO_URL="${ZDL_REPO:-https://github.com/kvaswin382/somedl.git}"
-BRANCH="${ZDL_BRANCH:-v3}"
+BRANCH="${ZDL_BRANCH:-v3.2}"
 WITH_BROWSER=1
 WITH_LOCAL=1
 WITH_SPEEDTEST=0

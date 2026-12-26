@@ -1,23 +1,25 @@
 # ZDL
 
-**v3.0.0** · Self-hosted LAN media downloader, BitTorrent frontend, and External Storage workspace for Ubuntu & Debian.
+**v3.2.0** · Self-hosted LAN media downloader, BitTorrent frontend, standalone Reels gallery, and multi-drive External Storage workspace for Ubuntu & Debian.
 
 ---
 
 ## Features
 
-- **Media & Social Queue** — Separate **Standard**, **Instagram**, and **Threads** execution lanes with concurrency controls, domain cookies, custom yt-dlp extractor plugins, and sandboxed Chromium fallback (carousel + DASH muxing + live progress telemetry).
-- **BitTorrent via Transmission** — Magnet links and multi-file `.torrent` batches with duplicate-copy protection, file selection, tracker management, and memory/peer ceilings.
-- **External Storage Explorer & Cleaner** — Chunked binary uploads, grid/list browser with video/image previews, byte-verified duplicate finder (`DD Mon YY` creation dates + thumbnails), large file scanner, and safe cache/incomplete stage cleanup.
-- **Rclone Cloud & Backups** — Interactive remote wizard, cloud-direct streaming downloads, one-time & scheduled `TAR` / `TAR.GZ` / AES-256 `7z` backups, and LAN HTTP/WebDAV/FTP streaming.
-- **Host Telemetry & Alerts** — Live CPU/RAM/thermal/disk rings, process drawer, Ookla Speedtest benchmark history & CSV export, structured activity log, and severity-routed Telegram alerts.
+- **Media & Social Queue** — Separate **General**, **Instagram**, and **Threads** execution lanes with concurrency controls, domain cookies, custom yt-dlp extractor plugins, and sandboxed Chromium fallback (carousel + DASH muxing + live progress telemetry).
+- **BitTorrent via Transmission** — Magnet links and multi-file `.torrent` batches with duplicate-copy protection, per-drive selection, file selection, tracker management, and memory/peer ceilings.
+- **Multi-Drive External Storage & Overflow Failover** — Mount `/srv/zedair-ssd` plus additional secondary drives (`/srv/zedair-drives/<id>`), choose a default write drive in Settings, and automatically spill over to the next ready drive when space runs low (single-drive setups work out of the box with zero extra configuration).
+- **File Explorer & Cross-Drive Cleaner** — Chunked binary uploads, grid/list browser with video/image previews, cross-drive Move/Copy, byte-verified duplicate finder (`DD Mon YY` creation dates + thumbnails), large file scanner, and safe cache/incomplete stage cleanup.
+- **Standalone Reels Player (`/reels`)** — Vertical swipe/scroll media feed across selected folders & subfolders with lookahead preloading, toggleable info overlay, and `/reels/settings`.
+- **Rclone Cloud & Backups** — Interactive remote wizard, cloud-direct streaming downloads, one-time & scheduled `TAR` / `TAR.GZ` / AES-256 `7z` backups (`All Drives + System` supported), and LAN HTTP/WebDAV/FTP streaming.
+- **Host Telemetry & Alerts** — Live CPU/RAM/thermal/per-drive rings, process monitor, Ookla Speedtest benchmark history & CSV export, structured activity log, and severity-routed Telegram alerts.
 
 ---
 
 ## Requirements
 
 - **OS / Arch:** `x86_64` Ubuntu 24.04+ or Debian 12+ (Python 3.11+)
-- **External Storage:** Existing `exFAT` external drive (the installer **never** formats or partitions a drive)
+- **External Storage:** Existing `exFAT` external drive for Primary Storage (`ext4` also supported for secondary drives; the installer **never** formats or partitions a drive)
 - **System Disk:** Keep at least `4 GiB` free on `/` for Python dependencies, Deno, and Chromium
 
 ---
@@ -27,7 +29,7 @@
 On a clean host (no prior `/etc/zedair/config.json`):
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/kvaswin382/somedl/v3/setup.sh | sudo bash
+curl -fsSL https://raw.githubusercontent.com/kvaswin382/somedl/v3.2/setup.sh | sudo bash
 ```
 
 <details>
@@ -36,15 +38,15 @@ curl -fsSL https://raw.githubusercontent.com/kvaswin382/somedl/v3/setup.sh | sud
 Download first to pass options or inspect:
 
 ```bash
-curl -fsSLO https://raw.githubusercontent.com/kvaswin382/somedl/v3/setup.sh
-sudo bash setup.sh --with-speedtest --branch v3
+curl -fsSLO https://raw.githubusercontent.com/kvaswin382/somedl/v3.2/setup.sh
+sudo bash setup.sh --with-speedtest --branch v3.2
 # Flags:
 #   --disk /dev/sdX1       Select External Storage without interactive prompt
 #   --yes / -y             Skip confirmation prompt
 #   --no-browser           Skip Playwright + Chromium extractor installation
 #   --no-local             Skip Avahi mDNS + port 80 http://zed.local proxy
 #   --with-speedtest       Install checksum-verified Ookla Speedtest CLI
-#   --branch <name>        Clone a specific Git branch (default: v3)
+#   --branch <name>        Clone a specific Git branch (default: v3.2)
 ```
 
 Recover your first-run administrator setup key anytime before account creation:
@@ -68,7 +70,7 @@ git pull --ff-only
 sudo bash upgrade.sh
 ```
 
-Refresh your browser (`Ctrl+F5`) and verify `Settings → About` displays **`v3.0.0`**.
+Refresh your browser (`Ctrl+F5`) and verify `Settings → About` displays **`v3.2.0`**.
 
 Rollback if needed:
 
@@ -93,6 +95,8 @@ Full zero-data-loss migration instructions (both **Rclone Encrypted Backup** and
 | Tail live service logs | `sudo journalctl -u zedair -n 100 --no-pager` |
 | Restart web server | `sudo systemctl restart zedair` |
 | Enable `http://zed.local` | `sudo bash /opt/zedair/setup-local.sh` |
+| Open standalone Reels player | `http://zed.local/reels` (or `/reels`) |
+| List / add secondary drives | `sudo bash /opt/zedair/manage-drives.sh list` |
 | Install/repair Chromium | `sudo bash /opt/zedair/install-browser.sh` |
 | Install Ookla Speedtest | `sudo bash /opt/zedair/install-speedtest.sh` |
 | Verify External Storage mount | `findmnt /srv/zedair-ssd` |
