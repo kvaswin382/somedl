@@ -613,7 +613,7 @@ pre.log{max-height:280px;overflow:auto;margin:0;padding:12px;background:var(--pa
     order:2;position:sticky;top:48px;z-index:35;flex:0 0 auto;width:100%;height:auto;
     padding:6px 8px;display:block;border-right:none;border-bottom:1px solid var(--sidebar-line);
   }
-  .brand-row,.side-status,.side-bottom{display:none}
+  .brand-row,.side-status,.side-vpn-bar,.side-bottom{display:none}
   .nav{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:3px}
   .nav button{flex-direction:column;justify-content:center;align-items:center;height:40px;padding:3px 2px;gap:2px;font-size:9.5px;border-radius:6px;min-width:0}
 

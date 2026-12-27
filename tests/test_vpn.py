@@ -187,9 +187,9 @@ class VpnTests(unittest.TestCase):
         def fake_run(cmd, check=True, timeout=20):
             c = [str(x) for x in cmd]
             calls.append(c)
-            if c[-3:] == ['route', 'show']:
+            if c[-2:] == ['route', 'show']:
                 return SimpleNamespace(returncode=0, stdout=json.dumps([{'dst': 'default', 'gateway': '192.168.1.1', 'dev': 'eth0'}]), stderr='')
-            if c[-3:] == ['addr', 'show']:
+            if c[-2:] == ['addr', 'show']:
                 return SimpleNamespace(returncode=0, stdout=json.dumps([{'ifname': 'eth0', 'addr_info': [{'family': 'inet', 'local': '192.168.1.50', 'prefixlen': 24}]}]), stderr='')
             return SimpleNamespace(returncode=0, stdout='', stderr='')
 
