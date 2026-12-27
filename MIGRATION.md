@@ -27,7 +27,7 @@ Move your entire ZDL setup (accounts, queue history, settings, cookies, custom y
 1. Attach your primary external drive (plus any extra drives) to the Target host. If the desktop auto-mounted any drive under `/media/...`, unmount it first.
 2. Run the fresh installer:
    ```bash
-   curl -fsSL https://raw.githubusercontent.com/kvaswin382/somedl/v3.2/setup.sh | sudo bash
+   curl -fsSL https://raw.githubusercontent.com/kvaswin382/somedl/main/setup.sh | sudo bash
    ```
    Choose your **Primary Drive** when prompted (the installer never formats or deletes existing `Zedair/` files).
 3. **If you have secondary drives (`v3.2+`)**, register each extra drive by UUID (`lsblk -f` shows UUIDs):

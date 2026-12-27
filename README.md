@@ -29,7 +29,7 @@
 On a clean host (no prior `/etc/zedair/config.json`):
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/kvaswin382/somedl/v3.2/setup.sh | sudo bash
+curl -fsSL https://raw.githubusercontent.com/kvaswin382/somedl/main/setup.sh | sudo bash
 ```
 
 <details>
@@ -38,15 +38,15 @@ curl -fsSL https://raw.githubusercontent.com/kvaswin382/somedl/v3.2/setup.sh | s
 Download first to pass options or inspect:
 
 ```bash
-curl -fsSLO https://raw.githubusercontent.com/kvaswin382/somedl/v3.2/setup.sh
-sudo bash setup.sh --with-speedtest --branch v3.2
+curl -fsSLO https://raw.githubusercontent.com/kvaswin382/somedl/main/setup.sh
+sudo bash setup.sh --with-speedtest --branch main
 # Flags:
 #   --disk /dev/sdX1       Select External Storage without interactive prompt
 #   --yes / -y             Skip confirmation prompt
 #   --no-browser           Skip Playwright + Chromium extractor installation
 #   --no-local             Skip Avahi mDNS + port 80 http://zed.local proxy
 #   --with-speedtest       Install checksum-verified Ookla Speedtest CLI
-#   --branch <name>        Clone a specific Git branch (default: v3.2)
+#   --branch <name>        Clone a specific Git branch (default: main)
 ```
 
 Recover your first-run administrator setup key anytime before account creation:
@@ -63,9 +63,21 @@ Open **`http://zed.local`** (or **`http://<HOST-IP>:8787`**) on your LAN and cre
 
 ## Upgrading Existing Installations
 
-Run from your Git checkout directory (**never** inside `/opt/zedair`). Existing External Storage data, mount config, queue database, sessions, and settings are preserved, and an automatic rollback backup is saved under `/var/backups/zedair/`:
+Existing External Storage data, mount config, queue database, sessions, and settings are preserved, and an automatic rollback backup is saved under `/var/backups/zedair/`.
+
+**One-step upgrade (recommended):**
 
 ```bash
+curl -fsSL https://raw.githubusercontent.com/kvaswin382/somedl/main/upgrade.sh | sudo bash
+```
+
+Or run directly from the installed host or a local Git checkout:
+
+```bash
+# Directly on an installed host (fetches & verifies main automatically):
+sudo bash /opt/zedair/upgrade.sh
+
+# Or from a local Git checkout directory:
 git pull --ff-only
 sudo bash upgrade.sh
 ```
@@ -76,7 +88,7 @@ Rollback if needed:
 
 ```bash
 sudo ls /var/backups/zedair
-sudo bash upgrade.sh --rollback /var/backups/zedair/<TIMESTAMP>
+sudo bash /opt/zedair/upgrade.sh --rollback /var/backups/zedair/<TIMESTAMP>
 ```
 
 ---
