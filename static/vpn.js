@@ -67,7 +67,7 @@ function resetVpnForm() {
 }
 
 function renderVpnSpeedPanel(data) {
-  const sp = data.speedtest || state.speedtest || {};
+  const sp = data.speedtest || state?.speedtest || {};
   const enabled = !!data.enabled && data.status === 'connected';
   const card = $('#vpnSpeedCard');
   card.hidden = !enabled;
@@ -77,7 +77,7 @@ function renderVpnSpeedPanel(data) {
   $('#vpnSpeedStartBtn').hidden = running;
   $('#vpnSpeedStartBtn').disabled = !sp.installed;
   $('#vpnSpeedCancelBtn').hidden = !running;
-  const anyTransfers = (state.jobs || []).some(j => j.status === 'running');
+  const anyTransfers = (state?.jobs || []).some(j => j.status === 'running');
   $('#vpnSpeedHoldBtn').hidden = !(anyTransfers && !running);
 
   const hist = sp.history || [];
@@ -138,11 +138,11 @@ function renderVpnView(data) {
   const profiles = data.profiles || [];
   const select = $('#vpnActiveSelect');
   if (!profiles.length) {
-    select.innerHTML = '<option value="">No VPN profiles configured</option>';
+    select.innerHTML = '<option value="">No profiles configured</option>';
     select.disabled = true;
   } else {
     select.disabled = !!data.enabled || vpnBusy;
-    select.innerHTML = profiles.map(p => `<option value="${E(p.id)}" ${p.id === data.active_profile ? 'selected' : ''}>${E(p.name)} (${p.protocol === 'wireguard' ? 'WireGuard' : 'OpenVPN'})</option>`).join('');
+    select.innerHTML = profiles.map(p => `<option value="${E(p.id)}" ${p.id === data.active_profile ? 'selected' : ''}>${E(p.name)} (${p.protocol === 'wireguard' ? 'WG' : 'OVPN'})</option>`).join('');
   }
 
   const connected = data.status === 'connected';
@@ -203,7 +203,7 @@ function renderVpnView(data) {
         </div>
         <div>
           <span>Traffic &amp; LAN Bypass</span>
-          <strong>↓ ${E(speed(tr.rx_bps || 0))} (${E(bytes(tr.rx_bytes || 0))}) · ↑ ${E(speed(tr.tx_bps || 0))} (${E(bytes(tr.tx_bytes || 0))})</strong>
+          <strong>↓ ${E(rate(tr.rx_bps || 0))} (${E(bytes(tr.rx_bytes || 0))}) · ↑ ${E(rate(tr.tx_bps || 0))} (${E(bytes(tr.tx_bytes || 0))})</strong>
           <small class="hint">DNS: ${E(dnsStr)} · ${rt.lan_preserved ? 'LAN Reachable' : 'Strict Tunnel'}</small>
         </div>
       </div>
