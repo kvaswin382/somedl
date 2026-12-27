@@ -6,7 +6,7 @@ Welcome to **ZDL** (`v3.2.0`). This document captures the complete codebase arch
 
 ## 1. System Architecture
 
-ZDL is a zero-build, single-host Python + vanilla JS web server built on Python's stdlib (`ThreadingHTTPServer` + `SQLite`) designed for constrained Linux machines (e.g., 2 GiB RAM laptops/SBCs) with an external `exFAT` drive.
+ZDL is a zero-build, single-host Python + vanilla JS web server built on Python's stdlib (`ThreadingHTTPServer` + `SQLite`) designed for constrained Linux systems (e.g., 2 GiB RAM hosts/SBCs) with an external `exFAT` drive.
 
 ### Key Processes & Isolation Model
 

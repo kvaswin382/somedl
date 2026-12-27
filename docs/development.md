@@ -59,7 +59,7 @@ python tests/integration_instagram_stories.py
 python tests/integration_browser_capture.py  # requires matching sandboxed Chromium
 ```
 
-GitHub Actions records automated verification for each change. This release was not installed on your physical laptop. Live account-specific Instagram/X access, real torrent swarms, SSD/systemd behavior and real laptop speed need confirmation there. No preview account, browser screenshot, cookie file or populated database is included in the release.
+GitHub Actions records automated verification for each change. This release was not installed on your live system. Live account-specific Instagram/X access, real torrent swarms, External Storage/systemd behavior and live system speed need confirmation there. No preview account, browser screenshot, cookie file or populated database is included in the release.
 
 ## Upstream documentation
 

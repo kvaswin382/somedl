@@ -43,7 +43,7 @@ The app checks External Storage UUID/mount before writing and during transfers. 
 
 The web UI only checks stable versions for yt-dlp, gallery-dl and Playwright. Expand **Update commands** for a newer engine, or **Install commands** if it is missing. **Update all three engines** appears only when all three have newer versions. Other Python packages are dependencies; system tools remain managed through Ubuntu or their official installers.
 
-Run commands yourself in an SSH terminal on the laptop:
+Run commands yourself in an SSH terminal on the system:
 
 1. Hold the queue and wait for uploads/backups to finish.
 2. If you use `zed.local`, stop its socket first:
@@ -85,11 +85,11 @@ df -h /srv/zedair-ssd
 | Problem | What to check |
 | --- | --- |
 | Old webpage after a pull | Run `sudo bash upgrade.sh` from the updated checkout, then Ctrl+F5. Pulling source alone does not deploy it. |
-| Webpage cannot connect | Laptop IP, port 8787, service status, firewall and guest-network isolation. |
+| Webpage cannot connect | System IP, port 8787, service status, firewall and guest-network isolation. |
 | External Storage offline | USB power/cable, mount UUID and `findmnt`. Reconnect with the unmount/remount steps. Never disable `require_mount` to hide the error. |
 | Free-space reserve reached | Delete unwanted files through Files, or free space in Windows. Browsing/deletion work below the reserve. |
 | Instagram profile shows a count but no files | Upgrade to v2.1.2, then retry the same profile job; see [collection recovery](#instagram-collection-recovery). Existing working cookies need no replacement for this bug. |
-| Website DNS lookup fails | Run the [hostname checks](#website-dns-checks) on the laptop; other sites working does not establish that this domain resolves. |
+| Website DNS lookup fails | Run the [hostname checks](#website-dns-checks) on the system; other sites working does not establish that this domain resolves. |
 | Browser engine unavailable | Rerun `install-browser.sh`, check its sandbox test, restart the app. |
 | Instagram pagination loop | Progress is retained; the server repeated a completed page/cursor. Review Details/update engines before retrying. |
 | Instagram fails | Read Details; renew cookies, finish a browser challenge, wait for a rate limit or update engines as appropriate. |
@@ -101,7 +101,7 @@ df -h /srv/zedair-ssd
 | Threads finds no media | Embedded exact-post media is unavailable or changed. Experimental extraction cannot handle every login wall/page format. |
 | Torrent offline after reconnect | Mount External Storage, then `sudo systemctl start zedair-transmission`. |
 | File deletion blocked | Remove the owning torrent first, cancel the unfinished legacy job, or refresh if the file changed. |
-| Speed test fails | Check laptop internet/DNS and endpoint reachability. Proxy/firewall restrictions or endpoint errors can prevent a test. No result is fabricated. |
+| Speed test fails | Check system internet/DNS and endpoint reachability. Proxy/firewall restrictions or endpoint errors can prevent a test. No result is fabricated. |
 | RAM limit reached | Pause torrents during Facebook collection; reduce playlist size. One media worker and one torrent still share the 2 GB RAM. |
 
 ### Storage and partial-file cleanup
@@ -160,7 +160,7 @@ Retry the existing profile job after upgrading to preserve its media-ID archive 
 
 ## Website DNS checks
 
-Replace `example.com` with the hostname shown in the failed job. Run these on the laptop:
+Replace `example.com` with the hostname shown in the failed job. Run these on the system:
 
 ```bash
 getent ahosts example.com
@@ -168,4 +168,4 @@ resolvectl query example.com
 resolvectl status
 ```
 
-Other websites working does not establish that this hostname resolves. Check the laptop/router DNS configuration and whether the source domain still exists; retry after resolving the reported issue.
+Other websites working does not establish that this hostname resolves. Check the system/router DNS configuration and whether the source domain still exists; retry after resolving the reported issue.

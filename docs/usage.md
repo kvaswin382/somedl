@@ -17,7 +17,7 @@
 
 This is a downloader, not a website search directory. Availability depends on the source website and your session. DRM-protected media and X photo/feed crawling are not included. Profile collection only includes media the website exposes to your session; Facebook collection is experimental and cannot guarantee a complete archive. Threads support is experimental: login walls and changes to embedded page data can prevent downloads. It will not substitute profile pictures for missing post media.
 
-The interface includes a charcoal sidebar, light/dark themes, platform settings, a persistent background queue, image/video previews, list/grid file browsing, deletion, server CPU/RAM/storage gauges, and an **Ookla speed test run on the laptop**, with saved reports. Closing your browser does not stop work. Media concurrency is configurable from 1 to 20, with one browser at a time; torrents have their own queue limit.
+The interface includes a charcoal sidebar, light/dark themes, platform settings, a persistent background queue, image/video previews, list/grid file browsing, deletion, server CPU/RAM/storage gauges, and an **Ookla speed test run on the system**, with saved reports. Closing your browser does not stop work. Media concurrency is configurable from 1 to 20, with one browser at a time; torrents have their own queue limit.
 
 ## Add downloads and choose folders
 
@@ -93,7 +93,7 @@ The installer requires at least 1.5 GiB free on the system disk and installs the
 
 Posts visits the accessible posts/photos views and expands media links; Reels visits the reels view; Everything visits both. Photos use the largest exposed image matched to the specific photo ID, not a profile-avatar fallback. It scrolls with a delay, records discovered links on External Storage, and stops after repeated scrolls yield no new links. The **scroll limit** is a guard per view, default 2,000. Reaching it reports an incomplete attempt; increase it in the job's Tools card and retry if appropriate. Facebook may stop returning items earlier, change layouts or expose only part of a profile. A finished job means the collected accessible links were processed, **not proof of every historical post being archived**.
 
-The browser uses the stored session and saves response-cookie changes after a successful job. It stops at detected login/verification requirements; it does not solve challenges. On your 2 GB laptop, large Facebook collections may be slow or reach a memory limit. The browser closes before video downloads, but torrents can still consume memory; pause torrents if needed. Do not disable Chromium's sandbox to work around a launch failure. Check the job log and Ubuntu's sandbox/AppArmor diagnostics instead.
+The browser uses the stored session and saves response-cookie changes after a successful job. It stops at detected login/verification requirements; it does not solve challenges. On your 2 GB system, large Facebook collections may be slow or reach a memory limit. The browser closes before video downloads, but torrents can still consume memory; pause torrents if needed. Do not disable Chromium's sandbox to work around a launch failure. Check the job log and Ubuntu's sandbox/AppArmor diagnostics instead.
 
 ### Pause, retry and long collections
 
@@ -101,9 +101,9 @@ A whole profile occupies one background media job. Its count grows with complete
 
 A **new** profile job starts a separate collection and can download the same items again, using numbered names on collisions. Deleting a published file does not erase its ID from an unfinished job's resume archive. Re-add the individual post or start a new collection to fetch it again. Cancelling retains partials; remove them only when you no longer need recovery.
 
-Authentication/rate-limit/verification failures need attention rather than repeated automatic attempts. Inspect Details, resolve the cause, then retry. No live Facebook or Instagram account was available during development; the collection logic is tested with fixtures, and real-account access must be checked on your laptop.
+Authentication/rate-limit/verification failures need attention rather than repeated automatic attempts. Inspect Details, resolve the cause, then retry. No live Facebook or Instagram account was available during development; the collection logic is tested with fixtures, and real-account access must be checked on your system.
 
-## View the laptop's system usage
+## View system usage
 
 Open **Settings → System**. Circular gauges show whole-host CPU load, RAM, swap, internal system-disk usage and External Storage usage. Uptime, 1/5/15-minute load average, available RAM and CPU temperature (when the kernel exposes a recognized sensor) appear in the linked guides.
 
@@ -164,7 +164,7 @@ After upgrading, retry the affected job from **Attention** using the cookies alr
 
 Each Instagram job now uses a private working copy. Gallery-dl applies cookies returned by Instagram during its normal requests. After a successful download, ZDL normalizes and atomically saves that updated cookie jar for the next job, including refreshed session/CSRF values when the website supplies them. A failed download does not overwrite the saved session. If you replace or remove cookies in Settings while a job runs, your action takes priority over that older job’s updates. Settings shows when the saved file was last updated.
 
-This is automatic response-cookie refresh, not repeated password login or an artificial keep-alive timer. There is no official promise that a copied session will last a month, and no app can force Instagram to renew it. A browser login can remain active while a separate server request is challenged. We do not request your Instagram password or bypass verification. The expiry-zero failure was reproduced with the real gallery-dl cookie writer; live access with your account still needs checking on the laptop.
+This is automatic response-cookie refresh, not repeated password login or an artificial keep-alive timer. There is no official promise that a copied session will last a month, and no app can force Instagram to renew it. A browser login can remain active while a separate server request is challenged. We do not request your Instagram password or bypass verification. The expiry-zero failure was reproduced with the real gallery-dl cookie writer; live access with your account still needs checking on the system.
 
 If a request still fails, open **Details**. Verification/challenge errors, rate limits, rejected authentication and transient network errors have distinct messages. Resolve verification on Instagram, wait after rate limits, and replace cookies only when necessary. Highest resolution means the best media the site provides to that session, not guaranteed original upload resolution.
 
@@ -193,18 +193,18 @@ For a magnet, start it briefly to get metadata, pause it, then use its file-sele
 
 **Remove torrent** keeps its downloaded data. **Verify existing data** checks existing pieces. The default stops seeding at completion (ratio 0); uploading can still happen during download. Change the ratio in General settings if you want continued seeding. Magnet-only v2 `btmh` links are not accepted by this UI; use a compatible `.torrent` file.
 
-## Test the laptop’s internet speed
+## Test the system’s internet speed
 
 ### One-time engine installation
 
-After installing or upgrading Zedair, run on the **laptop**:
+After installing or upgrading ZDL, run on the **system**:
 
 ```bash
 sudo bash /opt/zedair/install-speedtest.sh
 sudo systemctl restart zedair
 ```
 
-The installer targets this x86_64 laptop. It retrieves the official Ookla CLI 1.2.0 package, checks its SHA-256 checksum and puts the binary at `/opt/zedair/bin/speedtest`. It does not add an APT repository or replace an existing system speedtest package. The publisher’s manual is copied to `/opt/zedair/speedtest-docs/speedtest.5`. A checksum/network failure stops installation; do not bypass checksum validation. Internet access to Ookla’s Packagecloud download and its redirected file host is needed.
+The installer targets this x86_64 system. It retrieves the official Ookla CLI 1.2.0 package, checks its SHA-256 checksum and puts the binary at `/opt/zedair/bin/speedtest`. It does not add an APT repository or replace an existing system speedtest package. The publisher’s manual is copied to `/opt/zedair/speedtest-docs/speedtest.5`. A checksum/network failure stops installation; do not bypass checksum validation. Internet access to Ookla’s Packagecloud download and its redirected file host is needed.
 
 This is the **official Ookla CLI**, not the Python package called `speedtest-cli`. The app also recognizes an already installed official `/usr/bin/speedtest`. If the page says the engine is missing, complete the commands above and reload.
 
@@ -213,20 +213,20 @@ This is the **official Ookla CLI**, not the Python package called `speedtest-cli
 1. Open **Speed test** from any device on your LAN.
 2. Before the first test, read the linked Ookla license, terms and privacy notice. The CLI’s license is for personal, non-commercial use. Check the agreement yourself if you accept it. The installer never accepts it for you.
 3. For a clearer result, **Hold queue**, wait for active media/torrents to stop and avoid other heavy traffic on the network.
-4. Click **Start test**. The laptop runs the actual internet test; your phone or computer only displays its progress. The nearby test server is selected automatically.
+4. Click **Start test**. The system runs the actual internet test; your phone or computer only displays its progress. The nearby test server is selected automatically.
 5. Read **Download** and **Upload** in Mbps, plus **Ping** and **Jitter** in milliseconds. Click **Cancel test** to stop early. Resume the queue when finished.
 
 The large number shows the live rate during a transfer and the final download rate when finished. Live rates can fluctuate; the completed report uses Ookla’s final result. The app converts the engine’s bandwidth from bytes/second to decimal Mbps using `bytes_per_second × 8 ÷ 1,000,000` (25,000,000 bytes/s = 200 Mbps). It never caps or invents a result to match your plan. Only a valid final result with a successful process exit counts as completed.
 
 The last **100 reports** remain across restarts and app upgrades. **View** opens report details, server/ISP, data transferred, duration and the official result link when available. **Export CSV** saves the report history to your current device. Failed/cancelled attempts are identified separately. Old v1.1 measurements are retained as **Legacy estimate · unreliable** and are not used as the latest successful result.
 
-Only one test runs at a time, starts must be at least 30 seconds apart, and a test is stopped after 180 seconds. Ookla adapts transfer sizes: tests can use **hundreds of megabytes or more** of internet data. There is no longer a 41 MiB limit. Payload is not saved as downloaded files. Ookla/test servers receive the laptop connection’s public IP and test/network information under their terms; platform session cookies are not supplied. The app stores report metrics, not raw IP/MAC fields from engine output.
+Only one test runs at a time, starts must be at least 30 seconds apart, and a test is stopped after 180 seconds. Ookla adapts transfer sizes: tests can use **hundreds of megabytes or more** of internet data. There is no longer a 41 MiB limit. Payload is not saved as downloaded files. Ookla/test servers receive the system connection’s public IP and test/network information under their terms; platform session cookies are not supplied. The app stores report metrics, not raw IP/MAC fields from engine output.
 
 ### Understand unexpected results
 
-A 200 Mbps internet plan and an Ethernet link speed are different measurements. The test measures internet throughput, not the local Ethernet cable’s negotiated rate. Server choice, other traffic, ISP provisioning/bursting, CPU load, USB adapters and the laptop’s hardware can affect a result. The app’s service resource limits remain in effect; on the old Atom CPU these can reduce measured throughput. Pause transfers and compare several completed reports at different times. Do not compare Mbps directly to MB/s (divide Mbps by 8 for decimal MB/s).
+A 200 Mbps internet plan and an Ethernet link speed are different measurements. The test measures internet throughput, not the local Ethernet cable’s negotiated rate. Server choice, other traffic, ISP provisioning/bursting, CPU load, USB adapters and the system’s hardware can affect a result. The app’s service resource limits remain in effect; on low-power CPUs these can reduce measured throughput. Pause transfers and compare several completed reports at different times. Do not compare Mbps directly to MB/s (divide Mbps by 8 for decimal MB/s).
 
-The previous short HTTP test was not reliable enough; its payload/timing method has been replaced. We could not establish the exact reason for your old 350/300 Mbps readings without testing the physical laptop. If the new engine still reports unexpected values, inspect **View → Open Ookla result** and compare with your router/ISP information. No successful live speed measurement was performed on your laptop while preparing this release.
+The previous short HTTP test was not reliable enough; its payload/timing method has been replaced. We could not establish the exact reason for older speed readings without testing the live system. If the new engine still reports unexpected values, inspect **View → Open Ookla result** and compare with your router/ISP information. No successful live speed measurement was performed on your system while preparing this release.
 
 ### Long Instagram collections and recovery
 

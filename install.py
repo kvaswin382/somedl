@@ -291,7 +291,7 @@ WantedBy=multi-user.target
     if not setup_key:
         print('If setup is not finished, retrieve the key: sudo cat /etc/zedair/setup-key')
     print('\nNo firewall rules were changed. If the page cannot connect, see README.md for a LAN-only UFW rule.')
-    print('If you close the laptop lid, use README.md to disable suspend-on-lid-close.')
+    print('If closing a lid suspends the system, see docs/setup.md to disable sleep on lid close.')
 
 
 if __name__ == '__main__':

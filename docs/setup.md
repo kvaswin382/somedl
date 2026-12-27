@@ -21,7 +21,7 @@ cd zdl
 Or download the ZIP on Windows, then copy it using PowerShell:
 
 ```powershell
-scp "$env:USERPROFILE\Downloads\zdl.zip" YOUR_UBUNTU_USERNAME@LAPTOP_IP:~/
+scp "$env:USERPROFILE\Downloads\zdl.zip" YOUR_UBUNTU_USERNAME@HOST_IP:~/
 ```
 
 On Ubuntu:
@@ -34,7 +34,7 @@ unzip zdl.zip
 cd zdl
 ```
 
-Find your Ubuntu username with `whoami` and the laptop IP with `hostname -I`. WinSCP/SFTP is also suitable for copying the ZIP. Extract into a clean folder so old files do not get mixed into a new release.
+Find your Ubuntu username with `whoami` and the system IP with `hostname -I`. WinSCP/SFTP is also suitable for copying the ZIP. Extract into a clean folder so old files do not get mixed into a new release.
 
 ### 2. Connect External Storage and install
 
@@ -47,14 +47,14 @@ sudo bash install.sh
 2. Review the selected disk, then type `INSTALL`.
 3. Wait for Ubuntu packages, Python packages and the Deno runtime to install. Internet access to Ubuntu mirrors, PyPI and GitHub is needed. Keep at least 2 GiB free on the eMMC.
 4. Note the printed LAN URL and setup key.
-5. Open `http://LAPTOP_IP:8787` from another device on your home network.
+5. Open `http://HOST_IP:8787` from another device on your home network.
 6. Enter the setup key and create your superuser with a password of at least 12 characters.
 
 The installer never formats or repartitions a drive. It mounts External Storage by UUID at `/srv/zedair-ssd` and uses its `Zedair` directory. Files elsewhere on External Storage are not exposed by the app. exFAT stays compatible with Windows.
 
 If the selected External Storage is already mounted or has an existing conflicting fstab entry, the installer stops for you to review it. Do not blindly remove mount entries. Fix dependency/network errors and rerun the installer if the initial installation stops.
 
-For speed testing, also follow **Test the laptop’s internet speed → One-time engine installation** in the linked guides. Other downloads do not require that optional engine.
+For speed testing, also follow **Test the system’s internet speed → One-time engine installation** in the linked guides. Other downloads do not require that optional engine.
 
 ### 3. Check the installation
 
@@ -92,7 +92,7 @@ avahi-resolve-host-name -4 zed.local
 curl -I http://zed.local
 ```
 
-If the IP:8787 URL works but `zed.local` does not, check mDNS/client support and guest isolation. Reserve the laptop's IP in the router. For clients that cannot use mDNS, a router with local hostname/DNS support can provide a local address; configuration depends on that router. Do not enter a public DNS record for this private service.
+If the IP:8787 URL works but `zed.local` does not, check mDNS/client support and guest isolation. Reserve the system's IP in the router. For clients that cannot use mDNS, a router with local hostname/DNS support can provide a local address; configuration depends on that router. Do not enter a public DNS record for this private service.
 
 If UFW is active, find your real LAN subnet using `ip -4 route`. Replace this **example** subnet with yours:
 
@@ -133,16 +133,16 @@ Keep ventilation clear and the charger connected. A desktop environment is unnec
 
 ## Network access and HTTPS
 
-Reserve the laptop’s IP in your router’s DHCP settings so its URL stays stable. Phone/computer and laptop must be on the same LAN; guest Wi-Fi isolation can block access. Do not forward web ports **80 / 8787** or torrent RPC port **9092** to the internet.
+Reserve the system’s IP in your router’s DHCP settings so its URL stays stable. Phone/computer and system must be on the same LAN; guest Wi-Fi isolation can block access. Do not forward web ports **80 / 8787** or torrent RPC port **9092** to the internet.
 
-The default webpage uses HTTP. For a trusted home LAN this keeps setup simple; HTTP does not encrypt credentials. If you need encrypted access, supply a certificate/key trusted by your devices, with the laptop’s hostname/IP in its SAN. Store them in `/etc/zedair`, readable by the zedair group, and add `tls_cert` and `tls_key` to the existing JSON using `sudoedit /etc/zedair/config.json`:
+The default webpage uses HTTP. For a trusted home LAN this keeps setup simple; HTTP does not encrypt credentials. If you need encrypted access, supply a certificate/key trusted by your devices, with the system’s hostname/IP in its SAN. Store them in `/etc/zedair`, readable by the zedair group, and add `tls_cert` and `tls_key` to the existing JSON using `sudoedit /etc/zedair/config.json`:
 
 ```json
 "tls_cert": "/etc/zedair/lan-cert.pem",
 "tls_key": "/etc/zedair/lan-key.pem"
 ```
 
-Preserve valid JSON, including commas. Restart `sudo systemctl restart zedair` and use `https://LAPTOP_IP:8787`. The app then sets its login cookie’s Secure flag. Trust your local CA on each device instead of bypassing browser warnings. Certificate issuance is not automated by this package.
+Preserve valid JSON, including commas. Restart `sudo systemctl restart zedair` and use `https://HOST_IP:8787`. The app then sets its login cookie’s Secure flag. Trust your local CA on each device instead of bypassing browser warnings. Certificate issuance is not automated by this package.
 
 If UFW blocks access, find your actual subnet with `ip -4 route`. For **192.168.1.0/24 only as an example**:
 
