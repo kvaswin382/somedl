@@ -175,12 +175,12 @@ function renderVpnView(data) {
 
     liveEl.hidden = false;
     liveEl.innerHTML = `
-      <div class="kv">
-        <div>
+      <div class="vpn-kv-grid">
+        <div class="vpn-kv">
           <span>VPN Location</span>
           <strong>${E(locStr)}</strong>
         </div>
-        <div>
+        <div class="vpn-kv">
           <span>Public Exit IP</span>
           <div class="vpn-ip-row">
             <strong id="vpnExitIpVal">${E(maskIp(geo.ip || ''))}</strong>
@@ -189,19 +189,19 @@ function renderVpnView(data) {
             <button type="button" id="vpnRefreshGeoBtn" class="small-btn">Refresh Info</button>
           </div>
         </div>
-        <div>
+        <div class="vpn-kv">
           <span>ISP / ASN</span>
           <strong>${E(ispStr)}</strong>
         </div>
-        <div>
+        <div class="vpn-kv">
           <span>Tunnel &amp; Virtual IP</span>
           <strong>${E(`${(rt.protocol || '').toUpperCase()} · ${rt.interface || '—'} · ${vIps}`)}</strong>
         </div>
-        <div>
+        <div class="vpn-kv">
           <span>Endpoint &amp; Uptime</span>
           <strong>${E(`${rt.endpoint || '—'} · ${upTime}${rt.protocol === 'wireguard' ? ` (Handshake ${handshakeStr})` : ''}`)}</strong>
         </div>
-        <div>
+        <div class="vpn-kv">
           <span>Traffic &amp; LAN Bypass</span>
           <strong>↓ ${E(rate(tr.rx_bps || 0))} (${E(bytes(tr.rx_bytes || 0))}) · ↑ ${E(rate(tr.tx_bps || 0))} (${E(bytes(tr.tx_bytes || 0))})</strong>
           <small class="hint">DNS: ${E(dnsStr)} · ${rt.lan_preserved ? 'LAN Reachable' : 'Strict Tunnel'}</small>
@@ -242,10 +242,10 @@ function renderVpnView(data) {
   }
 
   $('#vpnDiagEngines').innerHTML = `
-    <div><span>WireGuard Tools</span><strong>${eng.wireguard ? 'Installed' : 'Not Installed'}</strong></div>
-    <div><span>OpenVPN</span><strong>${eng.openvpn ? 'Installed' : 'Not Installed'}</strong></div>
-    <div><span>TUN Device (/dev/net/tun)</span><strong>${eng.tun ? 'Available' : 'Unavailable'}</strong></div>
-    <div><span>Host LAN Routing</span><strong>${rt.lan_preserved ? 'Preserved (Table 51821)' : 'Standard'}</strong></div>
+    <div class="vpn-kv"><span>WireGuard Tools</span><strong>${eng.wireguard ? 'Installed' : 'Not Installed'}</strong></div>
+    <div class="vpn-kv"><span>OpenVPN</span><strong>${eng.openvpn ? 'Installed' : 'Not Installed'}</strong></div>
+    <div class="vpn-kv"><span>TUN Device (/dev/net/tun)</span><strong>${eng.tun ? 'Available' : 'Unavailable'}</strong></div>
+    <div class="vpn-kv"><span>Host LAN Routing</span><strong>${rt.lan_preserved ? 'Preserved (Table 51821)' : 'Standard'}</strong></div>
   `;
   $('#vpnDiagLog').textContent = rt.log || 'No recent VPN events recorded.';
 }
