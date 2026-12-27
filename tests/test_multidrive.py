@@ -65,8 +65,8 @@ class MultiDriveTests(unittest.TestCase):
 
     def test_version_and_legacy_single_drive_compatibility(self):
         snap = self.desk.snapshot()
-        self.assertEqual(snap['version'], '3.2.0')
-        self.assertEqual(snap['about']['semver'], {'major': 3, 'minor': 2, 'patch': 0})
+        self.assertEqual(snap['version'], '3.3.0')
+        self.assertEqual(snap['about']['semver'], {'major': 3, 'minor': 3, 'patch': 0})
 
         with tempfile.TemporaryDirectory() as single_tmp:
             r = Path(single_tmp)

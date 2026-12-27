@@ -497,6 +497,7 @@ function showSettingsTab(tab) {
   if (tab === 'backup' && typeof loadCloud === 'function') loadCloud();
   if (tab === 'usage' && typeof loadUsage === 'function') loadUsage();
   if (tab === 'system' && typeof renderSystemTab === 'function') renderSystemTab();
+  if (tab === 'vpn' && typeof loadVpnView === 'function') loadVpnView();
   if (tab === 'activity' && typeof loadActivity === 'function') loadActivity(true);
   if (tab === 'about') renderAbout();
   if (tab === 'account') $('#accountSessionDays').textContent = state.session_days || 35;
@@ -665,7 +666,22 @@ function renderOverview() {
   $('#queueResourceBanner').hidden = !resNotice;
   $('#queueResourceBanner').textContent = resNotice;
 
-  $('#appVersion').textContent = 'v' + (state.version || '3.2.0');
+  $('#appVersion').textContent = 'v' + (state.version || '3.3.0');
+  const sideVpn = $('#sideVpnBadge');
+  if (sideVpn) {
+    const v = state.vpn || {};
+    sideVpn.hidden = !v.configured;
+    if (v.configured) {
+      sideVpn.classList.toggle('is-on', v.status === 'connected');
+      sideVpn.classList.toggle('is-err', v.status === 'error');
+      const label = v.status === 'connected'
+        ? `VPN · ${v.location || v.profile_name || 'Connected'}`
+        : v.status === 'connecting'
+          ? 'VPN · Connecting…'
+          : `VPN · Off (${v.profile_name || 'Ready'})`;
+      sideVpn.innerHTML = `<span class="side-vpn-dot" aria-hidden="true"></span><span>${E(label)}</span>`;
+    }
+  }
 
   const jobs = state.jobs || [];
   const running = jobs.filter(j => j.status === 'running');
@@ -2017,7 +2033,7 @@ function renderSpeed() {
                 <td><strong>${h.download_mbps != null ? `${Number(h.download_mbps).toFixed(1)} Mbps` : '—'}</strong></td>
                 <td>${h.upload_mbps != null ? `${Number(h.upload_mbps).toFixed(1)} Mbps` : '—'}</td>
                 <td>${h.ping_ms != null ? `${Number(h.ping_ms).toFixed(1)} ms` : '—'}</td>
-                <td>${E(h.server_name || h.isp || h.engine || 'ookla')}</td>
+                <td>${E(h.server || h.server_name || h.isp || h.engine || 'ookla')}${h.vpn_active ? ` <span class="badge accent">${E('VPN' + (h.vpn_location ? ' · ' + h.vpn_location : ''))}</span>` : ''}</td>
                 <td><span class="badge ${h.status === 'done' ? 'ok' : h.status === 'error' ? 'err' : ''}">${E(h.status || 'done')}</span></td>
               </tr>
             `).join('')}
@@ -2652,6 +2668,7 @@ async function refresh() {
     if (currentPage === 'speed') renderSpeed();
     if (currentPage === 'tools') renderTools();
     if (currentPage === 'settings' && settingsTab === 'storage') renderStoragePanel();
+    if (currentPage === 'settings' && settingsTab === 'vpn' && typeof pollVpnView === 'function') pollVpnView();
     if (currentPage === 'settings' && settingsTab === 'about') renderAbout();
     if (typeof pollTasks === 'function') pollTasks();
   } catch (err) {

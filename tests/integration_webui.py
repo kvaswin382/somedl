@@ -1063,7 +1063,7 @@ with sync_playwright() as pw:
                         page.evaluate('()=>scrollTo(0,0)');no_overflow(page)
                         screenshot(page,f'matrix-{pg}-{dev}-{mode}')
                     page.locator('[data-page=settings]').click()
-                    for tab in ('general','platforms','engines','storage','cleaner','backup','usage','system','activity','account','about'):
+                    for tab in ('general','platforms','engines','storage','cleaner','backup','usage','system','vpn','activity','account','about'):
                         if tab=='system':
                             with page.expect_response('**/api/system'):
                                 page.locator('[data-settings-tab=system]').click()
@@ -1164,7 +1164,7 @@ with sync_playwright() as pw:
                 md_page.locator('#authForm [name=password]').fill('fixture-password-long')
                 md_page.locator('#authSubmit').click()
                 expect(md_page.locator('#shell')).to_be_visible(timeout=12000)
-                expect(md_page.locator('#appVersion')).to_have_text('v3.2.0')
+                expect(md_page.locator('#appVersion')).to_have_text('v3.3.0')
                 # Download & Torrent modals show drive selector when 2+ drives configured
                 for width,height,dev in [(1360,940,'desktop'),(390,844,'mobile')]:
                     md_page.set_viewport_size({'width':width,'height':height})
@@ -1230,6 +1230,98 @@ with sync_playwright() as pw:
                         screenshot(md_page,f'matrix-multidrive-{ctab_name}-{dev}')
             finally:
                 md_page.close();md_site.shutdown();md_site.server_close();md_thread.join();md_desk.close()
+
+            # VPN Manager UI verification & screenshots (v3.3.0: WireGuard, OpenVPN, Location, Speed Check).
+            import base64 as _b64, vpn as vpn_mod
+            vpn_status_file=root/'vpn-status.json'
+            fake_wg_priv=_b64.b64encode(b'a'*32).decode()
+            fake_wg_pub=_b64.b64encode(b'b'*32).decode()
+            valid_wg_conf=f'[Interface]\nPrivateKey = {fake_wg_priv}\nAddress = 10.66.0.2/32\nDNS = 10.64.0.1\n\n[Peer]\nPublicKey = {fake_wg_pub}\nEndpoint = nl.vpn.example:51820\nAllowedIPs = 0.0.0.0/0, ::/0\nPersistentKeepalive = 25\n'
+            fake_speed_bin=root/'fake-vpn-speedtest'
+            fake_speed_bin.write_text('#!/bin/sh\necho \'{"type":"result","download":{"bandwidth":17812500,"bytes":50000000,"elapsed":2800},"upload":{"bandwidth":6250000,"bytes":20000000,"elapsed":3200},"ping":{"latency":24.5,"jitter":3.1},"server":{"name":"Amsterdam VPN Server","location":"Amsterdam, NL","id":"321"},"isp":"Datacenter ISP"}\'\n')
+            fake_speed_bin.chmod(0o755)
+            vpn_desk=Desk({'state':str(root/'vpn-state'),'mount':str(root/'ssd'),'require_mount':False,'setup_key_hash':digest('fixture-vpn'),'vpn_status_file':str(vpn_status_file)})
+            vpn_desk.rpc.call=lambda *a,**k:{'torrents':[]}
+            vpn_desk.speedtest.binary=str(fake_speed_bin)
+            vpn_desk.set_setting('speed_history',[{'id':'direct-base','status':'done','engine':'ookla','finished':1000,'download_mbps':200.0,'upload_mbps':100.0,'ping_ms':10.0,'server':'Direct WAN','vpn_active':False}])
+            def vpn_hook():
+                desired=vpn_desk.get_setting('vpn_desired',{})
+                rows=vpn_desk.rows('SELECT * FROM vpn_profiles WHERE id=?',(desired.get('profile_id',''),))
+                prof=rows[0] if rows else {}
+                if desired.get('enabled'):
+                    payload={'state':'connected','enabled':True,'protocol':prof.get('protocol','wireguard'),'profile_id':prof.get('id',''),'profile_name':prof.get('name',''),'interface':'zedair-wg0','virtual_ips':['10.66.0.2/32'],'endpoint':prof.get('endpoint',''),'dns':['10.64.0.1'],'lan_preserved':True,'connected_at':time.time()-12,'handshake_at':time.time()-3,'error':'','log':'wg-quick up ok'}
+                else:
+                    payload={'state':'disconnected','enabled':False,'interface':'','virtual_ips':[],'endpoint':'','dns':[],'lan_preserved':True,'error':'','log':'disconnected'}
+                vpn_status_file.write_text(json.dumps(payload))
+            vpn_desk._vpn_apply_hook=vpn_hook
+            vpn_site=Server(('127.0.0.1',0),Handler);vpn_site.desk=vpn_desk
+            vpn_thread=threading.Thread(target=vpn_site.serve_forever,daemon=True);vpn_thread.start()
+            vpn_page=browser.new_page(viewport={'width':1360,'height':940})
+            vpn_page.on('pageerror',lambda e:errors.append('vpn: '+str(e)))
+            try:
+                from unittest.mock import patch as _mock_patch
+                geo_fixture={'success':True,'ip':'185.199.10.20','city':'Amsterdam','region':'North Holland','country':'Netherlands','country_code':'NL','connection':{'isp':'31173 Services AB','asn':39351},'timezone':{'id':'Europe/Amsterdam'}}
+                with _mock_patch('vpn._http_json',return_value=geo_fixture):
+                    vpn_page.goto(f'http://127.0.0.1:{vpn_site.server_port}')
+                    vpn_page.locator('#authForm [name=setup_key]').fill('fixture-vpn')
+                    vpn_page.locator('#authForm [name=username]').fill('fixture')
+                    vpn_page.locator('#authForm [name=password]').fill('fixture-password-long')
+                    vpn_page.locator('#authSubmit').click()
+                    expect(vpn_page.locator('#shell')).to_be_visible(timeout=12000)
+                    expect(vpn_page.locator('#appVersion')).to_have_text('v3.3.0')
+                    vpn_page.locator('[data-page=settings]').click()
+                    vpn_page.locator('[data-settings-tab=vpn]').click()
+                    expect(vpn_page.locator('#vpnStateBadge')).to_have_text('Disconnected')
+                    expect(vpn_page.locator('#vpnSpeedCard')).to_be_hidden()
+                    for width,height,dev in [(1360,940,'desktop'),(390,844,'mobile')]:
+                        vpn_page.set_viewport_size({'width':width,'height':height})
+                        vpn_page.evaluate('()=>scrollTo(0,0)');no_overflow(vpn_page)
+                        screenshot(vpn_page,f'matrix-vpn-disconnected-{dev}')
+                    # Save a WireGuard profile via Paste Config mode
+                    vpn_page.set_viewport_size({'width':1360,'height':940})
+                    vpn_page.locator('#vpnProfileName').fill('Amsterdam WG')
+                    vpn_page.locator('[data-vpn-input=paste]').click()
+                    vpn_page.locator('#vpnConfigText').fill(valid_wg_conf)
+                    vpn_page.locator('#vpnSaveBtn').click()
+                    expect(vpn_page.locator('#vpnProfilesList')).to_contain_text('Amsterdam WG')
+                    for width,height,dev in [(1360,940,'desktop'),(390,844,'mobile')]:
+                        vpn_page.set_viewport_size({'width':width,'height':height})
+                        no_overflow(vpn_page);screenshot(vpn_page,f'matrix-vpn-config-{dev}')
+                    # Enable VPN via switch -> location, ISP, IP mask/reveal, and VPN speed card appear
+                    vpn_page.set_viewport_size({'width':1360,'height':940})
+                    vpn_page.locator('label.vpn-switch').click()
+                    expect(vpn_page.locator('#vpnStateBadge')).to_have_text('Connected',timeout=10000)
+                    expect(vpn_page.locator('#vpnLivePanel')).to_contain_text('Amsterdam, North Holland, Netherlands')
+                    expect(vpn_page.locator('#vpnLivePanel')).to_contain_text('AS39351 · 31173 Services AB')
+                    expect(vpn_page.locator('#vpnExitIpVal')).to_have_text('185.199.•••.•••')
+                    vpn_page.locator('#vpnToggleIpMask').click()
+                    expect(vpn_page.locator('#vpnExitIpVal')).to_have_text('185.199.10.20')
+                    expect(vpn_page.locator('#vpnSpeedCard')).to_be_visible()
+                    expect(vpn_page.locator('#sideVpnBadge')).to_be_visible()
+                    for width,height,dev in [(1360,940,'desktop'),(390,844,'mobile')]:
+                        vpn_page.set_viewport_size({'width':width,'height':height})
+                        for dark,mode in [(False,'light'),(True,'dark')]:
+                            vpn_page.evaluate('(d)=>applyTheme(d)',dark)
+                            vpn_page.evaluate('()=>scrollTo(0,0)');no_overflow(vpn_page)
+                            screenshot(vpn_page,f'matrix-vpn-connected-{dev}-{mode}')
+                    # Run inline Connection Speed Check over enabled VPN
+                    vpn_page.evaluate('()=>applyTheme(false)')
+                    vpn_page.set_viewport_size({'width':1360,'height':940})
+                    vpn_page.locator('#vpnSpeedConsentCheck').check()
+                    vpn_page.locator('#vpnSpeedStartBtn').click()
+                    expect(vpn_page.locator('#vpnSpeedBody')).to_contain_text('142.5 Mbps',timeout=10000)
+                    expect(vpn_page.locator('#vpnSpeedComparison')).to_contain_text('200.0 Mbps')
+                    for width,height,dev in [(1360,940,'desktop'),(390,844,'mobile')]:
+                        vpn_page.set_viewport_size({'width':width,'height':height})
+                        vpn_page.evaluate('()=>scrollTo(0,0)');no_overflow(vpn_page)
+                        screenshot(vpn_page,f'matrix-vpn-speed-{dev}')
+                    # Disable VPN via switch -> live panel and VPN speed card hide cleanly
+                    vpn_page.set_viewport_size({'width':1360,'height':940})
+                    vpn_page.locator('label.vpn-switch').click()
+                    expect(vpn_page.locator('#vpnStateBadge')).to_have_text('Disconnected',timeout=10000)
+                    expect(vpn_page.locator('#vpnSpeedCard')).to_be_hidden()
+            finally:
+                vpn_page.close();vpn_site.shutdown();vpn_site.server_close();vpn_thread.join();vpn_desk.close()
             assert not errors,errors
             print('PASS: original blue/neutral light and dark palettes, centered settings, border-free slider tracks and compact engine rows verified; real UI verified default MP4, live link count, stable single favicon, range autosave 1–20 step 1, masked token, release-aware engine cards, usage chart, exact highlight share, backdrop dismissal and mobile/dark layouts without overflow.')
         finally:

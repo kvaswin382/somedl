@@ -66,12 +66,15 @@ def parse_result(data):
 
 def history_csv(history,timezone="UTC"):
     out=io.StringIO(newline='')
-    fields=['finished','status','engine','download_mbps','upload_mbps','latency_ms','jitter_ms','server','location','isp','detail']
+    fields=['finished','status','engine','download_mbps','upload_mbps','latency_ms','jitter_ms','server','location','isp','vpn','detail']
     writer=csv.writer(out);writer.writerow(fields)
     for row in history:
         values=[]
         for key in fields:
-            value=row.get(key,'legacy-http' if key=='engine' else '')
+            if key=='vpn':
+                value=(f"VPN ({row.get('vpn_protocol') or 'tunnel'}: {row.get('vpn_location') or row.get('vpn_profile') or 'active'})" if row.get('vpn_active') else 'Direct')
+            else:
+                value=row.get(key,'legacy-http' if key=='engine' else '')
             if key=='finished' and isinstance(value,(float,int)):
                 import datetime
                 from zoneinfo import ZoneInfo
@@ -104,7 +107,7 @@ class SpeedTest:
             return dict(self.result,history=self.history(),installed=bool(self.binary),
                         consent=bool(self.desk.get_setting('ookla_consent',False)))
 
-    def start(self,accept_terms=False):
+    def start(self,accept_terms=False,vpn_context=None):
         with self.lock:
             if self.result['status']=='running':
                 raise ValueError('A speed test is already running on the host')
@@ -117,10 +120,17 @@ class SpeedTest:
                 if accept_terms is not True:
                     raise ValueError('Read and accept Ookla’s license, terms and privacy notice before testing')
                 self.desk.set_setting('ookla_consent',{'accepted_at':time.time(),'engine':'Ookla CLI 1.2'})
+            if vpn_context is None:
+                import vpn as vpn_mod
+                vpn_context=vpn_mod.speedtest_context(self.desk)
             self.last_start=time.monotonic()
             self.cancelled=False
             self.result={'id':secrets.token_hex(8),'engine':ENGINE,'status':'running','phase':'starting','started':time.time(),
-                         'detail':'Selecting a nearby test server…','progress':0}
+                         'detail':'Selecting a nearby test server…','progress':0,
+                         'vpn_active':bool((vpn_context or {}).get('vpn_active')),
+                         'vpn_profile':str((vpn_context or {}).get('vpn_profile') or ''),
+                         'vpn_protocol':str((vpn_context or {}).get('vpn_protocol') or ''),
+                         'vpn_location':str((vpn_context or {}).get('vpn_location') or '')}
             self.thread=threading.Thread(target=self.run,daemon=True)
             self.thread.start()
 

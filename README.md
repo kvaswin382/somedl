@@ -1,6 +1,6 @@
 # ZDL
 
-**v3.2.0** · Self-hosted LAN media downloader, BitTorrent frontend, standalone Reels gallery, and multi-drive External Storage workspace for Ubuntu & Debian.
+**v3.3.0** · Self-hosted LAN media downloader, BitTorrent frontend, standalone Reels gallery, multi-drive External Storage, and built-in WireGuard/OpenVPN client for Ubuntu & Debian.
 
 ---
 
@@ -9,6 +9,7 @@
 - **Media & Social Queue** — Separate **General**, **Instagram**, and **Threads** execution lanes with concurrency controls, domain cookies, custom yt-dlp extractor plugins, and sandboxed Chromium fallback (carousel + DASH muxing + live progress telemetry).
 - **BitTorrent via Transmission** — Magnet links and multi-file `.torrent` batches with duplicate-copy protection, per-drive selection, file selection, tracker management, and memory/peer ceilings.
 - **Multi-Drive External Storage & Overflow Failover** — Mount `/srv/zedair-ssd` plus additional secondary drives (`/srv/zedair-drives/<id>`), choose a default write drive in Settings, and automatically spill over to the next ready drive when space runs low (single-drive setups work out of the box with zero extra configuration).
+- **WireGuard & OpenVPN Client (`Settings → VPN`)** — Toggle VPN routing for all downloaders, torrents, extractors, and cloud tools while preserving local LAN & Web UI access; shows live exit IP, location, ISP/ASN, RX/TX throughput, and inline VPN Speedtest comparisons.
 - **File Explorer & Cross-Drive Cleaner** — Chunked binary uploads, grid/list browser with video/image previews, cross-drive Move/Copy, byte-verified duplicate finder (`DD Mon YY` creation dates + thumbnails), large file scanner, and safe cache/incomplete stage cleanup.
 - **Standalone Reels Player (`/reels`)** — Vertical swipe/scroll media feed across selected folders & subfolders with lookahead preloading, toggleable info overlay, and `/reels/settings`.
 - **Rclone Cloud & Backups** — Interactive remote wizard, cloud-direct streaming downloads, one-time & scheduled `TAR` / `TAR.GZ` / AES-256 `7z` backups (`All Drives + System` supported), and LAN HTTP/WebDAV/FTP streaming.
@@ -82,7 +83,7 @@ git pull --ff-only
 sudo bash upgrade.sh
 ```
 
-Refresh your browser (`Ctrl+F5`) and verify `Settings → About` displays **`v3.2.0`**.
+Refresh your browser (`Ctrl+F5`) and verify `Settings → About` displays **`v3.3.0`**.
 
 Rollback if needed:
 

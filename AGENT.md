@@ -1,6 +1,6 @@
 # AGENT.md — Architecture & Development Guide for AI Agents
 
-Welcome to **ZDL** (`v3.2.0`). This document captures the complete codebase architecture, runtime invariants, security rules, test structure, and development conventions so any AI agent can work safely and effectively on this repository.
+Welcome to **ZDL** (`v3.3.0`). This document captures the complete codebase architecture, runtime invariants, security rules, test structure, and development conventions so any AI agent can work safely and effectively on this repository.
 
 ---
 
@@ -26,7 +26,7 @@ ZDL is a zero-build, single-host Python + vanilla JS web server built on Python'
 
 1. **Internal Linux System Identifiers (Preserved across v2 → v3 upgrades):**
    - Directories: `/opt/zedair`, `/var/lib/zedair`, `/etc/zedair`, `/srv/zedair-ssd`, media root `self.mount / 'Zedair'` (`/srv/zedair-ssd/Zedair`)
-   - Systemd units & Polkit rules: `zedair.service`, `zedair-transmission.service`, `zedair-local.socket`, `zedair-local.service`, `zedair-memory.service`, `zedair-reboot.service`, `49-zedair-system.rules`
+   - Systemd units & Polkit rules: `zedair.service`, `zedair-transmission.service`, `zedair-local.socket`, `zedair-local.service`, `zedair-memory.service`, `zedair-reboot.service`, `zedair-vpn.service`, `zedair-vpn-boot.service`, `zedair-openvpn.service`, `49-zedair-system.rules`
    - Wire Headers & Cookie: `X-Zedair-CSRF`, `X-Zedair-Upload`, `X-Zedair-Offset`, `zedair_session`
    - File Ownership / Reservation Prefixes: `ZEDAIR-RESERVED:`, `ZEDAIR-FILEOP:`, `.zedair-upload-`, `zedair-<appid>` backup folder prefix
    - API JSON Field Keys: keep `data.ssd` (`systemstats`), `scope='ssd'` (`backups`/`schedules`), `ssd_uuid` (`config.json`) intact; only **user-facing UI copy & error strings** say `ZDL` and `External Storage`.
@@ -49,7 +49,8 @@ ZDL is a zero-build, single-host Python + vanilla JS web server built on Python'
 ## 3. Repository Code Map
 
 ### Backend Modules
-- `server.py` — HTTP router (`Handler`), DB schema/migrations, `Desk` state/queues/notifications/snapshot (`version: '3.2.0'`).
+- `server.py` — HTTP router (`Handler`), DB schema/migrations, `Desk` state/queues/notifications/snapshot (`version: '3.3.0'`).
+- `vpn.py`, `vpn_control.py` — WireGuard/OpenVPN config parsing & directive sanitization, root-only `zedair-vpn.service` lifecycle with LAN reply-route preservation (`table 51821`), exit geo/IP lookup, RX/TX stats, and VPN-tagged Speedtest execution.
 - `storage_drives.py`, `drive_control.py`, `manage-drives.sh` — Multi-drive registry, UUID validation, default drive + overflow failover selection, SQLite schema migration, and root mount management helper.
 - `reels.py` — Standalone Reels slideshow backend (`reels_media` SQLite catalog, recursive subfolder matching & roll-up tree, incremental index hooks, random/recent batching).
 - `download_engine.py` — Single-URL resolution pipeline, share redirect unwrapping, DASH audio/video muxing via FFmpeg, fallback to `browser_capture.py`.
@@ -71,6 +72,7 @@ ZDL is a zero-build, single-host Python + vanilla JS web server built on Python'
 - `static/queue_ux.js` — 2-step Download wizard, Queue policy banners & lane bulk actions, Touch range slider `Adjust` guard.
 - `static/extras.js` — Rclone suite (One-Time/Scheduled backups, Remotes wizard + provider filter, Cloud browse/downloads, Streaming server), Process Monitor drawer, Usage SVG bar chart, Categorized Activity journal, Engines & Custom Extractor Plugin manager (`Inspect Code` + `Domain Rule Tester`).
 - `static/cleaner.js` — Unified Cleaner (`Duplicates`, `Large Files`, `Cache & Incomplete`), thumbnail/date (`DD Mon YY`)/size cards, auto-select older/newer duplicate helpers, cache & incomplete stage inspector + preview modal.
+- `static/vpn.js` — `Settings → VPN` toggle switch, WireGuard/OpenVPN importer & profile manager, live location/IP/ISP/throughput cards, and inline VPN Speedtest panel.
 - `static/reels.html`, `static/reels.css`, `static/reels.js` — Standalone Instagram Reels–style vertical media player (`/reels`) and standalone Reels Settings (`/reels/settings`) with active lookahead Blob/video caching.
 
 ---

@@ -59,6 +59,7 @@
       <span id="connection" class="conn-badge">Connected</span>
       <span id="holdStatus" class="hold-badge">Active</span>
     </div>
+    <button id="sideVpnBadge" type="button" class="side-vpn-bar" hidden></button>
 
     <nav class="nav" aria-label="Workspace sections">
       <button type="button" data-page="queue" class="selected"><span class="nav-ico" data-ico="queue"></span><span class="nav-label">Queue</span></button>
@@ -416,6 +417,7 @@
           <button type="button" data-settings-tab="backup" class="pill">Rclone</button>
           <button type="button" data-settings-tab="usage" class="pill">Usage</button>
           <button type="button" data-settings-tab="system" class="pill">System</button>
+          <button type="button" data-settings-tab="vpn" class="pill">VPN</button>
           <button type="button" data-settings-tab="activity" class="pill">Activity</button>
           <button type="button" data-settings-tab="account" class="pill">Account</button>
           <button type="button" data-settings-tab="about" class="pill">About</button>
@@ -1138,6 +1140,180 @@
           </div>
         </section>
 
+        <!-- 8b. VPN -->
+        <section data-settings-panel="vpn" class="settings-panel" hidden>
+          <div class="stack">
+            <div class="card panel-card stack" id="vpnConnectionCard">
+              <div class="section-head vpn-head">
+                <div>
+                  <div class="row-actions">
+                    <h3>VPN Connection</h3>
+                    <span id="vpnStateBadge" class="badge">Disconnected</span>
+                  </div>
+                  <p class="muted card-desc">Routes all downloads, torrents, extractors, and cloud tools through WireGuard or OpenVPN while keeping LAN access reachable.</p>
+                </div>
+                <div class="vpn-header-controls">
+                  <select id="vpnActiveSelect" class="control" aria-label="Active VPN profile"></select>
+                  <label class="vpn-switch" for="vpnToggle">
+                    <input id="vpnToggle" type="checkbox" role="switch">
+                    <span class="vpn-slider" aria-hidden="true"></span>
+                    <span id="vpnToggleLabel">VPN Off</span>
+                  </label>
+                </div>
+              </div>
+
+              <div id="vpnEngineWarn" class="inline-alert warn" hidden></div>
+              <div id="vpnErrorBox" class="inline-alert error" hidden></div>
+              <div id="vpnLivePanel" class="stack" hidden></div>
+
+              <div id="vpnSpeedCard" class="sub-card vpn-speed-box stack" hidden>
+                <div class="section-head">
+                  <div>
+                    <div class="row-actions">
+                      <h4>Connection Speed (Over VPN)</h4>
+                      <span id="vpnSpeedComparison" class="badge" hidden></span>
+                    </div>
+                    <p id="vpnSpeedDetail" class="muted card-desc">Measure real throughput through the active VPN tunnel via Ookla CLI.</p>
+                  </div>
+                  <div class="row-actions">
+                    <button id="vpnSpeedHoldBtn" type="button" class="small-btn" hidden>Hold Queue</button>
+                    <button id="vpnSpeedStartBtn" type="button" class="primary">Check Connection Speed</button>
+                    <button id="vpnSpeedCancelBtn" type="button" class="danger-outline" hidden>Stop Test</button>
+                  </div>
+                </div>
+                <div id="vpnSpeedBody" class="stack"></div>
+              </div>
+            </div>
+
+            <div class="card panel-card stack" id="vpnProfilesCard">
+              <div class="section-head">
+                <div>
+                  <h3>VPN Profiles &amp; Configuration</h3>
+                  <p class="muted card-desc">Store WireGuard or OpenVPN configs safely with command-hook sanitization and LAN reply routing.</p>
+                </div>
+                <button id="vpnNewProfileBtn" type="button" class="small-btn" hidden>New Profile</button>
+              </div>
+
+              <div id="vpnProfilesList" class="stack"></div>
+
+              <form id="vpnProfileForm" class="sub-card stack">
+                <div class="section-head">
+                  <h4 id="vpnFormHeading">Add VPN Profile</h4>
+                  <div class="segmented" role="group" aria-label="VPN Protocol">
+                    <button type="button" data-vpn-proto="wireguard" class="selected">WireGuard</button>
+                    <button type="button" data-vpn-proto="openvpn">OpenVPN</button>
+                  </div>
+                </div>
+
+                <div class="form-row two-col">
+                  <div>
+                    <label for="vpnProfileName">Profile Name</label>
+                    <input id="vpnProfileName" name="name" maxlength="64" required placeholder="e.g. Netherlands WireGuard">
+                  </div>
+                  <div>
+                    <label>Configuration Input</label>
+                    <div class="segmented" role="group" aria-label="Config Input Mode">
+                      <button type="button" data-vpn-input="file" class="selected">Upload File</button>
+                      <button type="button" data-vpn-input="paste">Paste Config</button>
+                      <button type="button" id="vpnFieldsModeBtn" data-vpn-input="fields">Manual Fields</button>
+                    </div>
+                  </div>
+                </div>
+
+                <div id="vpnFileWrap">
+                  <label for="vpnFileInput" id="vpnFileLabel">Upload <code>.conf</code> File</label>
+                  <input id="vpnFileInput" type="file" accept=".conf,.ovpn">
+                  <small id="vpnFileChosen" class="hint"></small>
+                </div>
+
+                <div id="vpnPasteWrap" hidden>
+                  <label for="vpnConfigText" id="vpnConfigLabel">Configuration Text</label>
+                  <textarea id="vpnConfigText" name="config" rows="6" placeholder="[Interface]&#10;PrivateKey = ..."></textarea>
+                </div>
+
+                <div id="vpnWgFieldsWrap" class="stack" hidden>
+                  <div class="form-row two-col">
+                    <div>
+                      <label for="vpnWgPrivKey">Interface Private Key</label>
+                      <input id="vpnWgPrivKey" type="password" autocomplete="off" placeholder="Base64 32-byte key">
+                    </div>
+                    <div>
+                      <label for="vpnWgAddress">Interface Address (CIDR)</label>
+                      <input id="vpnWgAddress" placeholder="10.66.0.2/32">
+                    </div>
+                  </div>
+                  <div class="form-row two-col">
+                    <div>
+                      <label for="vpnWgDns">DNS Servers (optional)</label>
+                      <input id="vpnWgDns" placeholder="10.64.0.1">
+                    </div>
+                    <div>
+                      <label for="vpnWgKeepalive">Persistent Keepalive (sec)</label>
+                      <input id="vpnWgKeepalive" type="number" min="0" max="3600" value="25">
+                    </div>
+                  </div>
+                  <div class="form-row two-col">
+                    <div>
+                      <label for="vpnWgPubKey">Peer Public Key</label>
+                      <input id="vpnWgPubKey" autocomplete="off" placeholder="Base64 peer public key">
+                    </div>
+                    <div>
+                      <label for="vpnWgPsk">Peer Preshared Key (optional)</label>
+                      <input id="vpnWgPsk" type="password" autocomplete="off" placeholder="Optional Base64 PSK">
+                    </div>
+                  </div>
+                  <div class="form-row two-col">
+                    <div>
+                      <label for="vpnWgEndpoint">Peer Endpoint (<code>host:port</code>)</label>
+                      <input id="vpnWgEndpoint" placeholder="vpn.example.com:51820">
+                    </div>
+                    <div>
+                      <label for="vpnWgAllowed">Allowed IPs</label>
+                      <input id="vpnWgAllowed" value="0.0.0.0/0, ::/0">
+                    </div>
+                  </div>
+                </div>
+
+                <div id="vpnOvpnAuthWrap" class="stack" hidden>
+                  <div class="form-row two-col">
+                    <div>
+                      <label for="vpnUsername">OpenVPN Username (optional)</label>
+                      <input id="vpnUsername" name="username" autocomplete="off" placeholder="Required if config uses auth-user-pass">
+                    </div>
+                    <div>
+                      <label for="vpnPassword">OpenVPN Password (optional)</label>
+                      <input id="vpnPassword" name="password" type="password" autocomplete="new-password" placeholder="Leave blank to keep saved">
+                    </div>
+                  </div>
+                  <label id="vpnClearAuthWrap" class="switch-row" hidden>
+                    <input id="vpnClearAuth" type="checkbox">
+                    <span>Clear stored OpenVPN username &amp; password</span>
+                  </label>
+                </div>
+
+                <div class="switch-grid">
+                  <label class="switch-row"><input id="vpnPreserveLan" type="checkbox" checked><span>Keep LAN &amp; Web UI reachable locally</span></label>
+                  <label class="switch-row"><input id="vpnUseDns" type="checkbox" checked><span>Use VPN DNS servers</span></label>
+                  <label class="switch-row"><input id="vpnAutoConnect" type="checkbox"><span>Auto-connect on system boot</span></label>
+                </div>
+
+                <div class="row-actions">
+                  <button id="vpnSaveBtn" type="submit" class="primary">Save VPN Profile</button>
+                  <button id="vpnCancelEditBtn" type="button" hidden>Cancel Edit</button>
+                </div>
+              </form>
+            </div>
+
+            <details class="card panel-card">
+              <summary>VPN Diagnostics &amp; Routing Info</summary>
+              <div class="stack top-gap">
+                <div id="vpnDiagEngines" class="kv"></div>
+                <pre id="vpnDiagLog" class="log"></pre>
+              </div>
+            </details>
+          </div>
+        </section>
+
         <!-- 9. ACTIVITY -->
         <section data-settings-panel="activity" class="settings-panel" hidden>
           <div class="card panel-card stack">
@@ -1203,7 +1379,7 @@
               <div>
                 <div class="row-actions">
                   <h2 style="margin:0">ZDL</h2>
-                  <span id="appVersion" class="badge accent">v3.2.0</span>
+                  <span id="appVersion" class="badge accent">v3.3.0</span>
                 </div>
                 <p class="muted card-desc">Self-hosted media downloader, torrent client bridge, and External Storage manager.</p>
               </div>
@@ -1568,5 +1744,6 @@
 <script src="/extras.js"></script>
 <script src="/queue_ux.js"></script>
 <script src="/cleaner.js"></script>
+<script src="/vpn.js"></script>
 </body>
 </html>

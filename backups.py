@@ -131,7 +131,7 @@ def backup(desk,job,options):
                     rel=p.relative_to(desk.state)
                     if p==snapshot or p.name.startswith('.') or any(x in ('favicon-cache','transmission','engine-releases.json') for x in rel.parts):continue
                     if p.name in ('desk.sqlite3','desk.sqlite3-wal','desk.sqlite3-shm') or p.name.startswith(('video-','profile-','gallery-')):continue
-                    if p.suffix in ('.txt','.json','.conf') or p.name=='backup-password' or 'cookies' in rel.parts:add(tar,p,'system/state/'+rel.as_posix())
+                    if p.suffix in ('.txt','.json','.conf') or p.name=='backup-password' or 'cookies' in rel.parts or 'vpn' in rel.parts:add(tar,p,'system/state/'+rel.as_posix())
                 config=json.dumps(desk.config).encode();info=tarfile.TarInfo('system/config.json');info.size=len(config);info.mode=0o600;tar.addfile(info,io.BytesIO(config))
             if scope in ('ssd','both','selected','all_drives'):
                 from storage_tools import visible_files

@@ -222,6 +222,8 @@ class Desk:
         reels_mod.ensure_schema(self.db)
         import storage_drives
         storage_drives.ensure_schema(self.db)
+        import vpn as vpn_mod
+        vpn_mod.ensure_schema(self.db)
         if not self.db.execute("SELECT 1 FROM settings WHERE key='instagram_download_fix_v131'").fetchone():
             # v1.3's print-only profile command produced false counts and could leave
             # an empty job stuck in publication. Do not touch direct URLs or files.
@@ -1140,15 +1142,16 @@ class Desk:
 
     def snapshot(self):
         import storage_drives
+        import vpn as vpn_mod
         jobs = self.rows("SELECT * FROM jobs WHERE remove_requested=0 ORDER BY CASE WHEN status='running' THEN 0 WHEN status IN ('queued','retry','blocked','paused') THEN 1 ELSE 2 END, CASE WHEN status IN ('queued','retry','blocked','paused') THEN position ELSE -created END LIMIT 10000")
         for job in jobs:
             job.update(self.live_progress(job['id']))
             job.pop('last_error', None)
-        return {'threads_policy':{'next_start':self.get_setting('threads_next_start',0),'review':self.get_setting('threads_review_required',False),'cooldown_until':self.get_setting('threads_cooldown_until',0)},'instagram_policy':{'review':self.get_setting('instagram_review_required',False),'cooldown_until':self.get_setting('instagram_cooldown_until',0),'next_start':self.get_setting('instagram_next_start',0)},'queue_resource_notice':self.queue_resource_notice,'storage': self.storage(), 'drives': storage_drives.all_status(self), 'jobs': jobs, 'torrents': self.torrents,
+        return {'threads_policy':{'next_start':self.get_setting('threads_next_start',0),'review':self.get_setting('threads_review_required',False),'cooldown_until':self.get_setting('threads_cooldown_until',0)},'instagram_policy':{'review':self.get_setting('instagram_review_required',False),'cooldown_until':self.get_setting('instagram_cooldown_until',0),'next_start':self.get_setting('instagram_next_start',0)},'queue_resource_notice':self.queue_resource_notice,'storage': self.storage(), 'drives': storage_drives.all_status(self), 'vpn': vpn_mod.summary(self), 'jobs': jobs, 'torrents': self.torrents,
                 'torrent_error': self.torrent_error, 'telegram_result':self.get_setting('telegram_last_result',{}), 'settings_schema':engine_settings.schema(), 'settings': {**self.settings(),'instagram_rapidapi_saved_keys':['••••'+k[-4:] if len(k)>4 else '••••' for k in self.get_setting('instagram_rapidapi_keys','').split()],'instagram_rapidapi_keys':'','instagram_rapidapi_key_count':len(self.get_setting('instagram_rapidapi_keys','').split()),'telegram_bot_token':'','telegram_token_set':bool(self.get_setting('telegram_bot_token',''))}, 'speedtest': self.speedtest.snapshot(),
                 'cookies': {s: (self.state / ('cookies-' + s + '.txt')).exists() for s in COOKIE_SLOTS},
                 'platforms': self.platform_settings(), 'cookie_status': {s: platforms.cookie_status(self.state,s) for s in COOKIE_SLOTS},
-                'engine_versions':self.engine_versions,'uptime': int(now()-self.started), 'version': '3.2.0', 'about': {'name': 'ZDL', 'version': '3.2.0', 'semver': {'major': 3, 'minor': 2, 'patch': 0}, 'python': f'{sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}', 'app_dir': str(HERE), 'state_dir': str(self.state), 'storage_root': str(self.root)}, 'tools': {'facebook_browser': profiles.browser_ready(), 'local_url': 'http://zed.local', 'local_enabled': Path('/etc/zedair/local-address-enabled').exists()}, 'session_days': DAYS}
+                'engine_versions':self.engine_versions,'uptime': int(now()-self.started), 'version': '3.3.0', 'about': {'name': 'ZDL', 'version': '3.3.0', 'semver': {'major': 3, 'minor': 3, 'patch': 0}, 'python': f'{sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}', 'app_dir': str(HERE), 'state_dir': str(self.state), 'storage_root': str(self.root)}, 'tools': {'facebook_browser': profiles.browser_ready(), 'local_url': 'http://zed.local', 'local_enabled': Path('/etc/zedair/local-address-enabled').exists()}, 'session_days': DAYS}
 
     def add_stories(self,data):
         from instagram_story import target
@@ -1423,6 +1426,7 @@ class Handler(BaseHTTPRequestHandler):
             '/extras.js': 'extras.js',
             '/queue_ux.js': 'queue_ux.js',
             '/cleaner.js': 'cleaner.js',
+            '/vpn.js': 'vpn.js',
             '/reels.js': 'reels.js',
             '/style.css': 'style.css',
             '/reels.css': 'reels.css',
@@ -1502,6 +1506,9 @@ class Handler(BaseHTTPRequestHandler):
         elif p.path == '/api/drives':
             import storage_drives
             self.reply({**storage_drives.all_status(d), 'detected': storage_drives.discover_block_devices(d)})
+        elif p.path == '/api/vpn':
+            import vpn as vpn_mod
+            self.reply(vpn_mod.full_status(d, refresh_geo=query.get('refresh', [''])[0] == '1'))
         elif p.path == '/api/system/control':
             try:self.reply(json.loads(Path('/var/lib/zedair-updates/system.json').read_text()))
             except (OSError,ValueError):self.reply({})
@@ -2027,6 +2034,34 @@ class Handler(BaseHTTPRequestHandler):
                 d.speedtest.cancel()
             else:
                 raise APIError('Unknown speed-test action')
+        elif path == '/api/vpn/profile':
+            import vpn as vpn_mod
+            res=vpn_mod.save_profile(d,data)
+            self._audit_detail='Updated VPN profiles'
+            self._audit_category='system'
+            self.reply({'ok':True,'result':res,'vpn':vpn_mod.full_status(d,refresh_geo=False)});return
+        elif path == '/api/vpn/toggle':
+            import vpn as vpn_mod
+            res=vpn_mod.toggle(d,data)
+            self._audit_detail='VPN enabled' if res.get('enabled') else 'VPN disabled'
+            self._audit_category='system'
+            self.reply({'ok':True,'vpn':res});return
+        elif path == '/api/vpn/geo':
+            import vpn as vpn_mod
+            self.reply({'ok':True,'geo':vpn_mod.lookup_geo(d,force=True)});return
+        elif path == '/api/vpn/speedtest':
+            import vpn as vpn_mod
+            act=data.get('action')
+            if act=='start':
+                st=vpn_mod.full_status(d,refresh_geo=False)
+                if not st.get('enabled') or st.get('status')!='connected':
+                    raise APIError('Enable and connect VPN before running a VPN connection speed check',409)
+                d.speedtest.start(accept_terms=data.get('accept_terms',False),vpn_context=vpn_mod.speedtest_context(d))
+            elif act=='cancel':
+                d.speedtest.cancel()
+            else:
+                raise APIError('Unknown VPN speed-test action')
+            self.reply({'ok':True,'speedtest':d.speedtest.snapshot()});return
         elif path == '/api/file/delete':
             d.delete_file(data)
         elif path == '/api/reels/feed':

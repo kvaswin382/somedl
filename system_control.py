@@ -46,8 +46,10 @@ def install():
         p.write_text('[Unit]\nDescription=Zedair '+action+' control\n[Service]\nType=oneshot\nExecStart=/opt/zedair/venv/bin/python /opt/zedair/system_control.py '+action+'\nTimeoutStartSec=45\nUMask=0077\n')
         p.chmod(0o644)
     p=Path('/etc/polkit-1/rules.d/49-zedair-system.rules')
-    p.write_text('polkit.addRule(function(action, subject) {\n if (subject.user === "zedair" && action.id === "org.freedesktop.systemd1.manage-units" && action.lookup("verb") === "start" && ["zedair-memory.service","zedair-reboot.service"].indexOf(action.lookup("unit")) !== -1) return polkit.Result.YES;\n});\n')
+    p.write_text('polkit.addRule(function(action, subject) {\n if (subject.user === "zedair" && action.id === "org.freedesktop.systemd1.manage-units" && action.lookup("verb") === "start" && ["zedair-memory.service","zedair-reboot.service","zedair-vpn.service"].indexOf(action.lookup("unit")) !== -1) return polkit.Result.YES;\n});\n')
     p.chmod(0o644)
+    import vpn_control
+    vpn_control.install()
     # Upgrade the old 300 MiB unit without replacing mount/security directives.
     drop=Path('/etc/systemd/system/zedair-transmission.service.d/20-memory.conf');drop.parent.mkdir(exist_ok=True)
     try:s,_=settings();limit=max(128,min(1536,int(s.get('torrent_memory_mib',1024))))
