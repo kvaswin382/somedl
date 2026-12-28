@@ -573,6 +573,7 @@ body.dark .usage-ring .ring-fg{stroke:var(--accent-text)}
 }
 .routing-banner.is-preset{border-color:rgba(31,122,76,.45);background:rgba(31,122,76,.07)}
 .routing-banner.is-missing{border-color:rgba(167,103,20,.4);background:rgba(167,103,20,.08)}
+.engine-tabs .pill.selected .badge{background:rgba(255,255,255,.22);color:#fff;border-color:transparent}
 
 /* Dialogs */
 dialog.dialog{

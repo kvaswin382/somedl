@@ -1220,6 +1220,8 @@ with sync_playwright() as pw:
                     md_page.set_viewport_size({'width':width,'height':height})
                     md_page.locator('[data-page=queue]').click()
                     md_page.locator('[data-open=downloadDialog]').first.click()
+                    md_page.locator('#downloadForm [name=urls]').fill('https://files.example.org/test.mp4')
+                    md_page.locator('#downloadNext').click()
                     expect(md_page.locator('#dlDriveWrap')).to_be_visible()
                     expect(md_page.locator('#dlDrive option')).to_have_count(3)
                     no_overflow(md_page);screenshot(md_page,f'matrix-multidrive-download-{dev}')

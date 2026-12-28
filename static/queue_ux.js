@@ -225,7 +225,7 @@ function evaluateDownloadRouting() {
       $('#dlRoutingTitle').textContent = `Auto-routed to ${uniqueFolders.length} preset folders`;
       $('#dlRoutingSub').textContent = `${uniqueFolders.join(', ')} — ready to queue directly from Step 1.`;
     }
-    $('#dlOptInBtn').textContent = 'Change Folder / Options';
+    $('#dlOptInBtn').textContent = 'Customize';
   } else {
     banner.className = 'routing-banner is-missing stack';
     $('#dlRoutingBadge').className = 'badge warn';
