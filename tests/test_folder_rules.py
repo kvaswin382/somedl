@@ -69,7 +69,7 @@ class FolderRulesTests(unittest.TestCase):
         self.assertEqual(resp.status, 200)
         cookie = resp.getheader('Set-Cookie').split(';', 1)[0]
         _, auth = self._http(port, 'GET', '/api/auth', headers={'Cookie': cookie})
-        return {'Cookie': cookie, 'X-CSRF-Token': auth['csrf']}
+        return {'Cookie': cookie, 'X-Zedair-CSRF': auth['csrf']}
 
     def test_multi_domain_presets_specificity_and_validation(self):
         # Multiple domains in one rule pointing to the same nested folder
