@@ -271,7 +271,10 @@ function openDialog(id) {
     lastFocusBeforeDialog = document.activeElement;
     dlg.showModal();
   }
-  if (dlg.id === 'downloadDialog' && typeof evaluateDownloadRouting === 'function') evaluateDownloadRouting();
+  if (dlg.id === 'downloadDialog') {
+    if (typeof setDownloadStep === 'function') setDownloadStep(0);
+    if (typeof evaluateDownloadRouting === 'function') evaluateDownloadRouting();
+  }
   if (!$('#toast').hidden) mountToastToTopLayer();
 }
 
