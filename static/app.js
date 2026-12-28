@@ -271,6 +271,7 @@ function openDialog(id) {
     lastFocusBeforeDialog = document.activeElement;
     dlg.showModal();
   }
+  if (dlg.id === 'downloadDialog' && typeof evaluateDownloadRouting === 'function') evaluateDownloadRouting();
   if (!$('#toast').hidden) mountToastToTopLayer();
 }
 
@@ -1087,10 +1088,12 @@ $('#downloadForm').onsubmit = async ev => {
   const urls = cleanLinks(fd.get('urls'));
   if (!urls.length) { toast('Add at least one valid HTTP/HTTPS URL.', 'warning'); return; }
   await action(async () => {
+    const rawFolder = String(fd.get('folder') || '').trim();
     const res = await api('jobs', {
       urls,
       drive: String(fd.get('drive') || ''),
-      folder: String(fd.get('folder') || '').trim(),
+      folder: rawFolder,
+      folder_selected: typeof folderEdited !== 'undefined' && folderEdited && !rawFolder,
       quality: fd.get('quality'),
       container: fd.get('container'),
       cookie_profile: fd.get('cookie_profile'),
@@ -2369,6 +2372,7 @@ function renderPlatform() {
   $('#rapidSaveThumb').checked = !!s.instagram_rapidapi_save_thumb;
   $('#rapidApiSavedCount').textContent = `${s.instagram_rapidapi_key_count || 0} keys`;
   $('#rapidKeysSaved').textContent = (s.instagram_rapidapi_saved_keys || []).length ? 'Saved: ' + s.instagram_rapidapi_saved_keys.join(', ') : 'No RapidAPI keys saved.';
+  if (typeof renderDomainRules === 'function') renderDomainRules();
 }
 
 $$('[data-platform]').forEach(b => b.onclick = () => { currentPlatform = b.dataset.platform; renderPlatform(); });
@@ -2668,6 +2672,8 @@ async function refresh() {
     if (currentPage === 'speed') renderSpeed();
     if (currentPage === 'tools') renderTools();
     if (currentPage === 'settings' && settingsTab === 'storage') renderStoragePanel();
+    if (currentPage === 'settings' && settingsTab === 'platforms' && typeof renderDomainRules === 'function') renderDomainRules();
+    if (currentPage === 'settings' && settingsTab === 'engines' && typeof updateEnginePluginBadges === 'function') updateEnginePluginBadges();
     if (currentPage === 'settings' && settingsTab === 'vpn' && typeof pollVpnView === 'function') pollVpnView();
     if (currentPage === 'settings' && settingsTab === 'about') renderAbout();
     if (typeof pollTasks === 'function') pollTasks();
@@ -2700,6 +2706,7 @@ async function boot() {
   applyTheme(darkMode);
   syncBrowserExplorerPos(false);
   attachFolderCombo($('#dlFolder'), $('#folderSuggestionsMenu'), { getDrive: () => $('#dlDrive')?.value || '' });
+  attachFolderCombo($('#ruleFolder'), $('#ruleFolderMenu'), { getDrive: () => $('#ruleDrive')?.value || '' });
   attachFolderCombo($('#torrentFolder'), $('#torrentForm .folder-menu'), { getDrive: () => $('#torrentDrive')?.value || '' });
   attachFolderCombo($('#organizeFolder'), $('#organizeForm .folder-menu'), { getDrive: () => ($('#organizeDriveWrap')?.hidden ? currentDrive : $('#organizeDrive')?.value) || currentDrive });
   attachFolderCombo($('#profileFolder'), $('#profileForm .folder-menu'));

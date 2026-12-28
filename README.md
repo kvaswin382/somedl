@@ -6,7 +6,7 @@
 
 ## Features
 
-- **Media & Social Queue** — Separate **General**, **Instagram**, and **Threads** execution lanes with concurrency controls, domain cookies, custom yt-dlp extractor plugins, and sandboxed Chromium fallback (carousel + DASH muxing + live progress telemetry).
+- **Media & Social Queue** — Separate **General**, **Instagram**, and **Threads** execution lanes with concurrency controls, domain cookies, predefined multi-domain folder presets (`Settings → Platforms`, queuing matching URLs directly from Step 1), dedicated **yt-dlp Extractor Plugins** workspace (`Settings → Engines → yt-dlp Plugins`), and sandboxed Chromium fallback (carousel + DASH muxing + live progress telemetry).
 - **BitTorrent via Transmission** — Magnet links and multi-file `.torrent` batches with duplicate-copy protection, per-drive selection, file selection, tracker management, and memory/peer ceilings.
 - **Multi-Drive External Storage & Overflow Failover** — Mount `/srv/zedair-ssd` plus additional secondary drives (`/srv/zedair-drives/<id>`), choose a default write drive in Settings, and automatically spill over to the next ready drive when space runs low (single-drive setups work out of the box with zero extra configuration).
 - **WireGuard & OpenVPN Client (`Settings → VPN`)** — Toggle VPN routing for all downloaders, torrents, extractors, and cloud tools while preserving local LAN & Web UI access; shows live exit IP, location, ISP/ASN, RX/TX throughput, and inline VPN Speedtest comparisons.

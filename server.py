@@ -452,7 +452,9 @@ class Desk:
                 raise APIError('This platform is disabled in Settings')
             safe_relative(platforms.platform_folder(url,self.platform_settings()))
             clean.append((url, kind))
+        import folder_rules
         result = []
+        destinations = []
         with self.lock:
             existing={url_key(r['url']) for r in self.rows("SELECT url FROM jobs WHERE remove_requested=0 AND status!='cancelled'")}
             pending=[]
@@ -465,7 +467,19 @@ class Desk:
             for url,kind in pending:
                 jid = secrets.token_hex(6)
                 prefs = self.platform_settings()[platforms.platform_for(url)]
-                subdir = '' if folder or data.get('folder_selected') is True else platforms.platform_folder(url,self.platform_settings())
+                preset = folder_rules.resolve_preset(self, url, safe_relative)
+                subdir = '' if folder or data.get('folder_selected') is True else (
+                    preset['folder'] if preset['has_preset'] else platforms.platform_folder(url,self.platform_settings())
+                )
+                job_drive = req_drive
+                if not job_drive and not folder and data.get('folder_selected') is not True and preset.get('drive'):
+                    try:
+                        job_drive = self.resolve_drive(preset['drive']).id
+                    except APIError:
+                        job_drive = ''
+                dest_rel = folder or subdir or 'Root'
+                if dest_rel not in destinations:
+                    destinations.append(dest_rel)
                 selected_quality = prefs.get('quality','best') if quality=='platform' else quality
                 self.db.execute('''INSERT INTO jobs(id,url,kind,folder,name,subdir,quality,playlist,subtitles,cookie_profile,status,created,updated,position,layout)
                                  VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,2)''',
@@ -473,11 +487,15 @@ class Desk:
                      int(bool(data.get('playlist') or (quality=='platform' and prefs.get('playlist')))), int(bool(data.get('subtitles') or (quality=='platform' and prefs.get('subtitles')))), cookie, 'queued', now(), now(), self.next_position()))
                 self.db.execute('UPDATE jobs SET queue_lane=? WHERE id=?',(kind if kind in ('instagram','threads') else 'base',jid))
                 selected_container=prefs.get('container','auto') if container=='platform' else container
-                self.db.execute('UPDATE jobs SET container=?,filename=?,browser_fallback=?,drive=? WHERE id=?',(selected_container,custom,int(data.get('browser_fallback',True) is True),req_drive,jid))
+                self.db.execute('UPDATE jobs SET container=?,filename=?,browser_fallback=?,drive=? WHERE id=?',(selected_container,custom,int(data.get('browser_fallback',True) is True),job_drive,jid))
                 if remote:self.db.execute('UPDATE jobs SET remote=?,remote_path=? WHERE id=?',(remote,remote_path,jid))
                 result.append(jid)
             self.db.commit()
-        return {'ids': result, 'skipped': max(len(urls),raw_count)-len(result)}
+        dest_label = ('External Storage/' + (destinations[0] if len(destinations) == 1 else f'{len(destinations)} preset folders')) if not remote and destinations else ''
+        out = {'ids': result, 'skipped': max(len(urls),raw_count)-len(result)}
+        if dest_label:
+            out['destination'] = dest_label
+        return out
 
     def add_profile(self, data):
         platform=data.get('platform')
@@ -1143,11 +1161,14 @@ class Desk:
     def snapshot(self):
         import storage_drives
         import vpn as vpn_mod
+        import folder_rules
+        import ytdlp_plugins
+        plugin_rows = ytdlp_plugins.records(self.state)
         jobs = self.rows("SELECT * FROM jobs WHERE remove_requested=0 ORDER BY CASE WHEN status='running' THEN 0 WHEN status IN ('queued','retry','blocked','paused') THEN 1 ELSE 2 END, CASE WHEN status IN ('queued','retry','blocked','paused') THEN position ELSE -created END LIMIT 10000")
         for job in jobs:
             job.update(self.live_progress(job['id']))
             job.pop('last_error', None)
-        return {'threads_policy':{'next_start':self.get_setting('threads_next_start',0),'review':self.get_setting('threads_review_required',False),'cooldown_until':self.get_setting('threads_cooldown_until',0)},'instagram_policy':{'review':self.get_setting('instagram_review_required',False),'cooldown_until':self.get_setting('instagram_cooldown_until',0),'next_start':self.get_setting('instagram_next_start',0)},'queue_resource_notice':self.queue_resource_notice,'storage': self.storage(), 'drives': storage_drives.all_status(self), 'vpn': vpn_mod.summary(self), 'jobs': jobs, 'torrents': self.torrents,
+        return {'threads_policy':{'next_start':self.get_setting('threads_next_start',0),'review':self.get_setting('threads_review_required',False),'cooldown_until':self.get_setting('threads_cooldown_until',0)},'instagram_policy':{'review':self.get_setting('instagram_review_required',False),'cooldown_until':self.get_setting('instagram_cooldown_until',0),'next_start':self.get_setting('instagram_next_start',0)},'queue_resource_notice':self.queue_resource_notice,'storage': self.storage(), 'drives': storage_drives.all_status(self), 'vpn': vpn_mod.summary(self), 'folder_rules': folder_rules.list_rules(self), 'plugin_stats': {'total': len(plugin_rows), 'enabled': sum(1 for r in plugin_rows if r.get('enabled'))}, 'jobs': jobs, 'torrents': self.torrents,
                 'torrent_error': self.torrent_error, 'telegram_result':self.get_setting('telegram_last_result',{}), 'settings_schema':engine_settings.schema(), 'settings': {**self.settings(),'instagram_rapidapi_saved_keys':['••••'+k[-4:] if len(k)>4 else '••••' for k in self.get_setting('instagram_rapidapi_keys','').split()],'instagram_rapidapi_keys':'','instagram_rapidapi_key_count':len(self.get_setting('instagram_rapidapi_keys','').split()),'telegram_bot_token':'','telegram_token_set':bool(self.get_setting('telegram_bot_token',''))}, 'speedtest': self.speedtest.snapshot(),
                 'cookies': {s: (self.state / ('cookies-' + s + '.txt')).exists() for s in COOKIE_SLOTS},
                 'platforms': self.platform_settings(), 'cookie_status': {s: platforms.cookie_status(self.state,s) for s in COOKIE_SLOTS},
@@ -1509,6 +1530,9 @@ class Handler(BaseHTTPRequestHandler):
         elif p.path == '/api/vpn':
             import vpn as vpn_mod
             self.reply(vpn_mod.full_status(d, refresh_geo=query.get('refresh', [''])[0] == '1'))
+        elif p.path == '/api/folder-rules':
+            import folder_rules
+            self.reply({'rules': folder_rules.list_rules(d)})
         elif p.path == '/api/system/control':
             try:self.reply(json.loads(Path('/var/lib/zedair-updates/system.json').read_text()))
             except (OSError,ValueError):self.reply({})
@@ -1900,7 +1924,7 @@ class Handler(BaseHTTPRequestHandler):
             self.reply(d.add_profile(data));return
         if path == '/api/jobs':
             res=d.add_jobs(data)
-            target=(str(data.get('remote'))+':'+(str(data.get('remote_path') or '') or '/')) if data.get('remote') else ('External Storage/'+(str(data.get('folder') or '').strip() or 'Auto'))
+            target=(str(data.get('remote'))+':'+(str(data.get('remote_path') or '') or '/')) if data.get('remote') else (res.get('destination') or ('External Storage/'+(str(data.get('folder') or '').strip() or 'Auto')))
             self._audit_detail=f"Queued {len(res['ids'])} download(s) → {target}"
             self._audit_category='downloads'
             self.reply(res)
@@ -2084,6 +2108,13 @@ class Handler(BaseHTTPRequestHandler):
             saved[key] = values
             d.set_setting('platforms',saved)
             self._audit_detail=f'Updated platform settings: {key}';self._audit_category='system'
+        elif path == '/api/folder-rules':
+            import folder_rules
+            res = folder_rules.manage(d, data, safe_relative)
+            if data.get('action') in ('save', 'delete'):
+                self._audit_detail = f"Updated domain folder preset ({data.get('action')})"
+                self._audit_category = 'storage'
+            self.reply(res);return
         elif path == '/api/cookies':
             with d.lock:
                 platforms.save_cookies(d.state,data.get('slot'),data)

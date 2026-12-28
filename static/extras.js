@@ -14,6 +14,11 @@ let activityCat = 'all';
 let procScope = 'all';
 let processesCache = [];
 let pluginInputMode = 'file';
+let engineTab = 'engines';
+let pluginFilter = 'all';
+let pluginSearchTerm = '';
+let pluginsCache = [];
+let domainRuleEditId = '';
 
 function cronValue(prefix) {
   const repeat = $(`#${prefix}Repeat`)?.value || 'daily';
@@ -944,6 +949,49 @@ $('#clearActivity').onclick = () => action(async () => {
 });
 
 /* Engines & Plugin Manager */
+function updateEnginePluginBadges() {
+  const ps = state.plugin_stats || {};
+  const total = pluginsCache.length || ps.total || 0;
+  const enabled = pluginsCache.length ? pluginsCache.filter(p => p.enabled).length : (ps.enabled || 0);
+  if ($('#pluginNavCount')) $('#pluginNavCount').textContent = String(total);
+  if ($('#pluginStatusSummary')) $('#pluginStatusSummary').textContent = `${enabled} enabled · ${total} total`;
+  if ($('#enginePluginSummary')) {
+    $('#enginePluginSummary').textContent = total
+      ? `${enabled} enabled of ${total} custom extractor plugin${total === 1 ? '' : 's'} installed.`
+      : 'No custom extractor plugins installed yet.';
+  }
+}
+
+function showEngineTab(tab) {
+  engineTab = tab === 'plugins' ? 'plugins' : 'engines';
+  $$('[data-engine-tab]').forEach(b => b.classList.toggle('selected', b.dataset.engineTab === engineTab));
+  $$('[data-engine-panel]').forEach(p => { p.hidden = p.dataset.enginePanel !== engineTab; });
+  if ($('#loadPackages')) $('#loadPackages').hidden = engineTab !== 'engines';
+  if ($('#openAddPluginBtn')) $('#openAddPluginBtn').hidden = engineTab !== 'plugins';
+  if (engineTab === 'plugins') loadPluginsList();
+}
+
+$$('[data-engine-tab]').forEach(b => b.onclick = () => showEngineTab(b.dataset.engineTab));
+$('#jumpToPluginsBtn')?.addEventListener('click', () => showEngineTab('plugins'));
+$('#openAddPluginBtn')?.addEventListener('click', () => {
+  const box = $('#pluginComposerCard');
+  if (!box) return;
+  delete box.dataset.userClosed;
+  box.hidden = !box.hidden;
+  if (box.hidden) box.dataset.userClosed = '1';
+  if (!box.hidden) {
+    box.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' });
+    (pluginInputMode === 'paste' ? $('#pluginName') : $('#pluginFile'))?.focus();
+  }
+});
+$('#closePluginComposer')?.addEventListener('click', () => {
+  const box = $('#pluginComposerCard');
+  if (box) {
+    box.dataset.userClosed = '1';
+    box.hidden = true;
+  }
+});
+
 function renderInventory(inv) {
   const pkgs = inv.packages || [];
   const coreNames = ['yt-dlp', 'gallery-dl', 'playwright'];
@@ -1029,33 +1077,70 @@ $('#packageInventory').addEventListener('click', e => {
   copyText(btn.dataset.copyEngine, 'Update command copied to clipboard.');
 });
 
+function renderPluginsList() {
+  updateEnginePluginBadges();
+  const q = pluginSearchTerm.trim().toLowerCase();
+  const filtered = pluginsCache.filter(p => {
+    if (pluginFilter === 'enabled' && !p.enabled) return false;
+    if (pluginFilter === 'disabled' && p.enabled) return false;
+    if (q) {
+      const domText = (p.domains || []).join(',').toLowerCase();
+      if (!p.name.toLowerCase().includes(q) && !domText.includes(q)) return false;
+    }
+    return true;
+  });
+
+  if ($('#pluginComposerCard') && pluginsCache.length === 0 && !$('#pluginComposerCard').dataset.userClosed) {
+    $('#pluginComposerCard').hidden = false;
+  }
+
+  $('#pluginList').innerHTML = filtered.length ? filtered.map(p => `
+    <div class="plugin-item ${p.enabled ? 'is-enabled' : ''}">
+      <div class="stack" style="gap:5px;min-width:0;flex:1">
+        <div class="row-actions">
+          <strong>${E(p.name)}</strong>
+          <span class="badge ${p.enabled ? 'ok' : ''}">${p.enabled ? 'Enabled' : 'Disabled'}</span>
+        </div>
+        <div class="plugin-chips">
+          ${p.domains?.length
+            ? p.domains.map(d => `<span class="domain-chip">${E(d)}</span>`).join('')
+            : '<span class="domain-chip">All domains</span>'}
+        </div>
+      </div>
+      <div class="row-actions">
+        <button type="button" class="small-btn" data-plugin-enabled="${p.enabled ? 'false' : 'true'}" data-id="${E(p.id)}">${p.enabled ? 'Disable' : 'Enable'}</button>
+        <button type="button" class="small-btn" data-plugin-domains="${E(p.id)}" data-current="${E((p.domains || []).join(', '))}">Domains</button>
+        <button type="button" class="small-btn" data-plugin-inspect="${E(p.id)}">Inspect Code</button>
+        <button type="button" class="small-btn danger-outline" data-plugin-del="${E(p.id)}">Delete</button>
+      </div>
+    </div>
+  `).join('') : `<div class="sub-card muted">${pluginsCache.length ? 'No plugins match the current search or filter.' : 'No custom yt-dlp extractor plugins uploaded yet. Add a .py extractor below.'}</div>`;
+}
+
 async function loadPluginsList() {
   try {
     const r = await api('plugins', { action: 'list' });
-    const list = r.plugins || [];
-    $('#pluginList').innerHTML = list.length ? list.map(p => `
-      <div class="job-row">
-        <div class="job-main">
-          <div class="job-title-line">
-            <span class="badge ${p.enabled ? 'ok' : ''}">${p.enabled ? 'Enabled' : 'Disabled'}</span>
-            <strong>${E(p.name)}</strong>
-          </div>
-          <span class="muted">${p.domains?.length ? E(p.domains.join(', ')) : 'All domains'}</span>
-        </div>
-        <div class="job-controls">
-          <button type="button" class="small-btn" data-plugin-enabled="${p.enabled ? 'false' : 'true'}" data-id="${E(p.id)}">${p.enabled ? 'Disable' : 'Enable'}</button>
-          <button type="button" class="small-btn" data-plugin-domains="${E(p.id)}" data-current="${E((p.domains || []).join(', '))}">Domains</button>
-          <button type="button" class="small-btn" data-plugin-inspect="${E(p.id)}">Inspect Code</button>
-          <button type="button" class="small-btn danger-outline" data-plugin-del="${E(p.id)}">Delete</button>
-        </div>
-      </div>
-    `).join('') : '<div class="sub-card muted">No custom yt-dlp extractor plugins uploaded yet.</div>';
+    pluginsCache = r.plugins || [];
+    renderPluginsList();
   } catch (err) {
     $('#pluginList').innerHTML = `<div class="inline-alert error">${E(err.message)}</div>`;
   }
 }
 
+$('#pluginSearch')?.addEventListener('input', e => {
+  pluginSearchTerm = e.target.value;
+  renderPluginsList();
+});
+
+$$('[data-plugin-filter]').forEach(b => b.onclick = () => {
+  pluginFilter = b.dataset.pluginFilter;
+  $$('[data-plugin-filter]').forEach(x => x.classList.toggle('selected', x === b));
+  renderPluginsList();
+});
+
 async function loadEnginesView(check = false) {
+  showEngineTab(engineTab);
+  updateEnginePluginBadges();
   try {
     const inv = await api(check ? 'engines?check=1' : 'engines');
     renderInventory(inv);
@@ -1148,6 +1233,120 @@ $('#pluginList').addEventListener('click', e => {
       await api('plugins', { action: 'delete', id: delBtn.dataset.pluginDel, confirm: true });
       toast('Plugin deleted.', 'success');
       await loadPluginsList();
+      await refresh();
     });
   }
 });
+
+/* Domain Folder Presets (Settings -> Platforms) */
+function resetDomainRuleForm() {
+  domainRuleEditId = '';
+  $('#domainRuleForm')?.reset();
+  if ($('#domainRuleFormHeading')) $('#domainRuleFormHeading').textContent = 'Add Domain Folder Preset';
+  if ($('#ruleSaveBtn')) $('#ruleSaveBtn').textContent = 'Save Preset';
+  if ($('#ruleCancelBtn')) $('#ruleCancelBtn').hidden = true;
+  if ($('#domainRuleNewBtn')) $('#domainRuleNewBtn').hidden = true;
+}
+
+function renderDomainRules() {
+  const listEl = $('#domainRulesList');
+  if (!listEl) return;
+  const rules = state.folder_rules || [];
+  if ($('#domainRuleCount')) $('#domainRuleCount').textContent = `${rules.length} rule${rules.length === 1 ? '' : 's'}`;
+  if (typeof populateDriveSelect === 'function') populateDriveSelect($('#ruleDrive'), $('#ruleDriveWrap'), true);
+
+  if (!rules.length) {
+    listEl.innerHTML = '<div class="sub-card muted">No custom domain folder presets yet. Add a rule below to route one or more domains into a predefined folder.</div>';
+    return;
+  }
+  listEl.innerHTML = rules.map(r => {
+    const driveTag = r.drive && typeof driveLabelById === 'function' ? driveLabelById(r.drive) : '';
+    return `
+      <div class="rule-item">
+        <div class="stack" style="gap:5px;min-width:0;flex:1">
+          <div class="row-actions">
+            <strong>${E(r.folder)}</strong>
+            ${r.name && r.name !== r.folder ? `<span class="badge">${E(r.name)}</span>` : ''}
+            ${driveTag ? `<span class="badge accent">${E(driveTag)}</span>` : ''}
+          </div>
+          <div class="rule-chips">
+            ${(r.domains || []).map(d => `<span class="domain-chip">${E(d)}</span>`).join('')}
+          </div>
+        </div>
+        <div class="row-actions">
+          <button type="button" class="small-btn" data-rule-edit="${E(r.id)}">Edit</button>
+          <button type="button" class="small-btn danger-outline" data-rule-delete="${E(r.id)}">Delete</button>
+        </div>
+      </div>
+    `;
+  }).join('');
+}
+
+$('#domainRuleNewBtn')?.addEventListener('click', resetDomainRuleForm);
+$('#ruleCancelBtn')?.addEventListener('click', resetDomainRuleForm);
+
+$('#domainRuleForm')?.addEventListener('submit', ev => {
+  ev.preventDefault();
+  action(async () => {
+    const payload = {
+      action: 'save',
+      id: domainRuleEditId,
+      domains: $('#ruleDomains').value.trim(),
+      folder: $('#ruleFolder').value.trim(),
+      name: $('#ruleName').value.trim(),
+      drive: $('#ruleDrive')?.value || '',
+    };
+    const res = await api('folder-rules', payload);
+    state.folder_rules = res.rules || [];
+    resetDomainRuleForm();
+    renderDomainRules();
+    if (typeof evaluateDownloadRouting === 'function') evaluateDownloadRouting();
+    toast('Domain folder preset saved.', 'success');
+    await refresh();
+  });
+});
+
+$('#domainRulesList')?.addEventListener('click', e => {
+  const editBtn = e.target.closest('[data-rule-edit]');
+  if (editBtn) {
+    const rule = (state.folder_rules || []).find(r => r.id === editBtn.dataset.ruleEdit);
+    if (!rule) return;
+    domainRuleEditId = rule.id;
+    $('#ruleDomains').value = (rule.domains || []).join(', ');
+    $('#ruleFolder').value = rule.folder || '';
+    $('#ruleName').value = rule.name && rule.name !== rule.folder ? rule.name : '';
+    if ($('#ruleDrive')) $('#ruleDrive').value = rule.drive || '';
+    $('#domainRuleFormHeading').textContent = 'Edit Domain Folder Preset';
+    $('#ruleSaveBtn').textContent = 'Update Preset';
+    $('#ruleCancelBtn').hidden = false;
+    $('#domainRuleNewBtn').hidden = false;
+    $('#ruleDomains').focus();
+    return;
+  }
+  const delBtn = e.target.closest('[data-rule-delete]');
+  if (delBtn) {
+    const rule = (state.folder_rules || []).find(r => r.id === delBtn.dataset.ruleDelete);
+    action(async () => {
+      if (!await uiMessage(`Delete folder preset "${rule?.folder || delBtn.dataset.ruleDelete}"?`, { title: 'Delete Domain Preset', accept: 'Delete', danger: true })) return;
+      const res = await api('folder-rules', { action: 'delete', id: delBtn.dataset.ruleDelete });
+      state.folder_rules = res.rules || [];
+      if (domainRuleEditId === delBtn.dataset.ruleDelete) resetDomainRuleForm();
+      renderDomainRules();
+      if (typeof evaluateDownloadRouting === 'function') evaluateDownloadRouting();
+      toast('Domain preset deleted.', 'info');
+      await refresh();
+    });
+  }
+});
+
+$('#ruleTestBtn')?.addEventListener('click', () => action(async () => {
+  const url = $('#ruleTestUrl').value.trim();
+  if (!url) { toast('Enter a URL or hostname to test.', 'warning'); return; }
+  const r = await api('folder-rules', { action: 'match', url });
+  if (r.has_preset) {
+    const src = r.source === 'rule' ? `Domain rule (${r.matched_domain})` : `Platform default (${r.label})`;
+    $('#ruleTestResult').innerHTML = `<span class="badge ok">Preset Matched</span> <strong>${E(r.folder)}</strong> · <span class="muted">${E(src)} · queues on Step 1 without moving to Step 2.</span>`;
+  } else {
+    $('#ruleTestResult').innerHTML = `<span class="badge warn">No Preset</span> <span class="muted">Host "${E(r.matched_domain)}" has no preset — Add Downloads will prompt Step 2 to pick a folder.</span>`;
+  }
+}));

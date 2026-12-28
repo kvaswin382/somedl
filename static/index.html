@@ -479,98 +479,154 @@
 
         <!-- 2. PLATFORMS -->
         <section data-settings-panel="platforms" class="settings-panel" hidden>
-          <div class="card panel-card stack">
-            <div class="platform-tabs" role="tablist" aria-label="Platforms">
-              <button type="button" data-platform="instagram" class="pill selected">Instagram</button>
-              <button type="button" data-platform="youtube" class="pill">YouTube</button>
-              <button type="button" data-platform="facebook" class="pill">Facebook</button>
-              <button type="button" data-platform="reddit" class="pill">Reddit</button>
-              <button type="button" data-platform="x" class="pill">X</button>
-              <button type="button" data-platform="threads" class="pill">Threads</button>
-              <button type="button" data-platform="other" class="pill">Other</button>
-            </div>
+          <div class="stack">
+            <div class="card panel-card stack">
+              <div class="platform-tabs" role="tablist" aria-label="Platforms">
+                <button type="button" data-platform="instagram" class="pill selected">Instagram</button>
+                <button type="button" data-platform="youtube" class="pill">YouTube</button>
+                <button type="button" data-platform="facebook" class="pill">Facebook</button>
+                <button type="button" data-platform="reddit" class="pill">Reddit</button>
+                <button type="button" data-platform="x" class="pill">X</button>
+                <button type="button" data-platform="threads" class="pill">Threads</button>
+                <button type="button" data-platform="other" class="pill">Other</button>
+              </div>
 
-            <div class="tools-grid">
-              <form id="platformForm" class="stack sub-card">
-                <h3>Default Preferences</h3>
-                <label class="switch-row"><input type="checkbox" name="enabled"><span>Enable platform</span></label>
-                <label class="switch-row"><input type="checkbox" name="require_cookies"><span>Prefer authenticated session</span></label>
+              <div class="tools-grid">
+                <form id="platformForm" class="stack sub-card">
+                  <h3>Default Preferences</h3>
+                  <label class="switch-row"><input type="checkbox" name="enabled"><span>Enable platform</span></label>
+                  <label class="switch-row"><input type="checkbox" name="require_cookies"><span>Prefer authenticated session</span></label>
+                  <div class="form-row two-col">
+                    <div>
+                      <label for="platQuality">Default Quality</label>
+                      <select id="platQuality" name="videos" class="control">
+                        <option value="best">Best available</option>
+                        <option value="dash">DASH HD (max)</option>
+                        <option value="1080">1080p</option>
+                        <option value="720">720p</option>
+                        <option value="480">480p</option>
+                        <option value="audio">Audio only</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label for="platContainer">Container</label>
+                      <select id="platContainer" name="container" class="control">
+                        <option value="mp4">MP4 (H.264/AAC)</option>
+                        <option value="auto">Auto / WebM</option>
+                      </select>
+                    </div>
+                  </div>
+                  <div>
+                    <label for="platFolder">Default Subfolder</label>
+                    <input id="platFolder" name="folder" placeholder="Platform default">
+                    <small class="hint">Map custom or multiple domains to shared folders under Domain Folder Presets below.</small>
+                  </div>
+                  <button type="submit" class="primary">Save Defaults</button>
+                </form>
+
+                <form id="sessionForm" class="stack sub-card">
+                  <div class="section-head">
+                    <h3>Cookies &amp; Session</h3>
+                    <span id="cookieStatusBadge" class="badge">None</span>
+                  </div>
+                  <p id="cookieSlotHelp" class="muted card-desc">Store Netscape cookies.txt or session tokens per platform.</p>
+                  <div id="sessionTokenWrap">
+                    <label for="cookieSessionId" id="cookieSessionLabel">Session Token (<code>sessionid</code>)</label>
+                    <input id="cookieSessionId" name="sessionid" type="password" autocomplete="off" placeholder="Optional direct session cookie value">
+                  </div>
+                  <div>
+                    <label for="cookieText">Netscape <code>cookies.txt</code></label>
+                    <textarea id="cookieText" name="cookies_txt" rows="4" placeholder="# Netscape HTTP Cookie File…"></textarea>
+                  </div>
+                  <div class="row-actions">
+                    <label class="btn-like"><input id="cookieFileInput" type="file" accept=".txt" hidden>Load .txt File</label>
+                    <button type="submit" class="primary">Save Session</button>
+                    <button id="deleteCookieBtn" type="button" class="danger-outline">Clear</button>
+                  </div>
+                </form>
+              </div>
+
+              <div id="rapidApiCard" class="sub-card stack">
+                <div class="section-head">
+                  <h3>Instagram API Fallback (Optional)</h3>
+                  <span id="rapidApiSavedCount" class="badge">0 keys</span>
+                </div>
                 <div class="form-row two-col">
                   <div>
-                    <label for="platQuality">Default Quality</label>
-                    <select id="platQuality" name="videos" class="control">
-                      <option value="best">Best available</option>
-                      <option value="dash">DASH HD (max)</option>
-                      <option value="1080">1080p</option>
-                      <option value="720">720p</option>
-                      <option value="480">480p</option>
-                      <option value="audio">Audio only</option>
+                    <label for="rapidMode">Mode</label>
+                    <select id="rapidMode" name="instagram_rapidapi_mode" class="control">
+                      <option value="off">Off</option>
+                      <option value="fallback">Enabled (with fallback)</option>
                     </select>
                   </div>
                   <div>
-                    <label for="platContainer">Container</label>
-                    <select id="platContainer" name="container" class="control">
-                      <option value="mp4">MP4 (H.264/AAC)</option>
-                      <option value="auto">Auto / WebM</option>
-                    </select>
+                    <label for="rapidProvider">Provider Host</label>
+                    <input id="rapidProvider" name="instagram_rapidapi_provider" autocomplete="off">
+                  </div>
+                </div>
+                <label class="switch-row"><input id="rapidSaveThumb" type="checkbox" name="instagram_rapidapi_save_thumb"><span>Save thumbnail alongside posts</span></label>
+                <div>
+                  <label for="rapidKeys">API Keys (one per line)</label>
+                  <textarea id="rapidKeys" name="instagram_rapidapi_keys" rows="2" placeholder="Paste keys to append/replace…"></textarea>
+                  <small id="rapidKeysSaved" class="hint"></small>
+                </div>
+                <div class="row-actions">
+                  <button id="saveRapidApiBtn" type="button" class="primary">Save API Fallback</button>
+                  <button id="clearRapidApiBtn" type="button" class="danger-outline">Clear Keys</button>
+                </div>
+              </div>
+            </div>
+
+            <div class="card panel-card stack" id="domainRulesCard">
+              <div class="section-head">
+                <div>
+                  <div class="row-actions">
+                    <h3>Domain Folder Presets</h3>
+                    <span id="domainRuleCount" class="badge">0 rules</span>
+                  </div>
+                  <p class="muted card-desc">Assign one or more domains to a predefined External Storage folder. URLs matching a preset queue from Step 1 without asking to pick a folder.</p>
+                </div>
+                <button id="domainRuleNewBtn" type="button" class="small-btn" hidden>New Rule</button>
+              </div>
+
+              <div id="domainRulesList" class="stack"></div>
+
+              <form id="domainRuleForm" class="sub-card stack">
+                <div class="section-head">
+                  <h4 id="domainRuleFormHeading">Add Domain Folder Preset</h4>
+                  <div id="ruleDriveWrap" hidden style="min-width:190px">
+                    <select id="ruleDrive" name="drive" class="control" aria-label="Preset target drive"></select>
                   </div>
                 </div>
                 <div>
-                  <label for="platFolder">Default Subfolder</label>
-                  <input id="platFolder" name="folder" placeholder="Platform default">
+                  <label for="ruleDomains">Domains (multiple domains can map to the same folder)</label>
+                  <input id="ruleDomains" name="domains" autocomplete="off" placeholder="clips.example.com, media.example.net, short.link">
+                  <small class="hint">Comma- or space-separated hostnames (subdomains match automatically).</small>
                 </div>
-                <button type="submit" class="primary">Save Defaults</button>
-              </form>
-
-              <form id="sessionForm" class="stack sub-card">
-                <div class="section-head">
-                  <h3>Cookies &amp; Session</h3>
-                  <span id="cookieStatusBadge" class="badge">None</span>
-                </div>
-                <p id="cookieSlotHelp" class="muted card-desc">Store Netscape cookies.txt or session tokens per platform.</p>
-                <div id="sessionTokenWrap">
-                  <label for="cookieSessionId" id="cookieSessionLabel">Session Token (<code>sessionid</code>)</label>
-                  <input id="cookieSessionId" name="sessionid" type="password" autocomplete="off" placeholder="Optional direct session cookie value">
-                </div>
-                <div>
-                  <label for="cookieText">Netscape <code>cookies.txt</code></label>
-                  <textarea id="cookieText" name="cookies_txt" rows="4" placeholder="# Netscape HTTP Cookie File…"></textarea>
+                <div class="form-row two-col">
+                  <div class="combo-wrap">
+                    <label for="ruleFolder">Predefined Destination Folder</label>
+                    <input id="ruleFolder" name="folder" autocomplete="off" placeholder="Social/Clips">
+                    <div id="ruleFolderMenu" class="folder-menu" hidden></div>
+                  </div>
+                  <div>
+                    <label for="ruleName">Rule Label (optional)</label>
+                    <input id="ruleName" name="name" autocomplete="off" placeholder="Defaults to folder path">
+                  </div>
                 </div>
                 <div class="row-actions">
-                  <label class="btn-like"><input id="cookieFileInput" type="file" accept=".txt" hidden>Load .txt File</label>
-                  <button type="submit" class="primary">Save Session</button>
-                  <button id="deleteCookieBtn" type="button" class="danger-outline">Clear</button>
+                  <button id="ruleSaveBtn" type="submit" class="primary">Save Preset</button>
+                  <button id="ruleCancelBtn" type="button" hidden>Cancel Edit</button>
                 </div>
               </form>
-            </div>
 
-            <div id="rapidApiCard" class="sub-card stack">
-              <div class="section-head">
-                <h3>Instagram API Fallback (Optional)</h3>
-                <span id="rapidApiSavedCount" class="badge">0 keys</span>
-              </div>
-              <div class="form-row two-col">
-                <div>
-                  <label for="rapidMode">Mode</label>
-                  <select id="rapidMode" name="instagram_rapidapi_mode" class="control">
-                    <option value="off">Off</option>
-                    <option value="fallback">Enabled (with fallback)</option>
-                  </select>
+              <div class="sub-card stack">
+                <label for="ruleTestUrl">Test URL Preset Match</label>
+                <div class="row-actions">
+                  <input id="ruleTestUrl" autocomplete="off" placeholder="https://clips.example.com/watch/123" style="flex:1;min-width:0">
+                  <button id="ruleTestBtn" type="button">Check Route</button>
                 </div>
-                <div>
-                  <label for="rapidProvider">Provider Host</label>
-                  <input id="rapidProvider" name="instagram_rapidapi_provider" autocomplete="off">
-                </div>
-              </div>
-              <label class="switch-row"><input id="rapidSaveThumb" type="checkbox" name="instagram_rapidapi_save_thumb"><span>Save thumbnail alongside posts</span></label>
-              <div>
-                <label for="rapidKeys">API Keys (one per line)</label>
-                <textarea id="rapidKeys" name="instagram_rapidapi_keys" rows="2" placeholder="Paste keys to append/replace…"></textarea>
-                <small id="rapidKeysSaved" class="hint"></small>
-              </div>
-              <div class="row-actions">
-                <button id="saveRapidApiBtn" type="button" class="primary">Save API Fallback</button>
-                <button id="clearRapidApiBtn" type="button" class="danger-outline">Clear Keys</button>
+                <div id="ruleTestResult" class="muted" style="font-size:12.5px">Enter any URL or domain to preview its preset destination folder.</div>
               </div>
             </div>
           </div>
@@ -580,66 +636,103 @@
         <section data-settings-panel="engines" class="settings-panel" hidden>
           <div class="stack">
             <div class="card panel-card stack">
-              <div class="section-head">
+              <div class="board-head">
+                <div class="engine-tabs" role="tablist" aria-label="Engines and plugins">
+                  <button type="button" data-engine-tab="engines" class="pill selected">Core Engines</button>
+                  <button type="button" data-engine-tab="plugins" class="pill">yt-dlp Plugins <span id="pluginNavCount" class="badge">0</span></button>
+                </div>
+                <div class="row-actions">
+                  <button id="loadPackages" type="button" class="primary">Check Releases</button>
+                  <button id="openAddPluginBtn" type="button" class="primary" hidden>+ Add Plugin</button>
+                </div>
+              </div>
+
+              <div data-engine-panel="engines" id="engineMainSubpanel" class="stack">
                 <div>
                   <h3>Core Download Engines &amp; Tools</h3>
                   <p class="muted card-desc">Inspect installed versions and copy SSH update commands when upgrades appear.</p>
                 </div>
-                <button id="loadPackages" type="button" class="primary">Check Releases</button>
-              </div>
-              <div id="packageInventory"></div>
-            </div>
-
-            <details class="card panel-card plugin-card">
-              <summary>Custom yt-dlp extractor plugins</summary>
-              <div class="stack top-gap">
-                <p class="muted card-desc">Trusted Python extractors copied only into matching download jobs. Never executed inside the web server.</p>
-
-                <div class="tools-grid">
-                  <div class="sub-card stack">
-                    <h4>Install Extractor Plugin</h4>
-                    <div class="segmented" role="group" aria-label="Plugin input mode">
-                      <button type="button" data-plugin-input="file" class="selected">Upload .py File</button>
-                      <button type="button" data-plugin-input="paste">Paste Code</button>
-                    </div>
-                    <div id="pluginFileWrap">
-                      <label for="pluginFile">Python File (<code>.py</code>)</label>
-                      <input id="pluginFile" type="file" accept=".py">
-                    </div>
-                    <div id="pluginPasteWrap" class="stack" hidden>
-                      <div>
-                        <label for="pluginName">Filename (<code>example_ie.py</code>)</label>
-                        <input id="pluginName" autocomplete="off" placeholder="custom_site_ie.py">
-                      </div>
-                      <div>
-                        <label for="pluginSourceInput">Python Extractor Source</label>
-                        <textarea id="pluginSourceInput" rows="5" placeholder="from yt_dlp.extractor.common import InfoExtractor…"></textarea>
-                      </div>
-                    </div>
-                    <div>
-                      <label for="pluginDomains">Allowed Domains (blank = all sites)</label>
-                      <input id="pluginDomains" autocomplete="off" placeholder="example.com, cdn.example.net">
-                    </div>
-                    <button id="uploadPlugin" type="button" class="primary">Add Plugin</button>
+                <div id="packageInventory" class="stack"></div>
+                <div class="sub-card section-head">
+                  <div>
+                    <strong>Custom yt-dlp Extractor Plugins</strong>
+                    <p id="enginePluginSummary" class="muted card-desc">0 custom plugins installed.</p>
                   </div>
+                  <button id="jumpToPluginsBtn" type="button" class="small-btn">Manage Plugins →</button>
+                </div>
+              </div>
 
-                  <div class="sub-card stack">
-                    <h4>Domain Rule Tester</h4>
-                    <p class="muted card-desc">Test which enabled plugins match a download URL before queuing.</p>
-                    <div>
-                      <label for="pluginTestUrl">Sample URL or Hostname</label>
-                      <div class="row-actions">
-                        <input id="pluginTestUrl" autocomplete="off" placeholder="https://video.example.com/watch/1">
-                        <button id="pluginTestBtn" type="button">Test Match</button>
-                      </div>
+              <div data-engine-panel="plugins" id="enginePluginsSubpanel" class="stack" hidden>
+                <div class="section-head">
+                  <div>
+                    <div class="row-actions">
+                      <h3>yt-dlp Extractor Plugins</h3>
+                      <span id="pluginStatusSummary" class="badge">0 enabled</span>
                     </div>
-                    <div id="pluginTestResult" class="muted">Enter a URL above to test domain rules.</div>
+                    <p class="muted card-desc">Trusted Python extractors copied only into matching download jobs. Never executed inside the web server.</p>
                   </div>
                 </div>
 
-                <div id="pluginList" class="list"></div>
+                <div class="explorer-tools">
+                  <input id="pluginSearch" type="search" placeholder="Filter plugins or domains…">
+                  <div class="segmented" role="group" aria-label="Plugin status filter">
+                    <button type="button" data-plugin-filter="all" class="selected">All</button>
+                    <button type="button" data-plugin-filter="enabled">Enabled</button>
+                    <button type="button" data-plugin-filter="disabled">Disabled</button>
+                  </div>
+                </div>
+
+                <div id="pluginList" class="stack"></div>
+
+                <div id="pluginComposerCard" class="sub-card stack" hidden>
+                  <div class="section-head">
+                    <h4>Install Extractor Plugin</h4>
+                    <div class="row-actions">
+                      <div class="segmented" role="group" aria-label="Plugin input mode">
+                        <button type="button" data-plugin-input="file" class="selected">Upload .py File</button>
+                        <button type="button" data-plugin-input="paste">Paste Code</button>
+                      </div>
+                      <button id="closePluginComposer" type="button" class="small-btn">Hide</button>
+                    </div>
+                  </div>
+                  <div id="pluginFileWrap">
+                    <label for="pluginFile">Python File (<code>.py</code>)</label>
+                    <input id="pluginFile" type="file" accept=".py">
+                  </div>
+                  <div id="pluginPasteWrap" class="stack" hidden>
+                    <div>
+                      <label for="pluginName">Filename (<code>example_ie.py</code>)</label>
+                      <input id="pluginName" autocomplete="off" placeholder="custom_site_ie.py">
+                    </div>
+                    <div>
+                      <label for="pluginSourceInput">Python Extractor Source</label>
+                      <textarea id="pluginSourceInput" rows="5" placeholder="from yt_dlp.extractor.common import InfoExtractor…"></textarea>
+                    </div>
+                  </div>
+                  <div>
+                    <label for="pluginDomains">Allowed Domains (blank = all sites)</label>
+                    <input id="pluginDomains" autocomplete="off" placeholder="example.com, cdn.example.net">
+                  </div>
+                  <div class="row-actions">
+                    <button id="uploadPlugin" type="button" class="primary">Add Plugin</button>
+                  </div>
+                </div>
+
+                <div class="sub-card stack">
+                  <div class="section-head">
+                    <div>
+                      <h4>Domain Rule Tester</h4>
+                      <p class="muted card-desc">Verify which enabled plugins match a download URL before queuing.</p>
+                    </div>
+                  </div>
+                  <div class="row-actions">
+                    <input id="pluginTestUrl" autocomplete="off" placeholder="https://video.example.com/watch/1" style="flex:1;min-width:0">
+                    <button id="pluginTestBtn" type="button">Test Match</button>
+                  </div>
+                  <div id="pluginTestResult" class="muted">Enter a URL above to test domain rules.</div>
+                </div>
               </div>
-            </details>
+            </div>
           </div>
         </section>
 
@@ -1397,8 +1490,8 @@
   <form id="downloadForm" class="dialog-box stack">
     <div class="dialog-head">
       <div class="step-pills">
-        <button type="button" data-download-step="0" class="pill selected">1. Links &amp; Folder</button>
-        <button type="button" data-download-step="1" class="pill">2. Options</button>
+        <button type="button" data-download-step="0" class="pill selected">1. Links</button>
+        <button type="button" data-download-step="1" class="pill">2. Folder &amp; Options</button>
       </div>
       <button type="button" class="icon-btn" data-close aria-label="Close">×</button>
     </div>
@@ -1411,9 +1504,23 @@
         </div>
         <textarea id="dlUrls" name="urls" rows="5" placeholder="Paste one or more video, post, reel, or album URLs…"></textarea>
       </div>
+      <div id="dlRoutingBanner" class="routing-banner stack" hidden>
+        <div class="section-head">
+          <div class="row-actions" style="min-width:0">
+            <span id="dlRoutingBadge" class="badge">Auto</span>
+            <strong id="dlRoutingTitle" style="font-size:13px"></strong>
+          </div>
+          <button id="dlOptInBtn" type="button" class="small-btn">Change Folder</button>
+        </div>
+        <div id="dlRoutingSub" class="muted" style="font-size:12px"></div>
+      </div>
+      <small id="dlStepOneHint" class="hint">URLs matching a predefined folder preset queue directly from Step 1 without picking a folder.</small>
+    </div>
+
+    <div data-download-panel="1" class="stack" hidden>
       <div class="combo-wrap">
         <label for="dlFolder">Destination Folder</label>
-        <input id="dlFolder" name="folder" autocomplete="off" placeholder="Auto platform folder (e.g. YouTube)">
+        <input id="dlFolder" name="folder" autocomplete="off" placeholder="Auto preset / platform folder">
         <div id="folderSuggestionsMenu" class="folder-menu" hidden></div>
         <small id="dlFolderHint" class="hint">Stored inside External Storage. Existing folders appear as you type.</small>
       </div>
@@ -1421,9 +1528,6 @@
         <label for="dlDrive">Target Drive</label>
         <select id="dlDrive" name="drive" class="control"></select>
       </div>
-    </div>
-
-    <div data-download-panel="1" class="stack" hidden>
       <div class="form-row two-col">
         <div>
           <label for="dlQuality">Quality</label>

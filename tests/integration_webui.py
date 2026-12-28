@@ -1032,7 +1032,8 @@ with sync_playwright() as pw:
                 page.locator('[data-queue-lane=instagram]').click()
                 no_overflow(page);screenshot(page,'social-queues-'+str(width))
             page.locator('[data-page=settings]').click();page.locator('[data-settings-tab=engines]').click()
-            page.locator('summary',has_text='Custom yt-dlp extractor plugins').click()
+            page.locator('[data-engine-tab=plugins]').click()
+            expect(page.locator('#pluginComposerCard')).to_be_visible()
             page.locator('#pluginFile').set_input_files({'name':'fixture.py','mimeType':'text/x-python','buffer':b'raise RuntimeError("never run in web server")'})
             page.locator('#pluginDomains').fill('example.org')
             page.locator('#uploadPlugin').click()
@@ -1053,6 +1054,49 @@ with sync_playwright() as pw:
             expect(page.locator('#pluginTestResult')).to_contain_text('fixture.py')
             for width in (390,1360):
                 page.set_viewport_size({'width':width,'height':940});no_overflow(page);screenshot(page,'plugins-'+str(width))
+            page.locator('[data-engine-tab=engines]').click()
+            # Predefined Domain Folder Presets & Smart Step-1 Direct Queue without Step-2 unless opted in.
+            page.set_viewport_size({'width':1360,'height':940})
+            page.locator('[data-settings-tab=platforms]').click()
+            page.locator('#ruleDomains').fill('clips.example.org, media.example.net')
+            page.locator('#ruleFolder').fill('Shared/Clips')
+            page.locator('#ruleName').fill('Clips Bundle')
+            page.locator('#ruleSaveBtn').click()
+            expect(page.locator('#domainRulesList')).to_contain_text('Shared/Clips')
+            expect(page.locator('#domainRulesList')).to_contain_text('clips.example.org')
+            expect(page.locator('#domainRulesList')).to_contain_text('media.example.net')
+            page.locator('#ruleTestUrl').fill('https://sub.clips.example.org/v/1')
+            page.locator('#ruleTestBtn').click()
+            expect(page.locator('#ruleTestResult')).to_contain_text('Shared/Clips')
+            for width,height,dev in [(1360,940,'desktop'),(390,844,'mobile')]:
+                page.set_viewport_size({'width':width,'height':height})
+                page.evaluate('()=>document.querySelector("#domainRulesCard").scrollIntoView({block:"start"})')
+                no_overflow(page);screenshot(page,f'domain-rules-{dev}')
+            page.set_viewport_size({'width':1360,'height':940})
+            page.locator('[data-page=queue]').click()
+            page.locator('[data-open=downloadDialog]').first.click()
+            expect(page.locator('#downloadDialog')).to_be_visible()
+            page.locator('#downloadForm [name=urls]').fill('https://clips.example.org/video/10\nhttps://media.example.net/clip/20')
+            expect(page.locator('#downloadForm [data-download-step="0"]')).to_have_class(__import__('re').compile('selected'))
+            expect(page.locator('#dlRoutingBanner')).to_contain_text('Shared/Clips')
+            expect(page.locator('#downloadSubmit')).to_be_visible()
+            for width,height,dev in [(1360,940,'desktop'),(390,844,'mobile')]:
+                page.set_viewport_size({'width':width,'height':height})
+                no_overflow(page);screenshot(page,f'download-preset-{dev}')
+            page.set_viewport_size({'width':1360,'height':940})
+            # Submitting directly on Step 1 queues immediately WITHOUT moving to Step 2
+            page.locator('#downloadSubmit').click()
+            expect(page.locator('#downloadDialog')).not_to_be_visible()
+            preset_jobs=[j for j in desk.rows('SELECT * FROM jobs') if 'clips.example.org' in j['url'] or 'media.example.net' in j['url']]
+            assert len(preset_jobs)==2 and all((j['folder'] or j['subdir'])=='Shared/Clips' for j in preset_jobs),preset_jobs
+            # User can still opt into Step 2 when a preset matches
+            page.locator('[data-open=downloadDialog]').first.click()
+            page.locator('#downloadForm [name=urls]').fill('https://clips.example.org/video/99')
+            expect(page.locator('#downloadSubmit')).to_be_visible()
+            page.locator('#dlOptInBtn').click()
+            expect(page.locator('#downloadForm [data-download-panel="1"]')).to_be_visible()
+            expect(page.locator('#downloadForm [name=folder]')).to_have_value('Shared/Clips')
+            page.locator('#downloadDialog [data-close]').click()
             # Capture screenshots of every page and tab in desktop and mobile for both light and dark modes.
             for width,height,dev in [(1360,940,'desktop'),(390,844,'mobile')]:
                 page.set_viewport_size({'width':width,'height':height})
@@ -1085,6 +1129,12 @@ with sync_playwright() as pw:
                                 page.locator(f'[data-cloud-tab={ctab}]').click()
                                 page.evaluate('()=>scrollTo(0,0)');no_overflow(page)
                                 screenshot(page,f'matrix-settings-{tab}-{ctab}-{dev}-{mode}')
+                        elif tab=='engines':
+                            for etab,ename in [('engines','engines'),('plugins','plugins')]:
+                                page.locator(f'[data-engine-tab={etab}]').click()
+                                page.evaluate('()=>scrollTo(0,0)');no_overflow(page)
+                                screenshot(page,f'matrix-settings-{ename}-{dev}-{mode}')
+                            page.locator('[data-engine-tab=engines]').click()
                         else:
                             page.evaluate('()=>scrollTo(0,0)');no_overflow(page)
                             screenshot(page,f'matrix-settings-{tab}-{dev}-{mode}')

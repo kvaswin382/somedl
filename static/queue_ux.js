@@ -68,22 +68,25 @@ function setDownloadStep(step) {
   downloadStep = step;
   $$('[data-download-panel]').forEach(e => { e.hidden = Number(e.dataset.downloadPanel) !== step; });
   $$('[data-download-step]').forEach(e => e.classList.toggle('selected', Number(e.dataset.downloadStep) === step));
-  $('#downloadNext').hidden = step === 1;
   $('#downloadBack').hidden = step === 0;
-  $('#downloadSubmit').hidden = step === 0;
+  syncDownloadFooterActions();
 }
 
-$$('[data-download-step]').forEach(b => b.onclick = () => setDownloadStep(Number(b.dataset.downloadStep)));
-$('#downloadNext').onclick = () => setDownloadStep(1);
-$('#downloadBack').onclick = () => setDownloadStep(0);
-
-$('#downloadForm').addEventListener('submit', event => {
-  if (downloadStep === 0) {
-    event.preventDefault();
-    event.stopImmediatePropagation();
-    setDownloadStep(1);
+function platformKeyForHost(host) {
+  const h = String(host || '').toLowerCase().replace(/^www\./, '');
+  const map = [
+    ['youtube', ['youtube.com', 'youtu.be']],
+    ['instagram', ['instagram.com']],
+    ['facebook', ['facebook.com', 'fb.watch']],
+    ['reddit', ['reddit.com', 'redd.it']],
+    ['x', ['x.com', 'twitter.com']],
+    ['threads', ['threads.net', 'threads.com']],
+  ];
+  for (const [key, domains] of map) {
+    if (domains.some(d => h === d || h.endsWith('.' + d))) return key;
   }
-}, true);
+  return 'other';
+}
 
 function suggestedPlatform(url) {
   const host = new URL(url).hostname.toLowerCase().replace(/^www\./, '');
@@ -101,20 +104,167 @@ function suggestedPlatform(url) {
   return (label || 'Other').replace(/^./, s => s.toUpperCase());
 }
 
-$('#downloadForm [name=urls]').addEventListener('input', () => {
-  if (folderEdited) return;
+function matchPresetForUrl(url) {
+  let host = '';
+  try { host = new URL(url).hostname.toLowerCase().replace(/^www\./, ''); } catch { return { hasPreset: false, folder: '', drive: '', matched: '', source: 'none' }; }
+  const rules = state.folder_rules || [];
+  let bestRule = null;
+  let bestDom = '';
+  for (const r of rules) {
+    for (const d of r.domains || []) {
+      if ((host === d || host.endsWith('.' + d)) && d.length > bestDom.length) {
+        bestRule = r;
+        bestDom = d;
+      }
+    }
+  }
+  if (bestRule) {
+    return {
+      hasPreset: true,
+      folder: bestRule.folder,
+      drive: bestRule.drive || '',
+      matched: bestDom,
+      source: 'rule',
+      label: bestRule.name || bestRule.folder,
+    };
+  }
+  const platKey = platformKeyForHost(host);
+  const platFolder = String(state.platforms?.[platKey]?.folder || '').trim();
+  if (platFolder) {
+    return {
+      hasPreset: true,
+      folder: platFolder,
+      drive: '',
+      matched: platKey,
+      source: 'platform',
+      label: platKey.charAt(0).toUpperCase() + platKey.slice(1),
+    };
+  }
+  return {
+    hasPreset: false,
+    folder: '',
+    drive: '',
+    matched: host,
+    source: 'none',
+    suggestion: suggestedPlatform(url),
+  };
+}
+
+let downloadAllPresets = false;
+
+function canQueueFromStepZero() {
   const links = cleanLinks($('#downloadForm [name=urls]').value);
-  const names = new Set(links.map(suggestedPlatform));
-  $('#downloadForm [name=folder]').value = names.size === 1 ? [...names][0] : '';
-});
+  return links.length > 0 && (downloadAllPresets || folderEdited);
+}
+
+function syncDownloadFooterActions() {
+  const nextBtn = $('#downloadNext');
+  const submitBtn = $('#downloadSubmit');
+  if (!nextBtn || !submitBtn) return;
+  if (downloadStep === 1) {
+    nextBtn.hidden = true;
+    submitBtn.hidden = false;
+    return;
+  }
+  const links = cleanLinks($('#downloadForm [name=urls]').value);
+  const readyStepZero = links.length > 0 && (downloadAllPresets || folderEdited);
+  submitBtn.hidden = !readyStepZero;
+  nextBtn.hidden = false;
+  if (readyStepZero) {
+    nextBtn.textContent = 'Folder & Options';
+    nextBtn.classList.remove('primary');
+  } else {
+    nextBtn.textContent = links.length ? 'Select Folder →' : 'Next';
+    nextBtn.classList.add('primary');
+  }
+}
+
+function evaluateDownloadRouting() {
+  const links = cleanLinks($('#downloadForm [name=urls]').value);
+  const banner = $('#dlRoutingBanner');
+  if (!banner) return;
+  if (!links.length) {
+    downloadAllPresets = false;
+    banner.hidden = true;
+    if (!folderEdited) $('#downloadForm [name=folder]').value = '';
+    syncDownloadFooterActions();
+    return;
+  }
+  const results = links.map(matchPresetForUrl);
+  downloadAllPresets = results.every(r => r.hasPreset);
+  const uniqueFolders = [...new Set(results.map(r => r.folder).filter(Boolean))];
+  const uniqueDrives = [...new Set(results.map(r => r.drive).filter(Boolean))];
+  const missingHosts = [...new Set(results.filter(r => !r.hasPreset).map(r => r.matched).filter(Boolean))];
+
+  if (!folderEdited) {
+    if (downloadAllPresets) {
+      $('#downloadForm [name=folder]').value = uniqueFolders.length === 1 ? uniqueFolders[0] : '';
+      if ($('#dlDrive')) {
+        $('#dlDrive').value = uniqueDrives.length === 1 ? uniqueDrives[0] : '';
+      }
+    } else {
+      const suggestions = new Set(links.map(suggestedPlatform));
+      $('#downloadForm [name=folder]').value = suggestions.size === 1 ? [...suggestions][0] : '';
+    }
+  }
+
+  banner.hidden = false;
+  if (downloadAllPresets) {
+    banner.className = 'routing-banner is-preset stack';
+    $('#dlRoutingBadge').className = 'badge ok';
+    $('#dlRoutingBadge').textContent = 'Preset Ready';
+    if (uniqueFolders.length === 1) {
+      const firstRule = results.find(r => r.source === 'rule');
+      const srcNote = firstRule
+        ? `Domain preset (${results.map(r => r.matched).filter((v, i, a) => a.indexOf(v) === i).join(', ')})`
+        : `Platform default (${results[0].label})`;
+      const drvNote = uniqueDrives.length === 1 && typeof driveLabelById === 'function' ? ` · Drive: ${driveLabelById(uniqueDrives[0])}` : '';
+      $('#dlRoutingTitle').textContent = `Folder: ${uniqueFolders[0]}`;
+      $('#dlRoutingSub').textContent = `${srcNote}${drvNote} — ready to queue directly from Step 1.`;
+    } else {
+      $('#dlRoutingTitle').textContent = `Auto-routed to ${uniqueFolders.length} preset folders`;
+      $('#dlRoutingSub').textContent = `${uniqueFolders.join(', ')} — ready to queue directly from Step 1.`;
+    }
+    $('#dlOptInBtn').textContent = 'Change Folder / Options';
+  } else {
+    banner.className = 'routing-banner is-missing stack';
+    $('#dlRoutingBadge').className = 'badge warn';
+    $('#dlRoutingBadge').textContent = 'Step 2 Needed';
+    const hostList = missingHosts.slice(0, 2).join(', ') + (missingHosts.length > 2 ? ` +${missingHosts.length - 2}` : '');
+    $('#dlRoutingTitle').textContent = `No preset folder for ${hostList || 'this domain'}`;
+    $('#dlRoutingSub').textContent = 'Click Next / Select Folder to choose destination folder & options (or add a rule in Settings → Platforms).';
+    $('#dlOptInBtn').textContent = 'Select Folder →';
+  }
+  syncDownloadFooterActions();
+}
+
+$$('[data-download-step]').forEach(b => b.onclick = () => setDownloadStep(Number(b.dataset.downloadStep)));
+$('#downloadNext').onclick = () => setDownloadStep(1);
+$('#dlOptInBtn')?.addEventListener('click', () => setDownloadStep(1));
+$('#downloadBack').onclick = () => setDownloadStep(0);
+
+$('#downloadForm').addEventListener('submit', event => {
+  if (downloadStep === 0 && !canQueueFromStepZero()) {
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    setDownloadStep(1);
+  }
+}, true);
+
+$('#downloadForm [name=urls]').addEventListener('input', evaluateDownloadRouting);
 
 $('#downloadForm [name=folder]').addEventListener('input', e => {
-  if (e.isTrusted) folderEdited = true;
+  if (e.isTrusted) {
+    folderEdited = true;
+    syncDownloadFooterActions();
+  }
 });
 
 $('#downloadForm').addEventListener('reset', () => {
   folderEdited = false;
+  downloadAllPresets = false;
   setDownloadStep(0);
+  evaluateDownloadRouting();
 });
 
 // Require explicit Adjust mode before touch dragging a slider so page scrolling never alters settings.
