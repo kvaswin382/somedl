@@ -63,7 +63,6 @@ def summary(desk,period,start_date=None,end_date=None):
             if cursor.year==9999 and cursor.month==12:break
             cursor=(cursor.replace(day=28)+dt.timedelta(days=4)).replace(day=1)
     else:labels=[(start+dt.timedelta(days=n)).isoformat() for n in range((finish-start).days+1)]
-    values={r['label']:r for r in points}
     return {'period':period,'timezone':str(tz),'since':since,'until':end,'granularity':granularity,'domains':domains,
         'total':sum(r['bytes'] for r in domains),'uploaded':sum(r['uploaded'] for r in domains),
         'series':[{'label':k,'bytes':values.get(k,{}).get('bytes',0),'uploaded':values.get(k,{}).get('uploaded',0)} for k in labels],
