@@ -789,7 +789,6 @@ function renderJobRow(el, job) {
     const img = document.createElement('img');
     img.className = 'queue-favicon';
     img.alt = '';
-    img.loading = 'lazy';
     img.decoding = 'async';
     img.onload = () => iconBox.classList.add('favicon-loaded');
     img.onerror = () => iconBox.classList.remove('favicon-loaded');
