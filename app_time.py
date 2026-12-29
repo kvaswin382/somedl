@@ -37,12 +37,23 @@ def summary(desk,period,start_date=None,end_date=None):
     upper=dt.datetime.combine(finish+dt.timedelta(days=1),dt.time(),tzinfo=tz).astimezone(dt.timezone.utc).strftime('%Y-%m-%dT%H:%M')
     with desk.lock:
         desk.flush_usage(force=True)
-        desk.db.create_function('usage_local',1,local,deterministic=True)
-        clause='hour>=? AND hour<? AND substr(usage_local(hour),1,10) BETWEEN ? AND ?'
-        args=(lower,upper,since,end)
-        domains=desk.rows('SELECT domain,sum(bytes) bytes,sum(uploaded) uploaded FROM usage_hourly WHERE '+clause+' GROUP BY domain ORDER BY bytes DESC',args)
-        length={'hour':13,'month':7,'day':10}[granularity]
-        points=desk.rows('SELECT substr(usage_local(hour),1,'+str(length)+') label,sum(bytes) bytes,sum(uploaded) uploaded FROM usage_hourly WHERE '+clause+' GROUP BY label',args)
+        raw_rows=desk.rows('SELECT hour,domain,bytes,uploaded FROM usage_hourly WHERE hour>=? AND hour<?',(lower,upper))
+    domain_totals={}
+    values={}
+    length={'hour':13,'month':7,'day':10}[granularity]
+    for row in raw_rows:
+        loc=local(row['hour'])
+        if not (since<=loc[:10]<=end):continue
+        down=row['bytes'] or 0;up=row['uploaded'] or 0
+        dom=row['domain']
+        d_acc=domain_totals.get(dom)
+        if d_acc is None:domain_totals[dom]={'domain':dom,'bytes':down,'uploaded':up}
+        else:d_acc['bytes']+=down;d_acc['uploaded']+=up
+        lbl=loc[:length]
+        p_acc=values.get(lbl)
+        if p_acc is None:values[lbl]={'label':lbl,'bytes':down,'uploaded':up}
+        else:p_acc['bytes']+=down;p_acc['uploaded']+=up
+    domains=sorted(domain_totals.values(),key=lambda r:r['bytes'],reverse=True)
     if granularity=='hour':labels=[since+f'T{h:02}' for h in range(24)]
     elif granularity=='month':
         labels=[];cursor=start.replace(day=1)

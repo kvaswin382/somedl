@@ -13,6 +13,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 COOKIE_LOCK = threading.RLock()
+_COOKIE_STATUS_CACHE = {}
 
 QUALITY = ('best', '4320', '2160', '1080', '720', '480', 'audio')
 DEFAULTS = {
@@ -106,22 +107,45 @@ def load_jar(path):
 
 def cookie_status(state, slot):
     path = cookie_path(state, slot)
-    result = {'present': path.exists(), 'usable': False, 'expired': 0, 'count': 0, 'names': [], 'updated': None}
-    if not path.exists():
-        return result
+    cache_key = str(path)
+    now_ts = time.time()
+    try:
+        st = path.stat()
+    except OSError:
+        with COOKIE_LOCK:
+            _COOKIE_STATUS_CACHE.pop(cache_key, None)
+        return {'present': False, 'usable': False, 'expired': 0, 'count': 0, 'names': [], 'updated': None}
+    sig = (st.st_mtime_ns, st.st_size)
+    with COOKIE_LOCK:
+        cached = _COOKIE_STATUS_CACHE.get(cache_key)
+        if cached and cached['sig'] == sig and cached['computed_at'] <= now_ts < cached['next_refresh']:
+            out = dict(cached['result'])
+            out['names'] = list(out['names'])
+            return out
+    result = {'present': True, 'usable': False, 'expired': 0, 'count': 0, 'names': [], 'updated': None}
+    next_expiry = float('inf')
     try:
         jar = load_jar(path)
-        valid = [c for c in jar if c.expires is None or c.expires > time.time()]
-        result.update(count=len(list(jar)), expired=len(list(jar))-len(valid), names=sorted({c.name for c in valid}),
-                      usable=bool(valid), updated=path.stat().st_mtime)
+        cookies = list(jar)
+        expiries = [c.expires for c in cookies if c.expires is not None and c.expires > now_ts]
+        if expiries:
+            next_expiry = min(expiries)
+        valid = [c for c in cookies if c.expires is None or c.expires > now_ts]
+        result.update(count=len(cookies), expired=len(cookies) - len(valid), names=sorted({c.name for c in valid}),
+                      usable=bool(valid), updated=st.st_mtime)
         if slot == 'instagram':
             result['usable'] = any(c.name == 'sessionid' and c.value for c in valid)
         elif slot == 'facebook':
-            result['usable'] = all(any(c.name == n and c.value for c in valid) for n in ('c_user','xs'))
+            result['usable'] = all(any(c.name == n and c.value for c in valid) for n in ('c_user', 'xs'))
         elif slot == 'x':
-            result['usable'] = all(any(c.name == n and c.value for c in valid) for n in ('auth_token','ct0'))
+            result['usable'] = all(any(c.name == n and c.value for c in valid) for n in ('auth_token', 'ct0'))
     except Exception:
         result['error'] = 'Cookie file cannot be parsed. Replace it in Settings → Platforms.'
+    next_refresh = min(next_expiry, now_ts + 30.0)
+    with COOKIE_LOCK:
+        stored = dict(result)
+        stored['names'] = list(result['names'])
+        _COOKIE_STATUS_CACHE[cache_key] = {'sig': sig, 'computed_at': now_ts, 'next_refresh': next_refresh, 'result': stored}
     return result
 
 
@@ -133,6 +157,7 @@ def save_cookies(state, slot, data):
 def _save_cookies(state, slot, data):
     path = cookie_path(state, slot)
     temporary = path.with_suffix('.new')
+    _COOKIE_STATUS_CACHE.pop(str(path), None)
     if data.get('delete'):
         path.unlink(missing_ok=True)
         return
@@ -188,6 +213,7 @@ def _save_cookies(state, slot, data):
         jar.save(str(temporary), ignore_discard=True, ignore_expires=True)
         temporary.chmod(0o600)
         os.replace(temporary,path)
+        _COOKIE_STATUS_CACHE.pop(str(path), None)
     finally:
         temporary.unlink(missing_ok=True)
 

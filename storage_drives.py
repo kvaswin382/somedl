@@ -221,15 +221,23 @@ def find_drive_for_path(desk, path):
     return None
 
 
-def drive_status(desk, drive_id=None, reserve=True, min_free_bytes=0):
+def drive_status(desk, drive_id=None, reserve=True, min_free_bytes=0, _ctx=None):
     d = resolve_drive(desk, drive_id)
-    prefs = _drive_prefs(desk).get(d.id, {})
+    if _ctx is not None:
+        prefs = (_ctx['prefs'] or {}).get(d.id, {})
+        default_id = _ctx['default_id']
+        fallback_reserve = _ctx['reserve_gib']
+        drive_count = _ctx['drive_count']
+    else:
+        prefs = _drive_prefs(desk).get(d.id, {})
+        default_id = default_drive_id(desk)
+        fallback_reserve = int(desk.get_setting('reserve_gib', 5))
+        drive_count = len(ordered_drives(desk))
     label = str(prefs.get('label') or d.label).strip()[:64] or d.label
     enabled = prefs.get('enabled', True) is not False
-    default_id = default_drive_id(desk)
     reserve_gib = prefs.get('reserve_gib')
     if not isinstance(reserve_gib, int) or isinstance(reserve_gib, bool) or not 1 <= reserve_gib <= 100:
-        reserve_gib = int(desk.get_setting('reserve_gib', 5))
+        reserve_gib = fallback_reserve
 
     req_mount = bool(desk.config.get('require_mount', d.require_mount)) if (d.id == 'primary' and 'drives' not in desk.config) else d.require_mount
     disk_uuid = str(desk.config.get('ssd_uuid', d.uuid) or '').strip() if (d.id == 'primary' and 'drives' not in desk.config) else d.uuid
@@ -293,7 +301,7 @@ def drive_status(desk, drive_id=None, reserve=True, min_free_bytes=0):
         status['reason'] = str(exc)
     except ValueError as exc:
         status['reason'] = str(exc)
-    if not status['ready'] and len(ordered_drives(desk)) == 1:
+    if not status['ready'] and drive_count == 1:
         # Preserve traditional phrasing on single-drive installations.
         if 'is not mounted.' in status['reason']:
             status['reason'] = 'External Storage is not mounted. Downloads are waiting safely.'
@@ -303,10 +311,45 @@ def drive_status(desk, drive_id=None, reserve=True, min_free_bytes=0):
 
 
 def all_status(desk, reserve=True, min_free_bytes=0):
-    ordered = ordered_drives(desk)
+    saved = desk.all_settings() if hasattr(desk, 'all_settings') else None
+    if isinstance(saved, dict):
+        drives = getattr(desk, 'drives_list', None) or normalize_drives(desk.config)
+        ids = {d.id for d in drives}
+        by_id = {d.id: d for d in drives}
+        prefs_all = saved.get('drive_prefs', {})
+        if not isinstance(prefs_all, dict):
+            prefs_all = {}
+        prio_raw = saved.get('drive_priority', [])
+        prio = [str(x) for x in prio_raw] if isinstance(prio_raw, list) else []
+        ordered = []
+        seen = set()
+        for did in prio:
+            if did in by_id and did not in seen:
+                ordered.append(by_id[did])
+                seen.add(did)
+        for d in drives:
+            if d.id not in seen:
+                ordered.append(d)
+                seen.add(d.id)
+        saved_def = str(saved.get('default_drive', '') or '').strip()
+        if saved_def in ids and prefs_all.get(saved_def, {}).get('enabled', True) is not False:
+            def_id = saved_def
+        elif 'primary' in ids:
+            def_id = 'primary'
+        else:
+            def_id = drives[0].id
+        drive_failover = bool(saved.get('drive_failover', True))
+        reserve_gib_default = int(saved.get('reserve_gib', 5))
+    else:
+        ordered = ordered_drives(desk)
+        prefs_all = _drive_prefs(desk)
+        def_id = default_drive_id(desk)
+        drive_failover = failover_enabled(desk)
+        reserve_gib_default = int(desk.get_setting('reserve_gib', 5))
+    ctx = {'prefs': prefs_all, 'default_id': def_id, 'reserve_gib': reserve_gib_default, 'drive_count': len(ordered)}
     items = []
     for idx, d in enumerate(ordered, 1):
-        st = drive_status(desk, d.id, reserve=reserve, min_free_bytes=min_free_bytes)
+        st = drive_status(desk, d.id, reserve=reserve, min_free_bytes=min_free_bytes, _ctx=ctx)
         st['priority'] = idx
         items.append(st)
     ready_items = [x for x in items if x['ready']]
@@ -316,8 +359,8 @@ def all_status(desk, reserve=True, min_free_bytes=0):
     agg_used = sum(x['used'] for x in ready_items)
     return {
         'drives': items,
-        'default_drive': default_drive_id(desk),
-        'drive_failover': failover_enabled(desk),
+        'default_drive': def_id,
+        'drive_failover': drive_failover,
         'drive_priority': [x['id'] for x in items],
         'aggregate': {
             'free': agg_free,
@@ -330,7 +373,7 @@ def all_status(desk, reserve=True, min_free_bytes=0):
     }
 
 
-def select_write_drive(desk, preferred_id=None, estimated_bytes=0, allow_failover=None):
+def select_write_drive(desk, preferred_id=None, estimated_bytes=0, allow_failover=None, _statuses=None):
     """Pick default/preferred writable drive, or fail over to next ready drive when full/offline."""
     from server import APIError
     use_failover = failover_enabled(desk) if allow_failover is None else bool(allow_failover)
@@ -350,7 +393,9 @@ def select_write_drive(desk, preferred_id=None, estimated_bytes=0, allow_failove
     reasons = []
     first_reason = ''
     for idx, spec in enumerate(candidates):
-        st = drive_status(desk, spec.id, reserve=True, min_free_bytes=estimated_bytes)
+        st = _statuses.get(spec.id) if (_statuses is not None and not estimated_bytes) else None
+        if st is None:
+            st = drive_status(desk, spec.id, reserve=True, min_free_bytes=estimated_bytes)
         if st['writable']:
             return {
                 'drive': spec,
@@ -370,9 +415,9 @@ def select_write_drive(desk, preferred_id=None, estimated_bytes=0, allow_failove
     raise APIError(reasons[0] if len(reasons) == 1 else 'No writable drive available (' + '; '.join(reasons) + ')', 409)
 
 
-def aggregate_storage_summary(desk, reserve=True):
+def aggregate_storage_summary(desk, reserve=True, _all_status=None):
     """Unified storage summary dict compatible with legacy Desk.storage() callers."""
-    summary = all_status(desk, reserve=reserve)
+    summary = _all_status if _all_status is not None else all_status(desk, reserve=reserve)
     items = summary['drives']
     default_id = summary['default_drive']
     primary_st = next((x for x in items if x['id'] == default_id), items[0])
@@ -411,7 +456,7 @@ def aggregate_storage_summary(desk, reserve=True):
 
     # reserve=True check: use default_drive or failover candidate
     try:
-        picked = select_write_drive(desk)
+        picked = select_write_drive(desk, preferred_id=default_id, allow_failover=summary['drive_failover'], _statuses={x['id']: x for x in items})
         active = picked['status']
         failover_notice = ''
         if picked['failover']:

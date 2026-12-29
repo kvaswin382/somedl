@@ -49,7 +49,7 @@ ZDL is a zero-build, single-host Python + vanilla JS web server built on Python'
 ## 3. Repository Code Map
 
 ### Backend Modules
-- `server.py` — HTTP router (`Handler`), DB schema/migrations, `Desk` state/queues/notifications/snapshot (`version: '3.3.0'`).
+- `server.py` — HTTP router (`Handler`), DB schema/migrations/PRAGMAs & covering indexes (`jobs_active_list`, `jobs_queue_sched`, `usage_hourly_hour`), `Desk` state/queues/notifications/snapshot (`version: '3.3.0'`, SQL-level omission of `last_error`), and lock-isolated `media_tick()` / `torrent_loop()`.
 - `vpn.py`, `vpn_control.py` — WireGuard/OpenVPN config parsing & directive sanitization, root-only `zedair-vpn.service` lifecycle with LAN reply-route preservation (`table 51821`), exit geo/IP lookup, RX/TX stats, and VPN-tagged Speedtest execution.
 - `storage_drives.py`, `drive_control.py`, `manage-drives.sh` — Multi-drive registry, UUID validation, default drive + overflow failover selection, SQLite schema migration, and root mount management helper.
 - `folder_rules.py` — Multi-domain-to-folder routing presets (`domain_folder_rules`), `/api/folder-rules` CRUD + specificity matching, and Step-1 direct queuing when presets cover all entered URLs.
@@ -96,5 +96,6 @@ python3 tests/integration_webui.py
 ```
 And validate frontend JS/HTML quickly anywhere Node is installed:
 ```bash
-node --check static/app.js && node --check static/extras.js && node --check static/queue_ux.js && node --check static/cleaner.js
+node --check static/app.js && node --check static/extras.js && node --check static/queue_ux.js && node --check static/cleaner.js && node --check static/vpn.js && node --check static/reels.js
 ```
+Regression suite includes `tests/test_performance_locks.py` verifying SQLite PRAGMAs/indexes, 8,000-row `Desk.snapshot()` latency & projection, mtime-based cookie caching, `media_tick`/`torrent_loop` lock isolation, `activities` pruning, and non-overlapping frontend polling.

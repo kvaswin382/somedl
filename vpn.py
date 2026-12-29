@@ -772,8 +772,12 @@ def toggle(desk, data):
 
 def summary(desk):
     """Fast, lock-safe, zero-network status for Desk.snapshot()."""
-    ensure_schema(desk.db)
-    rows = desk.rows('SELECT id, name, protocol FROM vpn_profiles')
+    try:
+        rows = desk.rows('SELECT id, name, protocol FROM vpn_profiles')
+    except Exception:
+        with desk.lock:
+            ensure_schema(desk.db)
+        rows = desk.rows('SELECT id, name, protocol FROM vpn_profiles')
     if not rows:
         return {'configured': False, 'enabled': False, 'status': 'disconnected', 'profile_name': '', 'protocol': '', 'country_code': '', 'location': ''}
     rt = _read_runtime_status(desk)

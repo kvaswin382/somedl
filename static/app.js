@@ -67,6 +67,9 @@ let pollFails = 0;
 let toastTimer = null;
 let refreshTimer = null;
 let fastTimer = null;
+let refreshPromise = null;
+let fastInFlight = false;
+let lastRefreshOkAt = 0;
 let lastFocusBeforeDialog = null;
 
 function E(s) {
@@ -357,13 +360,16 @@ async function api(path, body = null, opts = {}) {
     init.body = JSON.stringify(body);
   }
   const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), opts.timeout || 15000);
+  const routePath = path.replace(/^\/+/, '');
+  const slowRoute = /^(remotes|backup|cleaner|storage\/|system)/.test(routePath);
+  const timeoutMs = opts.timeout || (slowRoute ? 95000 : 15000);
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
   init.signal = ctrl.signal;
   let resp;
   try {
-    resp = await fetch('/api/' + path.replace(/^\/+/, ''), init);
+    resp = await fetch('/api/' + routePath, init);
   } catch (err) {
-    if (err.name === 'AbortError') throw new Error('Request timed out after 15 seconds');
+    if (err.name === 'AbortError') throw new Error(`Request timed out after ${Math.round(timeoutMs / 1000)} seconds`);
     throw err;
   } finally {
     clearTimeout(timer);
@@ -783,6 +789,7 @@ function renderJobRow(el, job) {
     const img = document.createElement('img');
     img.className = 'queue-favicon';
     img.alt = '';
+    img.loading = 'lazy';
     img.decoding = 'async';
     img.onload = () => iconBox.classList.add('favicon-loaded');
     img.onerror = () => iconBox.classList.remove('favicon-loaded');
@@ -1499,7 +1506,7 @@ function renderFiles(data) {
       const rel = entryRelPath(e.name);
       const thumbSrc = e.directory
         ? (e.thumbnail ? `/api/thumbnail?path=${encodeURIComponent(rel)}&v=${encodeURIComponent(e.thumbnail_version || '')}${dq}` : '')
-        : e.preview === 'image' ? `/api/preview?path=${encodeURIComponent(rel)}${dq}`
+        : e.preview === 'image' ? `/api/preview?path=${encodeURIComponent(rel)}&v=${encodeURIComponent(e.stamp || '')}${dq}`
         : e.thumbnail ? `/api/thumbnail?path=${encodeURIComponent(rel)}&v=${encodeURIComponent(e.thumbnail_version || '')}${dq}` : '';
       return `
         <div class="file-row">
@@ -1525,7 +1532,7 @@ function renderFiles(data) {
       const rel = entryRelPath(e.name);
       const thumbSrc = e.directory
         ? (e.thumbnail ? `/api/thumbnail?path=${encodeURIComponent(rel)}&v=${encodeURIComponent(e.thumbnail_version || '')}${dq}` : '')
-        : e.preview === 'image' ? `/api/preview?path=${encodeURIComponent(rel)}${dq}`
+        : e.preview === 'image' ? `/api/preview?path=${encodeURIComponent(rel)}&v=${encodeURIComponent(e.stamp || '')}${dq}`
         : e.thumbnail ? `/api/thumbnail?path=${encodeURIComponent(rel)}&v=${encodeURIComponent(e.thumbnail_version || '')}${dq}` : '';
       return `
         <article class="file-card">
@@ -2655,44 +2662,75 @@ $('#passwordForm').onsubmit = ev => {
 };
 
 /* State & Fast Progress Loops */
+function refreshIntervalMs() {
+  if (document.hidden) return 15000;
+  const activeJobs = (state.jobs || []).some(j => j.status === 'running' || j.status === 'queued' || j.status === 'retry');
+  if (activeJobs || currentPage === 'queue' || currentPage === 'torrents') return 2500;
+  return 5000;
+}
+
+function scheduleNextRefresh() {
+  clearTimeout(refreshTimer);
+  refreshTimer = setTimeout(async () => {
+    await refresh();
+    scheduleNextRefresh();
+  }, refreshIntervalMs());
+}
+
+function scheduleNextFast() {
+  clearTimeout(fastTimer);
+  fastTimer = setTimeout(async () => {
+    await pollFastProgress();
+    scheduleNextFast();
+  }, 900);
+}
+
 async function refresh() {
   if (!state.authenticated) return;
-  try {
-    const snap = await api('state');
-    pollFails = 0;
-    clearTimeout(retryInitTimer);
-    retryInitTimer = null;
-    setConnectionStatus(true);
-    Object.assign(state, snap);
-    if (!initialStateReady) {
-      initialStateReady = true;
-      updateAuthScreen();
+  if (refreshPromise) return refreshPromise;
+  refreshPromise = (async () => {
+    try {
+      const snap = await api('state');
+      pollFails = 0;
+      lastRefreshOkAt = Date.now();
+      clearTimeout(retryInitTimer);
+      retryInitTimer = null;
+      setConnectionStatus(true);
+      Object.assign(state, snap);
+      if (!initialStateReady) {
+        initialStateReady = true;
+        updateAuthScreen();
+      }
+      renderOverview();
+      renderJobs(false);
+      renderTorrents();
+      syncGeneralSettingsValues();
+      if (currentPage === 'speed') renderSpeed();
+      if (currentPage === 'tools') renderTools();
+      if (currentPage === 'settings' && settingsTab === 'storage') renderStoragePanel();
+      if (currentPage === 'settings' && settingsTab === 'platforms' && typeof renderDomainRules === 'function') renderDomainRules();
+      if (currentPage === 'settings' && settingsTab === 'engines' && typeof updateEnginePluginBadges === 'function') updateEnginePluginBadges();
+      if (currentPage === 'settings' && settingsTab === 'vpn' && typeof pollVpnView === 'function') pollVpnView();
+      if (currentPage === 'settings' && settingsTab === 'about') renderAbout();
+      if (typeof pollTasks === 'function') pollTasks();
+    } catch (err) {
+      pollFails++;
+      if (pollFails >= 2) setConnectionStatus(false);
+      if (!initialStateReady && state.authenticated && !retryInitTimer) {
+        retryInitTimer = setTimeout(() => { retryInitTimer = null; refresh(); }, 250);
+      }
+    } finally {
+      refreshPromise = null;
     }
-    renderOverview();
-    renderJobs(false);
-    renderTorrents();
-    syncGeneralSettingsValues();
-    if (currentPage === 'speed') renderSpeed();
-    if (currentPage === 'tools') renderTools();
-    if (currentPage === 'settings' && settingsTab === 'storage') renderStoragePanel();
-    if (currentPage === 'settings' && settingsTab === 'platforms' && typeof renderDomainRules === 'function') renderDomainRules();
-    if (currentPage === 'settings' && settingsTab === 'engines' && typeof updateEnginePluginBadges === 'function') updateEnginePluginBadges();
-    if (currentPage === 'settings' && settingsTab === 'vpn' && typeof pollVpnView === 'function') pollVpnView();
-    if (currentPage === 'settings' && settingsTab === 'about') renderAbout();
-    if (typeof pollTasks === 'function') pollTasks();
-  } catch (err) {
-    pollFails++;
-    if (pollFails >= 2) setConnectionStatus(false);
-    if (!initialStateReady && state.authenticated && !retryInitTimer) {
-      retryInitTimer = setTimeout(() => { retryInitTimer = null; refresh(); }, 250);
-    }
-  }
+  })();
+  return refreshPromise;
 }
 
 async function pollFastProgress() {
-  if (!state.authenticated || document.hidden) return;
+  if (!state.authenticated || document.hidden || fastInFlight) return;
   const hasRunning = (state.jobs || []).some(j => j.status === 'running');
   if (!hasRunning) return;
+  fastInFlight = true;
   try {
     const res = await api('progress');
     for (const live of res.jobs || []) {
@@ -2702,7 +2740,16 @@ async function pollFastProgress() {
     renderJobs(true);
     renderOverview();
   } catch {}
+  finally {
+    fastInFlight = false;
+  }
 }
+
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden && state.authenticated && Date.now() - lastRefreshOkAt > 2500) {
+    refresh().then(scheduleNextRefresh);
+  }
+});
 
 async function boot() {
   hydrateIcons();
@@ -2731,8 +2778,8 @@ async function boot() {
     }
   };
   await tryAuth();
-  refreshTimer = setInterval(refresh, 2500);
-  fastTimer = setInterval(pollFastProgress, 900);
+  scheduleNextRefresh();
+  scheduleNextFast();
 }
 
 boot();

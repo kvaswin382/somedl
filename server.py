@@ -186,10 +186,14 @@ class Desk:
         self.root = self.drives_list[0].root
         self.lock = threading.RLock()
         self.queue_resource_notice=''
-        self.db = sqlite3.connect(self.state / 'desk.sqlite3', check_same_thread=False)
+        self.db = sqlite3.connect(self.state / 'desk.sqlite3', check_same_thread=False, timeout=15.0)
         self.db.row_factory = sqlite3.Row
         self.db.executescript('''
             PRAGMA journal_mode=WAL;
+            PRAGMA synchronous=NORMAL;
+            PRAGMA temp_store=MEMORY;
+            PRAGMA cache_size=-8192;
+            PRAGMA busy_timeout=5000;
             CREATE TABLE IF NOT EXISTS admin(id INTEGER PRIMARY KEY CHECK(id=1), username TEXT, password TEXT);
             CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY, csrf TEXT, expires REAL);
             CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT);
@@ -248,7 +252,15 @@ class Desk:
                 if down>0 or up>0:self.db.execute('INSERT INTO usage_hourly VALUES(?,?,?,?) ON CONFLICT(hour,domain) DO UPDATE SET bytes=bytes+excluded.bytes,uploaded=uploaded+excluded.uploaded',(day+'T12',domain,max(0,down),max(0,up)))
             self.db.execute("INSERT INTO settings VALUES('usage_bucket_reconcile_v227','true')")
         self.db.execute('CREATE TABLE IF NOT EXISTS backups(remote TEXT,path TEXT,created REAL,owner TEXT,PRIMARY KEY(remote,path))')
+        self.db.execute('CREATE INDEX IF NOT EXISTS jobs_active_list ON jobs(remove_requested,status,position,created)')
+        self.db.execute('CREATE INDEX IF NOT EXISTS jobs_queue_sched ON jobs(status,next_try,position)')
+        self.db.execute('CREATE INDEX IF NOT EXISTS usage_hourly_hour ON usage_hourly(hour)')
         self.db.commit()
+        snap_cols = ','.join(r[1] for r in self.db.execute('PRAGMA table_info(jobs)') if r[1] != 'last_error') or '*'
+        self._snapshot_job_sql = (
+            'SELECT ' + snap_cols +
+            " FROM jobs WHERE remove_requested=0 ORDER BY CASE WHEN status='running' THEN 0 WHEN status IN ('queued','retry','blocked','paused') THEN 1 ELSE 2 END, CASE WHEN status IN ('queued','retry','blocked','paused') THEN position ELSE -created END LIMIT 10000"
+        )
         import activities
         activities.initialize(self)
         if self.get_setting('reboot_restore_hold') is not None:
@@ -300,6 +312,10 @@ class Desk:
             self.db.execute(sql, args)
             self.db.commit()
 
+    def all_settings(self):
+        rows = self.rows('SELECT key, value FROM settings')
+        return {r['key']: json.loads(r['value']) for r in rows}
+
     def get_setting(self, key, fallback=None):
         rows = self.rows('SELECT value FROM settings WHERE key=?', (key,))
         return json.loads(rows[0]['value']) if rows else fallback
@@ -308,7 +324,8 @@ class Desk:
         self.write('INSERT OR REPLACE INTO settings VALUES (?,?)', (key, json.dumps(value)))
 
     def settings(self):
-        values={k: self.get_setting(k, v) for k, v in DEFAULTS.items()}
+        saved = self.all_settings()
+        values={k: saved.get(k, v) for k, v in DEFAULTS.items()}
         values['simultaneous_downloads']=max(1,min(engine_settings.RANGES['simultaneous_downloads'][1],int(values['simultaneous_downloads'])))
         return values
 
@@ -979,63 +996,104 @@ class Desk:
             return limit
 
     def media_tick(self):
+        import storage_drives
         with self.lock:
             instagram_policy.reconcile_instagram_cooldown(self,migration=True)
             instagram_policy.migrate_threads_cooldown(self)
             instagram_policy.migrate_auth_review(self)
             limit=self.enforce_media_limit()
             if self.get_setting('hold',False):return
-            # Exiting and preparing workers still own their slots until cleanup.
-            active=[self.job(jid) for jid in self.workers]
-            available={lane:cap-sum(j.get('queue_lane','base')==lane for j in active) for lane,cap in (('base',limit),('instagram',1),('threads',1))}
+            active_ids=list(self.workers)
+            if active_ids:
+                placeholders=','.join('?' for _ in active_ids)
+                active_rows=self.rows('SELECT id,url,queue_lane FROM jobs WHERE id IN ('+placeholders+')',tuple(active_ids))
+            else:
+                active_rows=[]
+            available={lane:cap-sum((j.get('queue_lane') or 'base')==lane for j in active_rows) for lane,cap in (('base',limit),('instagram',1),('threads',1))}
             self.queue_resource_notice=''
             rows=self.rows("SELECT * FROM jobs WHERE status IN ('queued','retry','blocked') AND next_try<=? ORDER BY position",(now(),))
-            general=[r for r in rows if r.get('queue_lane','base')=='base']
-            social=sorted((r for r in rows if r.get('queue_lane','base')!='base'),key=lambda r:(r.get('profile_mode')!='stories',r['position'],r['id']))
-            for row in general+social:
-                lane=row.get('queue_lane','base')
+        if not rows:
+            return
+        general=[r for r in rows if (r.get('queue_lane') or 'base')=='base']
+        social=sorted((r for r in rows if (r.get('queue_lane') or 'base')!='base'),key=lambda r:(r.get('profile_mode')!='stories',r['position'],r['id']))
+        ordered_rows=general+social
+
+        # Probe storage outside self.lock so slow mounts never block web sessions or /api/folders.
+        checked=[]
+        storage_cache={}
+        has_custom_storage='storage' in self.__dict__
+        active_set=set(active_ids)
+        for row in ordered_rows:
+            lane=row.get('queue_lane') or 'base'
+            if available.get(lane,0)<=0 or row['id'] in active_set:
+                continue
+            storage_err=None
+            if not row.get('remote'):
+                if has_custom_storage:
+                    key=('custom',)
+                    if key not in storage_cache:
+                        st=self.storage(reserve=True)
+                        storage_cache[key]=None if st.get('writable',st.get('ready')) else (st.get('reason') or 'External Storage is unavailable')
+                    storage_err=storage_cache[key]
+                elif row.get('phase')=='publish' and row.get('resolved_drive'):
+                    key=('publish',row['resolved_drive'])
+                    if key not in storage_cache:
+                        st=self.storage(reserve=False,drive=row['resolved_drive'])
+                        storage_cache[key]=None if st['ready'] else st['reason']
+                    storage_err=storage_cache[key]
+                else:
+                    pref=row.get('resolved_drive') or row.get('drive') or ''
+                    key=('write',pref,row.get('drive') or '')
+                    if key not in storage_cache:
+                        err=None
+                        try:
+                            storage_drives.select_write_drive(self,preferred_id=pref)
+                        except APIError as exc:
+                            try:
+                                if row.get('resolved_drive') and storage_drives.failover_enabled(self):
+                                    storage_drives.select_write_drive(self,preferred_id=row.get('drive'))
+                                else:
+                                    raise exc
+                            except APIError as exc2:
+                                err=str(exc2)
+                        storage_cache[key]=err
+                    storage_err=storage_cache[key]
+            checked.append((row,storage_err))
+        if not checked:
+            return
+
+        with self.lock:
+            if self.get_setting('hold',False):return
+            limit=self.enforce_media_limit()
+            active_ids=list(self.workers)
+            if active_ids:
+                placeholders=','.join('?' for _ in active_ids)
+                active_rows=self.rows('SELECT id,url,queue_lane FROM jobs WHERE id IN ('+placeholders+')',tuple(active_ids))
+            else:
+                active_rows=[]
+            available={lane:cap-sum((j.get('queue_lane') or 'base')==lane for j in active_rows) for lane,cap in (('base',limit),('instagram',1),('threads',1))}
+            running_platforms={platforms.platform_for(r['url']) for r in active_rows}
+            for row,storage_err in checked:
+                lane=row.get('queue_lane') or 'base'
                 if available[lane]<=0:continue
                 if row['id'] in self.workers:continue
-                if not row.get('remote'):
-                    if 'storage' in self.__dict__:
-                        storage=self.storage(reserve=True)
-                        if not storage.get('writable',storage.get('ready')):
-                            msg=storage.get('reason') or 'External Storage is unavailable'
-                            if row['status']!='blocked' or row.get('detail')!=msg:
-                                self.update_job(row['id'],status='blocked',detail=msg)
-                            continue
-                    else:
-                        import storage_drives
-                        if row.get('phase')=='publish' and row.get('resolved_drive'):
-                            storage=self.storage(reserve=False,drive=row['resolved_drive'])
-                            if not storage['ready']:
-                                if row['status']!='blocked' or row.get('detail')!=storage['reason']:
-                                    self.update_job(row['id'],status='blocked',detail=storage['reason'])
-                                continue
-                        else:
-                            try:
-                                storage_drives.select_write_drive(self,preferred_id=row.get('resolved_drive') or row.get('drive'))
-                            except APIError as exc:
-                                try:
-                                    if row.get('resolved_drive') and storage_drives.failover_enabled(self):
-                                        storage_drives.select_write_drive(self,preferred_id=row.get('drive'))
-                                    else:
-                                        raise exc
-                                except APIError as exc2:
-                                    msg=str(exc2)
-                                    if row['status']!='blocked' or row.get('detail')!=msg:
-                                        self.update_job(row['id'],status='blocked',detail=msg)
-                                    continue
+                fresh=self.rows('SELECT status,detail,remove_requested FROM jobs WHERE id=?',(row['id'],))
+                if not fresh or fresh[0]['remove_requested'] or fresh[0]['status'] not in ('queued','retry','blocked'):
+                    continue
+                if storage_err:
+                    if fresh[0]['status']!='blocked' or fresh[0].get('detail')!=storage_err:
+                        self.update_job(row['id'],status='blocked',detail=storage_err)
+                    continue
                 key=platforms.platform_for(row['url'])
-                running=[self.job(jid) for jid in self.workers]
                 if key in ('instagram','threads') and not instagram_policy.eligible(self,row,key):
                     notice=key.title()+' · waiting'
-                    if row.get('detail')!=notice:self.update_job(row['id'],detail=notice)
+                    if fresh[0].get('detail')!=notice:self.update_job(row['id'],detail=notice)
                     continue
-                if key in ('instagram','threads','facebook') and any(platforms.platform_for(r['url'])==key for r in running):continue
+                if key in ('instagram','threads','facebook') and key in running_platforms:continue
                 thread=threading.Thread(target=self.run_job,args=(row,),daemon=True)
                 self.workers[row['id']]=thread
                 thread.start();available[lane]-=1
+                running_platforms.add(key)
 
     def media_loop(self):
         while not self.stop.wait(1):
@@ -1092,39 +1150,40 @@ class Desk:
         configured = False
         while not self.stop.is_set():
             try:
-                with self.file_lock:
-                    if not configured or getattr(self,'torrent_settings_dirty',False):
-                        self.torrent_settings_dirty=False
-                        self.apply_torrent_settings()
-                        configured = True
-                    result = self.rpc.call('torrent-get', {'fields': ['id','hashString','name','status','percentDone',
-                        'rateDownload','rateUpload','eta','totalSize','errorString','uploadRatio','downloadDir','metadataPercentComplete','queuePosition','peersConnected','peersSendingToUs','peersGettingFromUs','trackerStats','downloadedEver','uploadedEver','addedDate']})
-                    items = [t for t in result.get('torrents', []) if self.owned_torrent(t)]
-                    self.record_owned_torrent_usage(items)
-                    from torrent_ownership import remember
-                    remember(self,result.get('torrents',[]))
-                    with self.lock:
-                        self.torrents = items
-                        self.torrent_error = ''
-                    blocked = self.get_setting('blocked_torrents', [])
-                    held = bool(self.get_setting('hold', False))
-                    def torrent_writable(t):
-                        if held:return False
-                        spec=self.find_drive_for_path(Path(t.get('downloadDir','')))
-                        return bool(spec and self.storage(reserve=True,drive=spec.id)['writable'])
-                    need_block = [t['hashString'] for t in items if t['status'] != 0 and not torrent_writable(t)]
-                    if need_block:
-                        self.set_setting('blocked_torrents', list(set(blocked + need_block)))
-                        self.rpc.call('torrent-stop', {'ids': need_block})
-                    if blocked and not held:
-                        can_start = [t['hashString'] for t in items if t['hashString'] in blocked and torrent_writable(t)]
-                        if can_start:
-                            self.rpc.call('torrent-start', {'ids': can_start})
-                        remaining = [h for h in blocked if h not in can_start]
-                        if remaining != blocked:
-                            self.set_setting('blocked_torrents', remaining)
+                if not configured or getattr(self,'torrent_settings_dirty',False):
+                    self.torrent_settings_dirty=False
+                    self.apply_torrent_settings()
+                    configured = True
+                result = self.rpc.call('torrent-get', {'fields': ['id','hashString','name','status','percentDone',
+                    'rateDownload','rateUpload','eta','totalSize','errorString','uploadRatio','downloadDir','metadataPercentComplete','queuePosition','peersConnected','peersSendingToUs','peersGettingFromUs','trackerStats','downloadedEver','uploadedEver','addedDate']})
+                all_torrents = result.get('torrents', [])
+                items = [t for t in all_torrents if self.owned_torrent(t)]
+                self.record_owned_torrent_usage(items)
+                from torrent_ownership import remember
+                remember(self,all_torrents)
+                with self.lock:
+                    self.torrents = items
+                    self.torrent_error = ''
+                blocked = self.get_setting('blocked_torrents', [])
+                held = bool(self.get_setting('hold', False))
+                def torrent_writable(t):
+                    if held:return False
+                    spec=self.find_drive_for_path(Path(t.get('downloadDir','')))
+                    return bool(spec and self.storage(reserve=True,drive=spec.id)['writable'])
+                need_block = [t['hashString'] for t in items if t['status'] != 0 and not torrent_writable(t)]
+                if need_block:
+                    self.set_setting('blocked_torrents', list(set(blocked + need_block)))
+                    self.rpc.call('torrent-stop', {'ids': need_block})
+                if blocked and not held:
+                    can_start = [t['hashString'] for t in items if t['hashString'] in blocked and torrent_writable(t)]
+                    if can_start:
+                        self.rpc.call('torrent-start', {'ids': can_start})
+                    remaining = [h for h in blocked if h not in can_start]
+                    if remaining != blocked:
+                        self.set_setting('blocked_torrents', remaining)
             except Exception as exc:
-                self.torrent_error = str(exc)
+                with self.lock:
+                    self.torrent_error = str(exc)
                 configured = False
             self.stop.wait(4)
 
@@ -1164,14 +1223,31 @@ class Desk:
         import folder_rules
         import ytdlp_plugins
         plugin_rows = ytdlp_plugins.records(self.state)
-        jobs = self.rows("SELECT * FROM jobs WHERE remove_requested=0 ORDER BY CASE WHEN status='running' THEN 0 WHEN status IN ('queued','retry','blocked','paused') THEN 1 ELSE 2 END, CASE WHEN status IN ('queued','retry','blocked','paused') THEN position ELSE -created END LIMIT 10000")
+        sql = getattr(self, '_snapshot_job_sql', "SELECT * FROM jobs WHERE remove_requested=0 ORDER BY CASE WHEN status='running' THEN 0 WHEN status IN ('queued','retry','blocked','paused') THEN 1 ELSE 2 END, CASE WHEN status IN ('queued','retry','blocked','paused') THEN position ELSE -created END LIMIT 10000")
+        with self.lock:
+            jobs = self.rows(sql)
+            saved = self.all_settings()
+            torrents = list(self.torrents)
+            torrent_error = self.torrent_error
+            notice = self.queue_resource_notice
         for job in jobs:
             job.update(self.live_progress(job['id']))
             job.pop('last_error', None)
-        return {'threads_policy':{'next_start':self.get_setting('threads_next_start',0),'review':self.get_setting('threads_review_required',False),'cooldown_until':self.get_setting('threads_cooldown_until',0)},'instagram_policy':{'review':self.get_setting('instagram_review_required',False),'cooldown_until':self.get_setting('instagram_cooldown_until',0),'next_start':self.get_setting('instagram_next_start',0)},'queue_resource_notice':self.queue_resource_notice,'storage': self.storage(), 'drives': storage_drives.all_status(self), 'vpn': vpn_mod.summary(self), 'folder_rules': folder_rules.list_rules(self), 'plugin_stats': {'total': len(plugin_rows), 'enabled': sum(1 for r in plugin_rows if r.get('enabled'))}, 'jobs': jobs, 'torrents': self.torrents,
-                'torrent_error': self.torrent_error, 'telegram_result':self.get_setting('telegram_last_result',{}), 'settings_schema':engine_settings.schema(), 'settings': {**self.settings(),'instagram_rapidapi_saved_keys':['••••'+k[-4:] if len(k)>4 else '••••' for k in self.get_setting('instagram_rapidapi_keys','').split()],'instagram_rapidapi_keys':'','instagram_rapidapi_key_count':len(self.get_setting('instagram_rapidapi_keys','').split()),'telegram_bot_token':'','telegram_token_set':bool(self.get_setting('telegram_bot_token',''))}, 'speedtest': self.speedtest.snapshot(),
+        if 'storage' in self.__dict__:
+            storage_info = self.storage()
+            drives_info = storage_drives.all_status(self)
+        else:
+            drives_info = storage_drives.all_status(self)
+            storage_info = storage_drives.aggregate_storage_summary(self, reserve=True, _all_status=drives_info)
+        settings_vals = {k: saved.get(k, v) for k, v in DEFAULTS.items()}
+        settings_vals['simultaneous_downloads'] = max(1, min(engine_settings.RANGES['simultaneous_downloads'][1], int(settings_vals['simultaneous_downloads'])))
+        rapid_raw = str(saved.get('instagram_rapidapi_keys', '') or '')
+        rapid_keys = rapid_raw.split()
+        tg_token = str(saved.get('telegram_bot_token', '') or '')
+        return {'threads_policy':{'next_start':saved.get('threads_next_start',0),'review':saved.get('threads_review_required',False),'cooldown_until':saved.get('threads_cooldown_until',0)},'instagram_policy':{'review':saved.get('instagram_review_required',False),'cooldown_until':saved.get('instagram_cooldown_until',0),'next_start':saved.get('instagram_next_start',0)},'queue_resource_notice':notice,'storage': storage_info, 'drives': drives_info, 'vpn': vpn_mod.summary(self), 'folder_rules': folder_rules.list_rules(self), 'plugin_stats': {'total': len(plugin_rows), 'enabled': sum(1 for r in plugin_rows if r.get('enabled'))}, 'jobs': jobs, 'torrents': torrents,
+                'torrent_error': torrent_error, 'telegram_result':saved.get('telegram_last_result',{}), 'settings_schema':engine_settings.schema(), 'settings': {**settings_vals,'instagram_rapidapi_saved_keys':['••••'+k[-4:] if len(k)>4 else '••••' for k in rapid_keys],'instagram_rapidapi_keys':'','instagram_rapidapi_key_count':len(rapid_keys),'telegram_bot_token':'','telegram_token_set':bool(tg_token)}, 'speedtest': self.speedtest.snapshot(),
                 'cookies': {s: (self.state / ('cookies-' + s + '.txt')).exists() for s in COOKIE_SLOTS},
-                'platforms': self.platform_settings(), 'cookie_status': {s: platforms.cookie_status(self.state,s) for s in COOKIE_SLOTS},
+                'platforms': platforms.preferences(saved.get('platforms', {})), 'cookie_status': {s: platforms.cookie_status(self.state,s) for s in COOKIE_SLOTS},
                 'engine_versions':self.engine_versions,'uptime': int(now()-self.started), 'version': '3.3.0', 'about': {'name': 'ZDL', 'version': '3.3.0', 'semver': {'major': 3, 'minor': 3, 'patch': 0}, 'python': f'{sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}', 'app_dir': str(HERE), 'state_dir': str(self.state), 'storage_root': str(self.root)}, 'tools': {'facebook_browser': profiles.browser_ready(), 'local_url': 'http://zed.local', 'local_enabled': Path('/etc/zedair/local-address-enabled').exists()}, 'session_days': DAYS}
 
     def add_stories(self,data):
@@ -1191,8 +1267,9 @@ class Desk:
 
     def record_usage(self,jid,count):
         if count<=0:return
-        try:domain=urllib.parse.urlsplit(self.job(jid)['url']).hostname or 'unknown'
-        except APIError:return
+        rows=self.rows('SELECT url FROM jobs WHERE id=?',(jid,))
+        if not rows:return
+        domain=urllib.parse.urlsplit(rows[0]['url']).hostname or 'unknown'
         hour=datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M')
         with self.lock:
             key=(hour,domain);self.usage_pending[key]=self.usage_pending.get(key,0)+count
@@ -1579,7 +1656,7 @@ class Handler(BaseHTTPRequestHandler):
         elif p.path == '/api/favicon':
             from maintenance import favicon
             raw,mime=favicon(d,query.get('id',[''])[0])
-            self.send_response(200);self.headers_common();self.send_header('Content-Type',mime);self.send_header('Content-Length',str(len(raw)));self.end_headers()
+            self.send_response(200);self.headers_common(cache='private, max-age=3600');self.send_header('Content-Type',mime);self.send_header('Content-Length',str(len(raw)));self.end_headers()
             if self.command!='HEAD':self.wfile.write(raw)
         elif p.path == '/api/system':
             import storage_drives

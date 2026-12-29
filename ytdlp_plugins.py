@@ -14,6 +14,7 @@ from urllib.parse import urlsplit
 
 LOCK = threading.RLock()
 MAX_BYTES = 512 * 1024
+_RECORDS_CACHE = {}
 
 
 def domains(value):
@@ -37,9 +38,29 @@ def root(state):
 
 def records(state):
     directory = root(state)
-    if not directory.exists():
+    cache_key = str(directory)
+    try:
+        files = sorted(directory.glob('*.json'))
+    except OSError:
+        with LOCK:
+            _RECORDS_CACHE.pop(cache_key, None)
         return []
-    return [json.loads(p.read_text()) for p in sorted(directory.glob('*.json'))]
+    sig = []
+    for p in files:
+        try:
+            st = p.stat()
+            sig.append((p.name, st.st_mtime_ns, st.st_size))
+        except OSError:
+            continue
+    sig_tuple = tuple(sig)
+    with LOCK:
+        cached = _RECORDS_CACHE.get(cache_key)
+        if cached and cached[0] == sig_tuple:
+            return [dict(item, domains=list(item.get('domains', []))) for item in cached[1]]
+    loaded = [json.loads(p.read_text()) for p in files if p.exists()]
+    with LOCK:
+        _RECORDS_CACHE[cache_key] = (sig_tuple, loaded)
+    return [dict(item, domains=list(item.get('domains', []))) for item in loaded]
 
 
 def save(directory, item):

@@ -293,21 +293,34 @@ def clear_cache(desk,data):
     return {'removed':removed,'bytes':freed,'message':'Cleared selected cache items. Active downloads and preserved media remain safe.'}
 
 
+_FAVICON_GUARD = threading.Lock()
+_FAVICON_INFLIGHT = {}
+
 def favicon(desk,jid):
     import download_http as http
     job=desk.job(jid);p=urlsplit(job['url']);origin=p.scheme+'://'+p.netloc
     root=desk.state/'favicon-cache';root.mkdir(mode=0o700,exist_ok=True)
     key=hashlib.sha256(origin.encode()).hexdigest();path=root/key
     if path.is_file() and time.time()-path.stat().st_mtime<86400:return path.read_bytes(),'image/x-icon'
-    try:
-        with http.request(http.opener(),origin+'/favicon.ico',timeout=4) as response:
-            body=response.read(65537)
-            if len(body)>65536 or not (body.startswith(b'\x00\x00\x01\x00') or body.startswith(b'\x89PNG') or body.startswith(b'\xff\xd8')):raise ValueError('Not a raster icon')
-        temp=path.with_suffix('.tmp');temp.write_bytes(body);os.replace(temp,path)
-        return body,'image/x-icon'
-    except Exception:
-        # Negative cache avoids repeatedly fetching absent favicons on queue redraw.
-        path.write_bytes(b'');return b'','image/x-icon'
+    with _FAVICON_GUARD:
+        origin_lock=_FAVICON_INFLIGHT.get(key)
+        if origin_lock is None:
+            origin_lock=threading.Lock()
+            _FAVICON_INFLIGHT[key]=origin_lock
+            if len(_FAVICON_INFLIGHT)>512:
+                _FAVICON_INFLIGHT.clear()
+                _FAVICON_INFLIGHT[key]=origin_lock
+    with origin_lock:
+        if path.is_file() and time.time()-path.stat().st_mtime<86400:return path.read_bytes(),'image/x-icon'
+        try:
+            with http.request(http.opener(),origin+'/favicon.ico',timeout=2.5) as response:
+                body=response.read(65537)
+                if len(body)>65536 or not (body.startswith(b'\x00\x00\x01\x00') or body.startswith(b'\x89PNG') or body.startswith(b'\xff\xd8')):raise ValueError('Not a raster icon')
+            temp=path.with_suffix('.tmp');temp.write_bytes(body);os.replace(temp,path)
+            return body,'image/x-icon'
+        except Exception:
+            # Negative cache avoids repeatedly fetching absent favicons on queue redraw.
+            path.write_bytes(b'');return b'','image/x-icon'
 
 
 def retire_update_service():

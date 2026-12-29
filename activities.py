@@ -37,8 +37,10 @@ def record(desk,event,detail='',job='',category=None):
     except ValueError:text='Detail omitted: malformed URL'
     cat=category or _category_for(event,job)
     with desk.lock:
-        desk.db.execute('INSERT INTO activity(time,event,detail,job,category) VALUES(?,?,?,?,?)',(time.time(),str(event)[:80],text,job,cat))
-        desk.db.execute('DELETE FROM activity WHERE id <= (SELECT max(id)-10000 FROM activity)')
+        cur = desk.db.execute('INSERT INTO activity(time,event,detail,job,category) VALUES(?,?,?,?,?)', (time.time(), str(event)[:80], text, job, cat))
+        last_id = cur.lastrowid or 0
+        if last_id > 10000:
+            desk.db.execute('DELETE FROM activity WHERE id <= ?', (last_id - 10000,))
         desk.db.commit()
 
 
