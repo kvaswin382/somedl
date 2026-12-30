@@ -19,7 +19,7 @@ const state = {
   speedtest: { status: 'idle', history: [] },
   about: null,
   tools: {},
-  version: '3.2.0',
+  version: '3.4.0',
   uptime: 0,
   session_days: 35,
   threads_policy: {},
@@ -68,9 +68,15 @@ let toastTimer = null;
 let refreshTimer = null;
 let fastTimer = null;
 let refreshPromise = null;
+let refreshLaterTimer = null;
+let forceRefreshPromise = null;
 let fastInFlight = false;
 let lastRefreshOkAt = 0;
 let lastFocusBeforeDialog = null;
+let jobsSearchTimer = null;
+let filesSearchTimer = null;
+let filesAbortCtrl = null;
+const busyControls = new Map();
 
 function E(s) {
   return String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -172,7 +178,7 @@ function svgIcon(name, size = 16) {
   return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${body}</svg>`;
 }
 
-async function copyText(text, successMsg = 'Copied to clipboard.') {
+async function copyText(text, successMsg = 'Copied to clipboard.', flashEl = null) {
   const value = String(text ?? '');
   if (!value) return false;
   let ok = false;
@@ -195,17 +201,24 @@ async function copyText(text, successMsg = 'Copied to clipboard.') {
     try { ok = document.execCommand('copy'); } catch {}
     ta.remove();
   }
+  if (ok && flashEl && flashEl.classList) {
+    flashEl.classList.add('copy-flash');
+    setTimeout(() => flashEl.classList.remove('copy-flash'), 650);
+  }
   toast(ok ? successMsg : 'Copy failed — select and copy manually.', ok ? 'success' : 'warning');
   return ok;
 }
 
 document.addEventListener('click', e => {
-  const target = e.target.closest('[data-copy-text]');
+  const target = e.target.closest('[data-copy-text], #pluginCodeBody');
   if (!target) return;
   const val = target.dataset.copyText !== undefined && target.dataset.copyText !== ''
     ? target.dataset.copyText
     : target.textContent;
-  copyText(val, target.dataset.copyLabel || 'Copied to clipboard.');
+  const msg = target.id === 'pluginCodeBody'
+    ? 'Plugin source copied to clipboard.'
+    : (target.dataset.copyLabel || 'Copied to clipboard.');
+  copyText(val, msg, target);
 });
 
 function hydrateIcons() {
@@ -361,18 +374,35 @@ async function api(path, body = null, opts = {}) {
   }
   const ctrl = new AbortController();
   const routePath = path.replace(/^\/+/, '');
-  const slowRoute = /^(remotes|backup|cleaner|storage\/|system)/.test(routePath);
+  const slowRoute = /^(remotes|backup|cleaner|storage\/|system|files\/|folders|drives|vpn\/|torrent|cache\/|thumbnails\/|reels\/)/.test(routePath);
   const timeoutMs = opts.timeout || (slowRoute ? 95000 : 15000);
-  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+  let timedOut = false;
+  let extAbort = null;
+  if (opts.signal) {
+    if (opts.signal.aborted) ctrl.abort();
+    else {
+      extAbort = () => ctrl.abort();
+      opts.signal.addEventListener('abort', extAbort, { once: true });
+    }
+  }
+  const timer = setTimeout(() => { timedOut = true; ctrl.abort(); }, timeoutMs);
   init.signal = ctrl.signal;
   let resp;
   try {
     resp = await fetch('/api/' + routePath, init);
   } catch (err) {
-    if (err.name === 'AbortError') throw new Error(`Request timed out after ${Math.round(timeoutMs / 1000)} seconds`);
+    if (err.name === 'AbortError') {
+      if (opts.signal?.aborted && !timedOut) {
+        const cancelled = new Error('Request cancelled');
+        cancelled.aborted = true;
+        throw cancelled;
+      }
+      throw new Error(`Request timed out after ${Math.round(timeoutMs / 1000)} seconds`);
+    }
     throw err;
   } finally {
     clearTimeout(timer);
+    if (opts.signal && extAbort) opts.signal.removeEventListener('abort', extAbort);
   }
   if (resp.status === 401 && path !== 'auth' && path !== 'login' && path !== 'setup') {
     state.authenticated = false;
@@ -386,14 +416,133 @@ async function api(path, body = null, opts = {}) {
   return data;
 }
 
-async function action(fn) {
-  try {
-    return await fn();
-  } catch (err) {
-    toast(err.message || 'Operation failed', 'error');
-    return null;
+function resolveBusyTarget(triggerOrOpts) {
+  let target = null;
+  let opts = {};
+  if (triggerOrOpts && (triggerOrOpts instanceof Element || triggerOrOpts.nodeType === 1)) {
+    target = triggerOrOpts;
+  } else if (triggerOrOpts && typeof triggerOrOpts === 'object') {
+    opts = triggerOrOpts;
+    target = opts.submitter || opts.trigger || null;
+  }
+  if (!target) return { el: null, opts };
+  if (target.tagName === 'FORM') {
+    target = opts.submitter || target.querySelector('button[type="submit"]:not([disabled]), input[type="submit"]:not([disabled]), button.primary');
+  }
+  return { el: target instanceof Element ? target : null, opts };
+}
+
+function busyKeyFor(el) {
+  if (!el) return '';
+  if (el.dataset.jobAct && el.dataset.id) return `job:${el.dataset.jobAct}:${el.dataset.id}`;
+  if (el.dataset.detail) return `job:detail:${el.dataset.detail}`;
+  if (el.dataset.tAct && el.dataset.id) return `torrent:${el.dataset.tAct}:${el.dataset.id}`;
+  if (el.dataset.tFiles) return `torrent:files:${el.dataset.tFiles}`;
+  if (el.dataset.vpnUse) return `vpn:use:${el.dataset.vpnUse}`;
+  if (el.dataset.vpnDelete) return `vpn:del:${el.dataset.vpnDelete}`;
+  if (el.dataset.pluginEnabled && el.dataset.pluginName) return `plugin:toggle:${el.dataset.pluginName}`;
+  if (el.dataset.pluginDomains) return `plugin:domains:${el.dataset.pluginDomains}`;
+  if (el.dataset.pluginInspect) return `plugin:inspect:${el.dataset.pluginInspect}`;
+  if (el.dataset.pluginDel) return `plugin:del:${el.dataset.pluginDel}`;
+  if (el.id) return `id:${el.id}`;
+  return '';
+}
+
+function applyBusyAttrs(el, busyText = '') {
+  if (!el) return;
+  el.setAttribute('aria-busy', 'true');
+  el.dataset.busy = '1';
+  el.classList.add('is-busy');
+  if ('disabled' in el) el.disabled = true;
+  if (busyText && !el.classList.contains('icon-btn')) {
+    if (!el.dataset.origLabel) el.dataset.origLabel = el.textContent;
+    if (!el.style.minWidth && el.offsetWidth) el.style.minWidth = el.offsetWidth + 'px';
+    el.textContent = busyText;
   }
 }
+
+function clearBusyAttrs(el, prevDisabled = false) {
+  if (!el) return;
+  el.removeAttribute('aria-busy');
+  delete el.dataset.busy;
+  el.classList.remove('is-busy');
+  if ('disabled' in el) el.disabled = !!prevDisabled;
+  if (el.dataset.origLabel !== undefined) {
+    el.textContent = el.dataset.origLabel;
+    delete el.dataset.origLabel;
+    el.style.minWidth = '';
+  }
+}
+
+function syncBusyState(root = document) {
+  if (!busyControls.size || !root) return;
+  for (const [key, entry] of busyControls) {
+    if (key.startsWith('job:') && root !== document) {
+      const parts = key.split(':');
+      const sel = parts[1] === 'detail'
+        ? `[data-detail="${CSS.escape(parts[2])}"]`
+        : `[data-job-act="${CSS.escape(parts[1])}"][data-id="${CSS.escape(parts[2])}"]`;
+      const hit = root.querySelector(sel);
+      if (hit) applyBusyAttrs(hit, entry.busyText);
+    } else if (key.startsWith('torrent:') && root !== document) {
+      const parts = key.split(':');
+      const sel = parts[1] === 'files'
+        ? `[data-t-files="${CSS.escape(parts[2])}"]`
+        : `[data-t-act="${CSS.escape(parts[1])}"][data-id="${CSS.escape(parts[2])}"]`;
+      const hit = root.querySelector(sel);
+      if (hit) applyBusyAttrs(hit, entry.busyText);
+    } else if (key.startsWith('vpn:')) {
+      const parts = key.split(':');
+      const attr = parts[1] === 'use' ? 'data-vpn-use' : 'data-vpn-delete';
+      const hit = root.querySelector(`[${attr}="${CSS.escape(parts[2])}"]`);
+      if (hit) applyBusyAttrs(hit, entry.busyText);
+    } else if (key.startsWith('plugin:')) {
+      const parts = key.split(':');
+      const sel = parts[1] === 'toggle'
+        ? `[data-plugin-name="${CSS.escape(parts[2])}"][data-plugin-enabled]`
+        : parts[1] === 'domains'
+          ? `[data-plugin-domains="${CSS.escape(parts[2])}"]`
+          : parts[1] === 'inspect'
+            ? `[data-plugin-inspect="${CSS.escape(parts[2])}"]`
+            : `[data-plugin-del="${CSS.escape(parts[2])}"]`;
+      const hit = root.querySelector(sel);
+      if (hit) applyBusyAttrs(hit, entry.busyText);
+    }
+  }
+}
+
+async function withBusy(triggerOrOpts, fn) {
+  const { el, opts } = resolveBusyTarget(triggerOrOpts);
+  if (!el) return await fn();
+  if (el.dataset.busy === '1') return null;
+  const key = opts.key || busyKeyFor(el);
+  if (key && busyControls.has(key)) return null;
+  const prevDisabled = !!el.disabled;
+  const busyText = opts.busyText || '';
+  if (key) busyControls.set(key, { busyText, prevDisabled });
+  applyBusyAttrs(el, busyText);
+  try {
+    return await fn(el);
+  } finally {
+    if (key) busyControls.delete(key);
+    clearBusyAttrs(el, prevDisabled);
+    if (key && !el.isConnected) syncBusyState(document);
+  }
+}
+
+async function action(fn, triggerOrOpts = null) {
+  return await withBusy(triggerOrOpts, async () => {
+    try {
+      return await fn();
+    } catch (err) {
+      if (!err?.aborted) toast(err.message || 'Operation failed', 'error');
+      return null;
+    }
+  });
+}
+
+window.withBusy = withBusy;
+window.syncBusyState = syncBusyState;
 
 /* Reusable Custom UI Folder Autocomplete Dropdown */
 function attachFolderCombo(inputEl, menuEl, options = {}) {
@@ -500,6 +649,7 @@ function showSettingsTab(tab) {
     try { activeTabBtn.scrollIntoView({ behavior: 'auto', block: 'nearest', inline: 'center' }); } catch {}
   }
   $$('[data-settings-panel]').forEach(p => { p.hidden = p.dataset.settingsPanel !== tab; });
+  if (tab === 'general') loadTimezones();
   if (tab === 'platforms') renderPlatform();
   if (tab === 'engines' && typeof loadEnginesView === 'function') loadEnginesView();
   if (tab === 'storage') { renderStoragePanel(); loadDrivesData(); }
@@ -537,52 +687,61 @@ $('#toggleAuthPass').onclick = () => {
   inp.type = inp.type === 'password' ? 'text' : 'password';
 };
 
-$('#authForm').onsubmit = async ev => {
+$('#authForm').onsubmit = ev => {
   ev.preventDefault();
   const form = ev.currentTarget;
-  const fd = new FormData(form);
-  const endpoint = state.setup ? 'setup' : 'login';
-  const payload = { username: String(fd.get('username') || '').trim(), password: String(fd.get('password') || '') };
-  if (state.setup) payload.setup_key = String(fd.get('setup_key') || '').trim();
-  const errEl = $('#authError');
-  errEl.hidden = true;
-  try {
-    const res = await api(endpoint, payload);
-    state.csrf = res.csrf || '';
-    state.authenticated = true;
-    state.setup = false;
-    initialStateReady = false;
-    form.reset();
-    updateAuthScreen();
-    await refresh();
-  } catch (err) {
-    errEl.textContent = err.message;
-    errEl.hidden = false;
-  }
+  const trigger = ev.submitter || $('#authSubmit');
+  return withBusy({ trigger, busyText: state.setup ? 'Creating…' : 'Signing in…' }, async () => {
+    const fd = new FormData(form);
+    const endpoint = state.setup ? 'setup' : 'login';
+    const payload = { username: String(fd.get('username') || '').trim(), password: String(fd.get('password') || '') };
+    if (state.setup) payload.setup_key = String(fd.get('setup_key') || '').trim();
+    const errEl = $('#authError');
+    errEl.hidden = true;
+    try {
+      const res = await api(endpoint, payload);
+      state.csrf = res.csrf || '';
+      state.authenticated = true;
+      state.setup = false;
+      initialStateReady = false;
+      form.reset();
+      updateAuthScreen();
+      await refresh({ force: true });
+    } catch (err) {
+      errEl.textContent = err.message;
+      errEl.hidden = false;
+    }
+  });
 };
 
-async function logout() {
+async function logout(trigger = null) {
   await action(async () => {
     await api('logout', {});
     state.authenticated = false;
     initialStateReady = false;
     updateAuthScreen();
-  });
+  }, { trigger, busyText: 'Signing out…' });
 }
 
-$('#logoutBtn').onclick = logout;
-$('#mobileLogoutBtn').onclick = logout;
-$('#accountLogoutBtn').onclick = logout;
+$('#logoutBtn').onclick = e => logout(e.currentTarget);
+$('#mobileLogoutBtn').onclick = e => logout(e.currentTarget);
+$('#accountLogoutBtn').onclick = e => logout(e.currentTarget);
 $('#themeBtn').onclick = () => applyTheme(!darkMode);
 $('#mobileThemeBtn').onclick = () => applyTheme(!darkMode);
 $$('[data-theme]').forEach(b => b.onclick = () => applyTheme(!darkMode));
 
-$('#holdToggle').onclick = () => action(async () => {
-  const next = !state.settings?.hold;
-  await api('hold', { hold: next });
-  toast(next ? 'Queue held. New items stay paused.' : 'Queue resumed.', 'info');
-  await refresh();
-});
+function toggleHoldQueue(trigger = null) {
+  return action(async () => {
+    const next = !state.settings?.hold;
+    const res = await api('hold', { hold: next });
+    state.settings = { ...(state.settings || {}), hold: res.hold ?? next };
+    toast(state.settings.hold ? 'Queue held. New items stay paused.' : 'Queue resumed.', 'info');
+    renderOverview();
+    refreshLater(120);
+  }, trigger);
+}
+
+$('#holdToggle').onclick = e => toggleHoldQueue(e.currentTarget);
 
 function setConnectionStatus(ok) {
   const badge = $('#connection');
@@ -676,7 +835,7 @@ function renderOverview() {
   $('#queueResourceBanner').hidden = !resNotice;
   $('#queueResourceBanner').textContent = resNotice;
 
-  $('#appVersion').textContent = 'v' + (state.version || '3.3.0');
+  $('#appVersion').textContent = 'v' + (state.version || '3.4.0');
   const sideVpn = $('#sideVpnBadge');
   if (sideVpn) {
     const v = state.vpn || {};
@@ -776,7 +935,7 @@ function jobStatusBadge(job) {
   return `<span class="badge ${cls}">${E(text)}</span>`;
 }
 
-function renderJobRow(el, job) {
+function renderJobRow(el, job, fastOnly = false) {
   el.dataset.progressJob = job.id;
   el.className = 'job-row';
   let domain = '?';
@@ -809,15 +968,38 @@ function renderJobRow(el, job) {
   }
   chk.checked = selectedJobs.has(job.id);
 
+  const showBar = job.status === 'running';
+  const indet = !!job.progress_unknown;
+  const pct = Math.max(0, Math.min(100, Number(job.progress) || 0));
+
   let main = el.querySelector('.job-main');
   if (!main) {
     main = document.createElement('div');
     main.className = 'job-main';
   }
+
+  const canFastPatch = fastOnly && el.children.length === 4 && el.dataset.renderedStatus === job.status;
+  if (canFastPatch) {
+    const titleEl = main.querySelector('.job-title');
+    if (titleEl && titleEl.textContent !== (job.name || job.url)) {
+      titleEl.textContent = job.name || job.url;
+      titleEl.title = job.name || job.url;
+    }
+    const barEl = main.querySelector('.progress-bar');
+    if (showBar && barEl) {
+      barEl.className = `progress-bar ${indet ? 'indeterminate' : ''}`;
+      const span = barEl.firstElementChild;
+      if (span) span.style.width = `${indet ? 38 : pct}%`;
+    }
+    const speedEl = main.querySelector('.job-speed');
+    if (speedEl) {
+      speedEl.hidden = !showBar;
+      if (showBar) speedEl.textContent = progressSummary(job);
+    }
+    return;
+  }
+
   const dest = [job.folder, job.subdir].filter(Boolean).join('/') || 'Auto';
-  const showBar = job.status === 'running';
-  const indet = !!job.progress_unknown;
-  const pct = Math.max(0, Math.min(100, Number(job.progress) || 0));
   const detailText = job.detail || (job.status === 'done' ? 'Completed' : '');
   const jDrive = job.resolved_drive || job.drive || '';
   const showDriveTag = (state.drives?.drives?.length || 1) > 1 && jDrive;
@@ -853,6 +1035,8 @@ function renderJobRow(el, job) {
     <button type="button" class="icon-btn act-neutral" data-detail="${E(job.id)}" title="Details" aria-label="Details">${svgIcon('info', 15)}</button>
     <button type="button" class="icon-btn danger-outline" data-job-act="remove" data-id="${E(job.id)}" title="Remove" aria-label="Remove">${svgIcon('trash', 15)}</button>
   `;
+  syncBusyState(ctrls);
+  el.dataset.renderedStatus = job.status;
 
   if (el.children.length !== 4) {
     el.replaceChildren(chk, iconBox, main, ctrls);
@@ -860,11 +1044,20 @@ function renderJobRow(el, job) {
 }
 
 function updateToolbarVisibility(scoped) {
-  const names = ['all', 'active', 'waiting', 'retrying', 'paused', 'error', 'done'];
-  names.forEach(n => {
+  const counts = { all: scoped.length, active: 0, waiting: 0, retrying: 0, paused: 0, error: 0, done: 0 };
+  for (const j of scoped) {
+    const s = j.status;
+    if (s === 'running') counts.active++;
+    else if ((s === 'queued' || s === 'blocked') && !j.attempts) counts.waiting++;
+    else if (s === 'retry' || ((s === 'queued' || s === 'blocked') && j.attempts > 0)) counts.retrying++;
+    else if (s === 'paused') counts.paused++;
+    else if (s === 'error') counts.error++;
+    else if (s === 'done' || s === 'cancelled') counts.done++;
+  }
+  for (const n of Object.keys(counts)) {
     const el = $('#count-' + n);
-    if (el) el.textContent = scoped.filter(j => matchesFilter(j, n)).length;
-  });
+    if (el) el.textContent = counts[n];
+  }
   $('#pauseAll').hidden = !['all', 'active'].includes(filter);
   $('#pauseWaiting').hidden = filter !== 'waiting';
   $('#clearWaiting').hidden = filter !== 'waiting';
@@ -892,7 +1085,7 @@ function renderJobs(fastOnly = false) {
   if (fastOnly) {
     filtered.forEach(job => {
       const row = $(`#jobs [data-progress-job="${CSS.escape(job.id)}"]`);
-      if (row) renderJobRow(row, job);
+      if (row) renderJobRow(row, job, true);
     });
     return;
   }
@@ -912,7 +1105,7 @@ function renderJobs(fastOnly = false) {
     for (const job of pageItems) {
       let row = existing.get(job.id);
       if (!row) row = document.createElement('div');
-      renderJobRow(row, job);
+      renderJobRow(row, job, false);
       desired.push(row);
     }
     for (const [id, node] of existing) {
@@ -938,7 +1131,10 @@ function renderJobs(fastOnly = false) {
   if (typeof renderQueuePolicies === 'function') renderQueuePolicies();
 }
 
-$('#searchJobs').addEventListener('input', () => { queuePage = 1; selectedJobs.clear(); renderJobs(); });
+$('#searchJobs').addEventListener('input', () => {
+  clearTimeout(jobsSearchTimer);
+  jobsSearchTimer = setTimeout(() => { queuePage = 1; selectedJobs.clear(); renderJobs(); }, 120);
+});
 $('#queuePageSize').onchange = e => { queuePageSize = Number(e.target.value) || 20; queuePage = 1; renderJobs(); };
 $('#queuePrev').onclick = () => { if (queuePage > 1) { queuePage--; renderJobs(); } };
 $('#queueNext').onclick = () => { queuePage++; renderJobs(); };
@@ -982,6 +1178,24 @@ $('#jobs').addEventListener('change', e => {
   $('#selectedQueueActions').hidden = selectedJobs.size < 2;
 });
 
+function applyLocalJobMutation(ids, act) {
+  const idSet = new Set(ids);
+  if (act === 'remove') {
+    state.jobs = (state.jobs || []).filter(j => !idSet.has(j.id));
+    for (const id of idSet) selectedJobs.delete(id);
+    return;
+  }
+  const held = !!state.settings?.hold;
+  for (const j of state.jobs || []) {
+    if (!idSet.has(j.id)) continue;
+    if (act === 'pause') j.status = 'paused';
+    else if (['resume', 'start', 'retry', 'browser'].includes(act)) {
+      j.status = held ? 'paused' : 'queued';
+      if (act === 'retry' || act === 'browser') j.attempts = 0;
+    }
+  }
+}
+
 $('#jobs').addEventListener('click', e => {
   const actBtn = e.target.closest('[data-job-act]');
   if (actBtn) {
@@ -989,13 +1203,16 @@ $('#jobs').addEventListener('click', e => {
     action(async () => {
       if (act === 'remove' && !await uiMessage('Remove this item from queue? Downloaded files remain safe.', { title: 'Remove queue item', accept: 'Remove', danger: true })) return;
       await api('job/action', { id, action: act });
+      applyLocalJobMutation([id], act);
       toast(`Queue item updated (${act}).`, 'success');
-      await refresh();
-    });
+      renderJobs(false);
+      renderOverview();
+      refreshLater(140);
+    }, actBtn);
     return;
   }
   const detailBtn = e.target.closest('[data-detail]');
-  if (detailBtn) showDetail(detailBtn.dataset.detail);
+  if (detailBtn) showDetail(detailBtn.dataset.detail, detailBtn);
 });
 
 $$('[data-queue-bulk]').forEach(btn => btn.onclick = () => action(async () => {
@@ -1004,40 +1221,75 @@ $$('[data-queue-bulk]').forEach(btn => btn.onclick = () => action(async () => {
   if (ids.length < 2) return;
   if (act === 'remove' && !await uiMessage(`Remove ${ids.length} selected queue entries? Downloaded and partial files remain untouched.`, { title: 'Remove selected items', accept: 'Remove', danger: true })) return;
   const res = await api('jobs/selected', { action: act, ids, confirm: act === 'remove' });
+  applyLocalJobMutation(ids, act);
   if (res.held && act === 'start') {
     toast('Queue is held; items queued to resume once unheld.', 'warning');
   } else {
     toast(`${res.count} queue item(s) updated.`, 'success');
   }
   selectedJobs.clear();
-  await refresh();
-}));
+  renderJobs(false);
+  renderOverview();
+  refreshLater(140);
+}, btn));
 
-$('#pauseAll').onclick = () => action(async () => {
+$('#pauseAll').onclick = e => action(async () => {
   const r = await api('jobs/pause-all', { lane: queueLane });
+  for (const j of state.jobs || []) {
+    if ((j.queue_lane || 'base') === queueLane && ['running', 'queued', 'retry', 'blocked'].includes(j.status)) j.status = 'paused';
+  }
   toast(`${r.count} active download(s) pausing.`, 'info');
-  await refresh();
-});
-$('#startAll').onclick = () => action(async () => {
+  renderJobs(false);
+  renderOverview();
+  refreshLater(140);
+}, e.currentTarget);
+
+$('#startAll').onclick = e => action(async () => {
   const r = await api('jobs/start-all', { lane: queueLane });
+  const held = !!state.settings?.hold;
+  for (const j of state.jobs || []) {
+    if ((j.queue_lane || 'base') === queueLane && j.status === 'paused' && !held) j.status = 'queued';
+  }
   toast(`${r.count} download(s) queued to resume.`, 'success');
-  await refresh();
-});
-$('#retryAll').onclick = () => action(async () => {
+  renderJobs(false);
+  renderOverview();
+  refreshLater(140);
+}, e.currentTarget);
+
+$('#retryAll').onclick = e => action(async () => {
   const r = await api('jobs/retry-all', { lane: queueLane });
+  const held = !!state.settings?.hold;
+  for (const j of state.jobs || []) {
+    if ((j.queue_lane || 'base') === queueLane && ['error', 'retry', 'cancelled'].includes(j.status)) j.status = held ? 'paused' : 'queued';
+  }
   toast(`Queued ${r.retried} failed item(s) for retry.`, 'success');
-  await refresh();
-});
-$('#clearHistory').onclick = () => action(async () => {
+  renderJobs(false);
+  renderOverview();
+  refreshLater(140);
+}, e.currentTarget);
+
+$('#clearHistory').onclick = e => action(async () => {
   if (!await uiMessage('Clear completed entries in this lane? Downloaded files stay.', { title: 'Clear finished history', accept: 'Clear', danger: true })) return;
   await api('history/clear', { lane: queueLane });
+  state.jobs = (state.jobs || []).filter(j => !((j.queue_lane || 'base') === queueLane && (j.status === 'done' || j.status === 'cancelled')));
   toast('Finished entries cleared.', 'success');
-  await refresh();
-});
+  renderJobs(false);
+  renderOverview();
+  refreshLater(140);
+}, e.currentTarget);
 
-async function showDetail(jid) {
+async function showDetail(jid, triggerBtn = null) {
   await action(async () => {
-    const job = await api('job?id=' + encodeURIComponent(jid));
+    $('#detailTitle').textContent = 'Download Details';
+    $('#detailContent').innerHTML = '<div class="sub-card muted" style="display:flex;align-items:center;gap:8px"><span class="zdl-spin-inline" aria-hidden="true"></span>Loading details…</div>';
+    openDialog('detailDialog');
+    let job;
+    try {
+      job = await api('job?id=' + encodeURIComponent(jid));
+    } catch (err) {
+      closeDialog($('#detailDialog'));
+      throw err;
+    }
     $('#detailTitle').textContent = job.name || 'Download Details';
     const dest = [job.folder, job.subdir].filter(Boolean).join('/') || 'Root';
     const logText = job.last_error || job.detail || 'No diagnostic output recorded yet.';
@@ -1061,14 +1313,16 @@ async function showDetail(jid) {
         <button type="button" data-dialog-cancel>Close</button>
       </div>
     `;
-    $('#detailRetryBtn')?.addEventListener('click', () => action(async () => {
+    $('#detailRetryBtn')?.addEventListener('click', ev => action(async () => {
       await api('job/action', { id: job.id, action: 'retry' });
+      applyLocalJobMutation([job.id], 'retry');
       closeDialog($('#detailDialog'));
       toast('Queued for retry.', 'success');
-      await refresh();
-    }));
-    openDialog('detailDialog');
-  });
+      renderJobs(false);
+      renderOverview();
+      refreshLater(140);
+    }, { trigger: ev.currentTarget, busyText: 'Retrying…' }));
+  }, triggerBtn);
 }
 
 function cleanLinks(raw) {
@@ -1110,13 +1364,21 @@ $('#downloadForm').onsubmit = async ev => {
       playlist: !!fd.get('playlist'),
       subtitles: !!fd.get('subtitles'),
     });
+    if (Array.isArray(res.jobs) && res.jobs.length) {
+      const existingIds = new Set((state.jobs || []).map(j => j.id));
+      for (const job of res.jobs) {
+        if (!existingIds.has(job.id)) state.jobs.push(job);
+      }
+      renderJobs(false);
+      renderOverview();
+    }
     closeDialog($('#downloadDialog'));
     form.reset();
     $('#linkCount').textContent = '0 links';
     const destLabel = res.destination || String(fd.get('folder') || '').trim() || 'Auto folder';
     toast(`Queued ${res.ids.length} download(s) → ${destLabel}.`, 'success');
-    await refresh();
-  });
+    refreshLater(120);
+  }, { trigger: ev.submitter || $('#downloadSubmit'), busyText: 'Queuing…' });
 };
 
 /* Torrents */
@@ -1172,6 +1434,7 @@ function renderTorrents() {
         <button type="button" class="icon-btn danger-outline" data-t-act="remove" data-id="${E(t.hashString)}" title="Remove" aria-label="Remove">${svgIcon('trash', 15)}</button>
       </div>
     `;
+    syncBusyState(row);
     ordered.push(row);
   }
   for (const [id, node] of existing) {
@@ -1189,25 +1452,43 @@ $('#torrentList').addEventListener('click', e => {
     action(async () => {
       if (op === 'remove' && !await uiMessage('Remove this torrent from queue? Downloaded files remain untouched.', { title: 'Remove torrent', accept: 'Remove', danger: true })) return;
       await api('torrent/action', { id, action: op });
+      if (op === 'remove') state.torrents = (state.torrents || []).filter(t => t.hashString !== id);
+      else {
+        const hit = (state.torrents || []).find(t => t.hashString === id);
+        if (hit) hit.status = op === 'pause' ? 0 : 4;
+      }
+      renderTorrents();
+      renderOverview();
       toast('Torrent updated.', 'success');
-      await refresh();
-    });
+      refreshLater(140);
+    }, act);
     return;
   }
   const filesBtn = e.target.closest('[data-t-files]');
-  if (filesBtn) showTorrentFiles(filesBtn.dataset.tFiles);
+  if (filesBtn) showTorrentFiles(filesBtn.dataset.tFiles, filesBtn);
 });
 
-$('#removeCompletedTorrents').onclick = () => action(async () => {
+$('#removeCompletedTorrents').onclick = e => action(async () => {
   if (!await uiMessage('Remove completed stopped torrents from the queue? Your downloaded files stay intact on External Storage.', { title: 'Clear completed torrents', accept: 'Remove Completed', danger: true })) return;
   const r = await api('torrents/remove-completed', { confirm: true });
+  state.torrents = (state.torrents || []).filter(t => !(t.status === 0 && Number(t.percentDone) >= 1));
+  renderTorrents();
   toast(`Removed ${r.removed} completed torrent(s).`, 'success');
-  await refresh();
-});
+  refreshLater(140);
+}, { trigger: e.currentTarget, busyText: 'Clearing…' });
 
-async function showTorrentFiles(id) {
+async function showTorrentFiles(id, triggerBtn = null) {
   await action(async () => {
-    const t = await api('torrent?id=' + encodeURIComponent(id));
+    $('#detailTitle').textContent = 'Torrent Details';
+    $('#detailContent').innerHTML = '<div class="sub-card muted" style="display:flex;align-items:center;gap:8px"><span class="zdl-spin-inline" aria-hidden="true"></span>Loading torrent details…</div>';
+    openDialog('detailDialog');
+    let t;
+    try {
+      t = await api('torrent?id=' + encodeURIComponent(id));
+    } catch (err) {
+      closeDialog($('#detailDialog'));
+      throw err;
+    }
     $('#detailTitle').textContent = t.name || 'Torrent Details';
     const files = t.files || [];
     const stats = t.fileStats || [];
@@ -1250,18 +1531,20 @@ async function showTorrentFiles(id) {
       </div>
     `;
 
-    $('#torrentFilesForm').onsubmit = ev => action(async () => {
+    $('#torrentFilesForm').onsubmit = ev => {
       ev.preventDefault();
-      const wanted = $$('#torrentFilesForm [name=wanted]:checked').map(c => Number(c.value));
-      await api('torrent/action', { id, action: 'files', wanted });
-      toast('Torrent file selection saved.', 'success');
-      closeDialog($('#detailDialog'));
-    });
+      return action(async () => {
+        const wanted = $$('#torrentFilesForm [name=wanted]:checked').map(c => Number(c.value));
+        await api('torrent/action', { id, action: 'files', wanted });
+        toast('Torrent file selection saved.', 'success');
+        closeDialog($('#detailDialog'));
+      }, { trigger: ev.submitter || $('#torrentFilesForm button[type="submit"]'), busyText: 'Saving…' });
+    };
 
     $$('[data-td-act]', $('#detailContent')).forEach(btn => btn.onclick = () => action(async () => {
       await api('torrent/action', { id, action: btn.dataset.tdAct });
       toast(`Torrent ${btn.dataset.tdAct} requested.`, 'info');
-    }));
+    }, btn));
 
     const folderLink = $('.torrent-folder-link', $('#detailContent'));
     if (folderLink) folderLink.onclick = () => {
@@ -1269,8 +1552,7 @@ async function showTorrentFiles(id) {
       showPage('files', { skipLoad: true });
       navigateFolder(folderLink.dataset.openFolder || '', true, { mode: 'open' });
     };
-    openDialog('detailDialog');
-  });
+  }, triggerBtn);
 }
 
 $('#torrentFiles').onchange = e => {
@@ -1290,6 +1572,7 @@ function readFileBase64(file) {
 $('#torrentForm').onsubmit = async ev => {
   ev.preventDefault();
   const form = ev.currentTarget;
+  const submitBtn = ev.submitter || form.querySelector('button[type="submit"]');
   const fd = new FormData(form);
   const magnet = String(fd.get('magnet') || '').trim();
   const files = [...($('#torrentFiles').files || [])];
@@ -1308,8 +1591,8 @@ $('#torrentForm').onsubmit = async ev => {
       closeDialog($('#torrentDialog'));
       form.reset();
       $('#torrentFileCount').textContent = '0 files selected';
-      await refresh();
-    });
+      refreshLater(100);
+    }, { trigger: submitBtn, busyText: 'Adding…' });
     return;
   }
 
@@ -1317,41 +1600,43 @@ $('#torrentForm').onsubmit = async ev => {
   batchList.innerHTML = files.map((f, i) => `<div id="torrent-batch-${i}" class="sub-card torrent-batch-row" data-status="pending"><strong>${E(f.name)}</strong> <span class="muted">Pending…</span></div>`).join('');
   $('#torrentFiles').disabled = true;
 
-  try {
-    for (let i = 0; i < files.length; i++) {
-      const row = $('#torrent-batch-' + i);
-      try {
-        const metainfo = await readFileBase64(files[i]);
-        const r = await api('torrents', { metainfo, folder, drive, paused });
-        if (r.status === 'duplicate' && r.can_fresh) {
-          const fresh = await uiMessage(`"${r.name}" already exists in External Storage (${r.old_folder || 'Root'}).\n\nIf confirmed, a fresh copy downloads into "${r.folder}" and your old files are kept untouched.`, {
-            title: 'Duplicate torrent detected', accept: 'Download Fresh Copy',
-          });
-          if (fresh) {
-            await api('torrents/fresh-copy', { token: r.token, metainfo, confirm: true });
-            row.dataset.status = 'done';
-            row.querySelector('span').textContent = 'Added to download queue (fresh copy)';
-          } else {
-            await api('torrents/duplicate-dismiss', { token: r.token });
+  await withBusy({ trigger: submitBtn, busyText: 'Adding…' }, async () => {
+    try {
+      for (let i = 0; i < files.length; i++) {
+        const row = $('#torrent-batch-' + i);
+        try {
+          const metainfo = await readFileBase64(files[i]);
+          const r = await api('torrents', { metainfo, folder, drive, paused });
+          if (r.status === 'duplicate' && r.can_fresh) {
+            const fresh = await uiMessage(`"${r.name}" already exists in External Storage (${r.old_folder || 'Root'}).\n\nIf confirmed, a fresh copy downloads into "${r.folder}" and your old files are kept untouched.`, {
+              title: 'Duplicate torrent detected', accept: 'Download Fresh Copy',
+            });
+            if (fresh) {
+              await api('torrents/fresh-copy', { token: r.token, metainfo, confirm: true });
+              row.dataset.status = 'done';
+              row.querySelector('span').textContent = 'Added to download queue (fresh copy)';
+            } else {
+              await api('torrents/duplicate-dismiss', { token: r.token });
+              row.dataset.status = 'skipped';
+              row.querySelector('span').textContent = 'Skipped (kept untouched)';
+            }
+          } else if (r.status === 'duplicate') {
             row.dataset.status = 'skipped';
-            row.querySelector('span').textContent = 'Skipped (kept untouched)';
+            row.querySelector('span').textContent = 'Skipped (already in queue)';
+          } else {
+            row.dataset.status = 'done';
+            row.querySelector('span').textContent = 'Added to download queue';
           }
-        } else if (r.status === 'duplicate') {
-          row.dataset.status = 'skipped';
-          row.querySelector('span').textContent = 'Skipped (already in queue)';
-        } else {
-          row.dataset.status = 'done';
-          row.querySelector('span').textContent = 'Added to download queue';
+        } catch (err) {
+          row.dataset.status = 'error';
+          row.querySelector('span').textContent = err.message || 'Failed';
         }
-      } catch (err) {
-        row.dataset.status = 'error';
-        row.querySelector('span').textContent = err.message || 'Failed';
       }
+      refreshLater(100);
+    } finally {
+      $('#torrentFiles').disabled = false;
     }
-    await refresh();
-  } finally {
-    $('#torrentFiles').disabled = false;
-  }
+  });
 };
 
 /* File Explorer */
@@ -1393,7 +1678,7 @@ function syncBrowserExplorerPos(push = false) {
   else if (history.replaceState) history.replaceState(nextState, '');
 }
 
-function applyHistoryEntry(entry, fromPopstate = false) {
+function applyHistoryEntry(entry, fromPopstate = false, triggerEl = null) {
   const snap = typeof entry === 'string'
     ? { drive: 'primary', path: entry, page: 1, sort: fileSort, pageSize: filePageSize, search: '' }
     : entry;
@@ -1407,13 +1692,13 @@ function applyHistoryEntry(entry, fromPopstate = false) {
   syncExplorerControls();
   renderFileDriveBar();
   if (!fromPopstate) syncBrowserExplorerPos(false);
-  loadFiles();
+  loadFiles(true, triggerEl);
 }
 
-function navigateDrive(driveId) {
+function navigateDrive(driveId, triggerEl = null) {
   const targetDrive = driveId || 'primary';
   if (targetDrive === currentDrive && currentFolder === '') {
-    loadFiles();
+    loadFiles(true, triggerEl);
     return;
   }
   saveExplorerViewState();
@@ -1428,15 +1713,16 @@ function navigateDrive(driveId) {
   fileHistoryPos = fileHistory.length - 1;
   syncBrowserExplorerPos(true);
   renderFileDriveBar();
-  loadFiles();
+  loadFiles(true, triggerEl);
 }
 
 function navigateFolder(path, pushHistory = true, opts = {}) {
   const target = path || '';
   const mode = opts.mode || 'open';
+  const triggerEl = opts.triggerEl || null;
   saveExplorerViewState();
   if (target === currentFolder && mode !== 'force') {
-    loadFiles();
+    loadFiles(true, triggerEl);
     return;
   }
   const restoreParentView = mode === 'up' || mode === 'breadcrumb';
@@ -1458,7 +1744,7 @@ function navigateFolder(path, pushHistory = true, opts = {}) {
   } else {
     saveExplorerViewState();
   }
-  loadFiles();
+  loadFiles(true, triggerEl);
 }
 
 function renderBreadcrumbs() {
@@ -1572,6 +1858,25 @@ function renderFiles(data) {
   if (pendingVideos.length) pollVideoThumbnails(pendingVideos.map(e => e.name));
 }
 
+function patchVideoThumbnailsInPlace(items, folderAtCall, driveAtCall) {
+  const dq = driveParam(driveAtCall);
+  for (const item of items) {
+    const rel = folderAtCall ? `${folderAtCall}/${item.name}` : item.name;
+    const src = `/api/thumbnail?path=${encodeURIComponent(rel)}&v=${encodeURIComponent(item.thumbnail_version || '')}${dq}`;
+    const btn = $$(`#fileList [data-preview-file]`).find(b => b.dataset.previewFile === item.name);
+    if (!btn) continue;
+    const gridThumb = btn.querySelector('.file-thumb');
+    if (gridThumb) {
+      gridThumb.classList.remove('placeholder');
+      gridThumb.innerHTML = `<img src="${E(src)}" alt="" loading="lazy">`;
+    }
+    const rowThumb = btn.querySelector('.file-row-thumb');
+    if (rowThumb) {
+      rowThumb.innerHTML = `<img src="${E(src)}" alt="" loading="lazy">`;
+    }
+  }
+}
+
 async function pollVideoThumbnails(names) {
   const folderAtCall = currentFolder;
   const driveAtCall = currentDrive;
@@ -1579,44 +1884,78 @@ async function pollVideoThumbnails(names) {
     const qs = names.slice(0, 40).map(n => 'name=' + encodeURIComponent(n)).join('&');
     const r = await api(`thumbnails?path=${encodeURIComponent(folderAtCall)}&${qs}${driveParam(driveAtCall)}`);
     if (currentFolder !== folderAtCall || currentDrive !== driveAtCall || currentPage !== 'files') return;
-    let changed = false;
+    const readyItems = [];
     for (const item of r.entries || []) {
       const target = currentEntries.find(e => e.name === item.name);
       if (target && item.thumbnail && !target.thumbnail) {
         target.thumbnail = true;
         target.thumbnail_state = 'ready';
         target.thumbnail_version = item.thumbnail_version;
-        changed = true;
+        readyItems.push(item);
       }
     }
-    if (changed) loadFiles(false);
-    else if ((r.entries || []).some(x => x.thumbnail_state === 'pending')) {
+    if (readyItems.length) patchVideoThumbnailsInPlace(readyItems, folderAtCall, driveAtCall);
+    if ((r.entries || []).some(x => x.thumbnail_state === 'pending')) {
       setTimeout(() => { if (currentPage === 'files' && currentFolder === folderAtCall && currentDrive === driveAtCall) pollVideoThumbnails(names); }, 1800);
     }
   } catch {}
 }
 
-async function loadFiles(clampRetry = true) {
+let activeFileTrigger = null;
+
+function setExplorerBusy(triggerEl, loading) {
+  const list = $('#fileList');
+  if (list) list.classList.toggle('is-loading', !!loading);
+  if (activeFileTrigger && activeFileTrigger !== triggerEl) {
+    activeFileTrigger.removeAttribute('aria-busy');
+    activeFileTrigger.classList.remove('is-busy');
+    activeFileTrigger = null;
+  }
+  if (loading && triggerEl instanceof Element) {
+    activeFileTrigger = triggerEl;
+    triggerEl.setAttribute('aria-busy', 'true');
+    triggerEl.classList.add('is-busy');
+  } else if (!loading && triggerEl instanceof Element) {
+    triggerEl.removeAttribute('aria-busy');
+    triggerEl.classList.remove('is-busy');
+    if (activeFileTrigger === triggerEl) activeFileTrigger = null;
+  }
+}
+
+async function loadFiles(clampRetry = true, triggerEl = null) {
   if (!state.authenticated) return;
+  if (filesAbortCtrl) {
+    try { filesAbortCtrl.abort(); } catch {}
+  }
+  filesAbortCtrl = new AbortController();
+  const signal = filesAbortCtrl.signal;
   const seq = ++filesSeq;
   filesInFlight = true;
   lastFilesData = null;
+  setExplorerBusy(triggerEl, true);
   const [sort, order] = fileSort.split('-');
   const offset = (filePage - 1) * filePageSize;
   try {
-    const res = await api(`folders?path=${encodeURIComponent(currentFolder)}&offset=${offset}&limit=${filePageSize}&sort=${sort}&order=${order}&search=${encodeURIComponent(fileSearch)}${driveParam(currentDrive)}`);
+    const res = await api(
+      `folders?path=${encodeURIComponent(currentFolder)}&offset=${offset}&limit=${filePageSize}&sort=${sort}&order=${order}&search=${encodeURIComponent(fileSearch)}${driveParam(currentDrive)}`,
+      null,
+      { signal },
+    );
     if (seq !== filesSeq) return;
     const totalPages = Math.max(1, Math.ceil((res.total || 0) / filePageSize));
     if (clampRetry && filePage > totalPages) {
       filePage = totalPages;
       saveExplorerViewState();
-      return loadFiles(false);
+      return loadFiles(false, triggerEl);
     }
     filesInFlight = false;
+    setExplorerBusy(triggerEl, false);
     renderFiles(res);
   } catch (err) {
+    if (err?.aborted) return;
     if (seq === filesSeq) {
       filesInFlight = false;
+      setExplorerBusy(triggerEl, false);
       $('#fileList').innerHTML = `<div class="inline-alert error">${E(err.message)}</div>`;
     }
   }
@@ -1626,48 +1965,49 @@ $('#fileSearch').addEventListener('input', e => {
   fileSearch = e.target.value;
   filePage = 1;
   saveExplorerViewState();
-  loadFiles();
+  clearTimeout(filesSearchTimer);
+  filesSearchTimer = setTimeout(() => loadFiles(true, null), 180);
 });
 $('#fileSort').onchange = e => {
   fileSort = e.target.value;
   filePage = 1;
   saveExplorerViewState();
-  loadFiles();
+  loadFiles(true, e.currentTarget);
 };
 $('#filePageSize').onchange = e => {
   filePageSize = Number(e.target.value) || 24;
   filePage = 1;
   saveExplorerViewState();
-  loadFiles();
+  loadFiles(true, e.currentTarget);
 };
-$('#filesPrev').onclick = () => {
+$('#filesPrev').onclick = e => {
   if (filePage > 1) {
     filePage--;
     saveExplorerViewState();
-    loadFiles();
+    loadFiles(true, e.currentTarget);
   }
 };
-$('#filesNext').onclick = () => {
+$('#filesNext').onclick = e => {
   filePage++;
   saveExplorerViewState();
-  loadFiles();
+  loadFiles(true, e.currentTarget);
 };
-$('#filesBack').onclick = () => {
+$('#filesBack').onclick = e => {
   if (fileHistoryPos <= 0) return;
   saveExplorerViewState();
   fileHistoryPos--;
-  applyHistoryEntry(fileHistory[fileHistoryPos]);
+  applyHistoryEntry(fileHistory[fileHistoryPos], false, e.currentTarget);
 };
-$('#filesForward').onclick = () => {
+$('#filesForward').onclick = e => {
   if (fileHistoryPos >= fileHistory.length - 1) return;
   saveExplorerViewState();
   fileHistoryPos++;
-  applyHistoryEntry(fileHistory[fileHistoryPos]);
+  applyHistoryEntry(fileHistory[fileHistoryPos], false, e.currentTarget);
 };
-$('#filesUp').onclick = () => {
+$('#filesUp').onclick = e => {
   if (!currentFolder) return;
   const parts = currentFolder.split('/'); parts.pop();
-  navigateFolder(parts.join('/'), true, { mode: 'up' });
+  navigateFolder(parts.join('/'), true, { mode: 'up', triggerEl: e.currentTarget });
 };
 window.addEventListener('popstate', e => {
   const pos = e.state && typeof e.state.zdlFilePos === 'number' ? e.state.zdlFilePos : null;
@@ -1677,15 +2017,14 @@ window.addEventListener('popstate', e => {
   if (currentPage !== 'files') showPage('files', { skipLoad: true });
   applyHistoryEntry(fileHistory[fileHistoryPos], true);
 });
-$('#refreshFiles').onclick = () => loadFiles();
+$('#refreshFiles').onclick = e => loadFiles(true, e.currentTarget);
 
 $$('[data-file-view]').forEach(b => b.onclick = () => {
   fileView = b.dataset.fileView;
   localStorage.setItem('zdl_file_view', fileView);
   $$('[data-file-view]').forEach(x => x.classList.toggle('selected', x === b));
-  if (filesInFlight) return;
-  if (lastFilesData) renderFiles(lastFilesData);
-  else loadFiles();
+  if (lastFilesData && !filesInFlight) renderFiles(lastFilesData);
+  else loadFiles(true, b);
 });
 
 $('#newFolder').onclick = () => openDialog('folderDialog');
@@ -1701,10 +2040,10 @@ $('#folderForm').onsubmit = async ev => {
     form.reset();
     toast('Folder created.', 'success');
     await loadFiles();
-  });
+  }, { trigger: ev.submitter || form.querySelector('button[type="submit"]'), busyText: 'Creating…' });
 };
 
-$('#deleteFolder').onclick = () => action(async () => {
+$('#deleteFolder').onclick = e => action(async () => {
   if (!currentFolder) return;
   const inv = await api('folders/inspect', { path: currentFolder, drive: currentDrive });
   if (!await uiMessage(`Delete "${currentFolder}" and all ${inv.files} file(s) (${bytes(inv.bytes)})?`, { title: 'Delete Folder', accept: 'Delete Permanently', danger: true })) return;
@@ -1712,18 +2051,18 @@ $('#deleteFolder').onclick = () => action(async () => {
   toast('Folder deleted.', 'success');
   const up = currentFolder.split('/'); up.pop();
   navigateFolder(up.join('/'), true, { mode: 'up' });
-});
+}, e.currentTarget);
 
 $('#filesPage').addEventListener('click', e => {
   const driveBtn = e.target.closest('[data-file-drive]');
   if (driveBtn) {
-    navigateDrive(driveBtn.dataset.fileDrive);
+    navigateDrive(driveBtn.dataset.fileDrive, driveBtn);
     return;
   }
   const folderBtn = e.target.closest('[data-file-folder]');
   if (folderBtn && !e.target.closest('[data-rename-folder]')) {
     const mode = folderBtn.closest('#filePath') ? 'breadcrumb' : 'open';
-    navigateFolder(folderBtn.dataset.fileFolder, true, { mode });
+    navigateFolder(folderBtn.dataset.fileFolder, true, { mode, triggerEl: folderBtn });
     return;
   }
   const renameFolderBtn = e.target.closest('[data-rename-folder]');
@@ -1742,7 +2081,7 @@ $('#filesPage').addEventListener('click', e => {
       await api('folders/cover', { path: currentFolder, name: coverBtn.dataset.setCover, drive: currentDrive });
       toast('Folder cover updated.', 'success');
       await loadFiles();
-    });
+    }, coverBtn);
     return;
   }
   const previewBtn = e.target.closest('[data-preview-file]');
@@ -1791,27 +2130,29 @@ function openOrganize(mode, items, initialName = '') {
   openDialog('organizeDialog');
 }
 
-$('#organizeForm').onsubmit = ev => action(async () => {
+$('#organizeForm').onsubmit = ev => {
   ev.preventDefault();
-  if (!organizeCtx) return;
-  const { mode, items, sourceDrive } = organizeCtx;
-  if (mode === 'rename-folder') {
-    await api('folders/rename', { path: items[0].path, stamp: items[0].stamp, name: $('#organizeForm [name=name]').value.trim(), drive: sourceDrive });
-    toast('Folder renamed.', 'success');
-  } else if (mode === 'rename') {
-    await api('file/manage', { action: 'rename', path: items[0].path, stamp: items[0].stamp, name: $('#organizeForm [name=name]').value.trim(), drive: sourceDrive });
-    toast('File renamed.', 'success');
-  } else {
-    const folder = $('#organizeForm [name=folder]').value.trim();
-    const targetDrive = $('#organizeDriveWrap').hidden ? sourceDrive : ($('#organizeDrive').value || sourceDrive);
-    const res = await api('files/manage', { action: mode, folder, files: items, drive: sourceDrive, target_drive: targetDrive });
-    if (res.error) throw new Error(res.error);
-    selectedFiles.clear();
-    toast(`${res.results.length} file(s) updated.`, 'success');
-  }
-  closeDialog($('#organizeDialog'));
-  await loadFiles();
-});
+  return action(async () => {
+    if (!organizeCtx) return;
+    const { mode, items, sourceDrive } = organizeCtx;
+    if (mode === 'rename-folder') {
+      await api('folders/rename', { path: items[0].path, stamp: items[0].stamp, name: $('#organizeForm [name=name]').value.trim(), drive: sourceDrive });
+      toast('Folder renamed.', 'success');
+    } else if (mode === 'rename') {
+      await api('file/manage', { action: 'rename', path: items[0].path, stamp: items[0].stamp, name: $('#organizeForm [name=name]').value.trim(), drive: sourceDrive });
+      toast('File renamed.', 'success');
+    } else {
+      const folder = $('#organizeForm [name=folder]').value.trim();
+      const targetDrive = $('#organizeDriveWrap').hidden ? sourceDrive : ($('#organizeDrive').value || sourceDrive);
+      const res = await api('files/manage', { action: mode, folder, files: items, drive: sourceDrive, target_drive: targetDrive });
+      if (res.error) throw new Error(res.error);
+      selectedFiles.clear();
+      toast(`${res.results.length} file(s) updated.`, 'success');
+    }
+    closeDialog($('#organizeDialog'));
+    await loadFiles();
+  }, { trigger: ev.submitter || $('#organizeSubmit'), busyText: 'Saving…' });
+};
 
 function selectedFileItems() {
   return [...selectedFiles].map(name => {
@@ -1822,7 +2163,7 @@ function selectedFileItems() {
 
 $('#moveSelected').onclick = () => { const items = selectedFileItems(); if (items.length) openOrganize('move', items); };
 $('#copySelected').onclick = () => { const items = selectedFileItems(); if (items.length) openOrganize('copy', items); };
-$('#deleteSelected').onclick = () => action(async () => {
+$('#deleteSelected').onclick = e => action(async () => {
   const files = selectedFileItems();
   if (!files.length) return;
   if (!await uiMessage(`Permanently delete ${files.length} selected file(s)?`, { title: 'Delete Files', accept: 'Delete', danger: true })) return;
@@ -1830,16 +2171,21 @@ $('#deleteSelected').onclick = () => action(async () => {
   selectedFiles.clear();
   toast(`Deleted ${files.length} file(s).`, 'success');
   await loadFiles();
-});
+}, { trigger: e.currentTarget, busyText: 'Deleting…' });
 
 $('#uploadFiles').onchange = async e => {
   const input = e.target;
+  const uploadBtnLabel = input.closest('.upload-btn, label');
   const list = [...(input.files || [])];
   if (!list.length) return;
   const box = $('#uploadProgress');
   box.hidden = false;
   box.innerHTML = '';
   input.disabled = true;
+  if (uploadBtnLabel) {
+    uploadBtnLabel.setAttribute('aria-busy', 'true');
+    uploadBtnLabel.classList.add('is-busy');
+  }
   try {
     for (const file of list) {
       const row = document.createElement('div');
@@ -1881,6 +2227,10 @@ $('#uploadFiles').onchange = async e => {
   } finally {
     input.value = '';
     input.disabled = false;
+    if (uploadBtnLabel) {
+      uploadBtnLabel.removeAttribute('aria-busy');
+      uploadBtnLabel.classList.remove('is-busy');
+    }
   }
 };
 
@@ -1973,13 +2323,14 @@ function renderSpeed() {
   const ulVal = running && sp.phase === 'upload' && sp.live_mbps != null ? sp.live_mbps : (sp.upload_mbps ?? latest.upload_mbps);
   const pingVal = sp.latency_ms ?? sp.ping_ms ?? latest.ping_ms;
   const jitterVal = sp.jitter_ms ?? latest.jitter_ms;
+  const serverName = sp.server || sp.server_name || latest.server || latest.server_name || latest.isp || '';
 
   $('#speedLivePanel').innerHTML = `
     <div class="speed-panel-grid">
-      <div class="section-head">
+      <div class="speed-hero-top">
         <div>
-          <h3>${E(running ? `Testing (${sp.phase || 'starting'})…` : sp.installed ? 'Ready for Speed Test' : 'Ookla Speedtest Engine Not Installed')}</h3>
-          <p class="muted">${E(sp.detail || '')}</p>
+          <h3>${E(running ? `Testing (${sp.phase || 'starting'})…` : sp.installed ? 'Connection Telemetry' : 'Speedtest Engine Missing')}</h3>
+          <p class="muted">${E(sp.detail || (sp.installed ? 'Direct Ookla CLI throughput check' : ''))}</p>
         </div>
         <div class="row-actions">
           ${running
@@ -1989,27 +2340,38 @@ function renderSpeed() {
       </div>
       ${running ? `<div class="progress-bar"><span style="width:${Math.round(Number(sp.progress) || 0)}%"></span></div>` : ''}
       ${!sp.consent ? `<label class="switch-row"><input id="speedConsentCheck" type="checkbox"><span>I accept Ookla’s Speedtest CLI license, EULA, and privacy policy before running a test.</span></label>` : ''}
-      <div class="speed-readouts">
-        <div class="speed-metric"><span>Download</span><strong>${dlVal != null ? `${Number(dlVal).toFixed(1)} Mbps` : '—'}</strong></div>
-        <div class="speed-metric"><span>Upload</span><strong>${ulVal != null ? `${Number(ulVal).toFixed(1)} Mbps` : '—'}</strong></div>
-        <div class="speed-metric"><span>Ping</span><strong>${pingVal != null ? `${Number(pingVal).toFixed(1)} ms` : '—'}</strong></div>
-        <div class="speed-metric"><span>Jitter</span><strong>${jitterVal != null ? `${Number(jitterVal).toFixed(1)} ms` : '—'}</strong></div>
+      <div class="speed-duo">
+        <div class="speed-duo-cell">
+          <span class="speed-duo-label is-dl">↓ Download</span>
+          <div class="speed-duo-val"><strong>${dlVal != null ? Number(dlVal).toFixed(1) : '—'}</strong><span>Mbps</span></div>
+        </div>
+        <div class="speed-duo-cell">
+          <span class="speed-duo-label is-ul">↑ Upload</span>
+          <div class="speed-duo-val"><strong>${ulVal != null ? Number(ulVal).toFixed(1) : '—'}</strong><span>Mbps</span></div>
+        </div>
+      </div>
+      <div class="speed-meta-strip">
+        <span class="speed-meta-item">Ping <strong>${pingVal != null ? `${Number(pingVal).toFixed(1)} ms` : '—'}</strong></span>
+        <span class="speed-meta-item">Jitter <strong>${jitterVal != null ? `${Number(jitterVal).toFixed(1)} ms` : '—'}</strong></span>
+        ${serverName ? `<span class="speed-meta-item">Server <strong>${E(serverName)}</strong></span>` : ''}
       </div>
       ${!sp.installed ? `<div class="inline-alert warn">Install the official engine on the host: <code>sudo bash /opt/zedair/install-speedtest.sh</code></div>` : ''}
     </div>
   `;
 
-  $('#speedStartBtn')?.addEventListener('click', () => action(async () => {
+  $('#speedStartBtn')?.addEventListener('click', e => action(async () => {
     const consent = !!sp.consent || !!$('#speedConsentCheck')?.checked;
     await api('speedtest', { action: 'start', accept_terms: consent });
+    state.speedtest = { ...(state.speedtest || {}), status: 'running', phase: 'starting', consent: true };
     toast('Speed test started.', 'info');
-    await refresh();
-  }));
-  $('#speedCancelBtn')?.addEventListener('click', () => action(async () => {
+    renderSpeed();
+    refreshLater(180);
+  }, { trigger: e.currentTarget, busyText: 'Starting…' }));
+  $('#speedCancelBtn')?.addEventListener('click', e => action(async () => {
     await api('speedtest', { action: 'cancel' });
     toast('Stopping speed test…', 'info');
-    await refresh();
-  }));
+    refreshLater(140);
+  }, { trigger: e.currentTarget, busyText: 'Stopping…' }));
 
   const hist = sp.history || [];
   const doneHist = hist.filter(h => h.status === 'done' && h.download_mbps != null);
@@ -2019,10 +2381,10 @@ function renderSpeed() {
   const avgPing = doneHist.length ? doneHist.reduce((a, b) => a + (b.ping_ms || 0), 0) / doneHist.length : null;
 
   $('#speedSummaryStats').innerHTML = `
-    <div class="stat-card"><span>Avg Download</span><strong>${avgDl != null ? `${avgDl.toFixed(1)}` : '—'}</strong><span>Mbps (${doneHist.length} runs)</span></div>
-    <div class="stat-card"><span>Peak Download</span><strong>${peakDl != null ? `${peakDl.toFixed(1)}` : '—'}</strong><span>Mbps</span></div>
-    <div class="stat-card"><span>Avg Upload</span><strong>${avgUl != null ? `${avgUl.toFixed(1)}` : '—'}</strong><span>Mbps</span></div>
-    <div class="stat-card"><span>Avg Ping</span><strong>${avgPing != null ? `${avgPing.toFixed(1)}` : '—'}</strong><span>ms</span></div>
+    <div class="speed-summary-cell"><span>Avg ↓</span><strong>${avgDl != null ? avgDl.toFixed(1) : '—'}</strong><small>Mbps (${doneHist.length} runs)</small></div>
+    <div class="speed-summary-cell"><span>Peak ↓</span><strong>${peakDl != null ? peakDl.toFixed(1) : '—'}</strong><small>Mbps</small></div>
+    <div class="speed-summary-cell"><span>Avg ↑</span><strong>${avgUl != null ? avgUl.toFixed(1) : '—'}</strong><small>Mbps</small></div>
+    <div class="speed-summary-cell"><span>Avg Ping</span><strong>${avgPing != null ? avgPing.toFixed(1) : '—'}</strong><small>ms</small></div>
   `;
 
   const rows = hist.filter(h => speedFilter === 'all' ? true : speedFilter === 'done' ? h.status === 'done' : h.status !== 'done');
@@ -2035,7 +2397,7 @@ function renderSpeed() {
     histEl.innerHTML = '<div class="sub-card muted">No speed test history for this filter.</div>';
   } else {
     histEl.innerHTML = `
-      <div class="table-wrap">
+      <div class="table-wrap speed-history-desktop">
         <table class="data-table">
           <thead><tr><th>Date</th><th>Download</th><th>Upload</th><th>Ping</th><th>Server / Engine</th><th>Status</th></tr></thead>
           <tbody>
@@ -2052,6 +2414,22 @@ function renderSpeed() {
           </tbody>
         </table>
       </div>
+      <div class="speed-history-mobile">
+        ${slice.map(h => `
+          <div class="speed-mob-card">
+            <div class="speed-mob-top">
+              <span>${E(appDate(h.finished || h.started))}</span>
+              <span class="badge ${h.status === 'done' ? 'ok' : h.status === 'error' ? 'err' : ''}">${E(h.status || 'done')}</span>
+            </div>
+            <div class="speed-mob-vals">
+              <span>↓ <strong>${h.download_mbps != null ? `${Number(h.download_mbps).toFixed(1)} Mbps` : '—'}</strong></span>
+              <span>↑ <strong>${h.upload_mbps != null ? `${Number(h.upload_mbps).toFixed(1)} Mbps` : '—'}</strong></span>
+              <span>${h.ping_ms != null ? `${Number(h.ping_ms).toFixed(1)} ms` : '—'}</span>
+            </div>
+            <div class="muted" style="font-size:12px">${E(h.server || h.server_name || h.isp || h.engine || 'ookla')}${h.vpn_active ? ` · <span class="badge accent">${E('VPN' + (h.vpn_location ? ' · ' + h.vpn_location : ''))}</span>` : ''}</div>
+          </div>
+        `).join('')}
+      </div>
     `;
   }
   $('#speedPager').hidden = totalPages <= 1;
@@ -2060,7 +2438,7 @@ function renderSpeed() {
   $('#speedNext').disabled = speedPage >= totalPages;
 }
 
-$('#speedHoldBtn').onclick = () => $('#holdToggle').click();
+$('#speedHoldBtn').onclick = e => toggleHoldQueue(e.currentTarget);
 $$('[data-speed-filter]').forEach(b => b.onclick = () => {
   speedFilter = b.dataset.speedFilter;
   speedPage = 1;
@@ -2107,10 +2485,13 @@ $('#profileForm').onsubmit = ev => {
       scroll_limit: Number(fd.get('scroll_limit') || 2000),
       folder: String(fd.get('folder') || '').trim(),
     });
+    if (res.job) state.jobs.push(res.job);
     form.reset();
     toast(`Profile queued → ${res.destination}.`, 'success');
-    await refresh();
-  });
+    renderTools();
+    renderJobs(false);
+    refreshLater(140);
+  }, { trigger: ev.submitter || form.querySelector('button[type="submit"]'), busyText: 'Queuing…' });
 };
 
 $('#storiesForm').onsubmit = ev => {
@@ -2123,10 +2504,13 @@ $('#storiesForm').onsubmit = ev => {
       profile: String(fd.get('profile') || '').trim(),
       folder: String(fd.get('folder') || '').trim(),
     });
+    if (res.job) state.jobs.push(res.job);
     form.reset();
     toast(`Collection queued → ${res.destination}.`, 'success');
-    await refresh();
-  });
+    renderTools();
+    renderJobs(false);
+    refreshLater(140);
+  }, { trigger: ev.submitter || form.querySelector('button[type="submit"]'), busyText: 'Queuing…' });
 };
 
 $('#profileJobs').addEventListener('click', e => {
@@ -2139,12 +2523,12 @@ $('#profileJobs').addEventListener('click', e => {
       if (val === null) return;
       await api('profiles/retry', { id: rBtn.dataset.profRetry, scroll_limit: Number(val) });
       toast('Profile queued to continue.', 'success');
-      await refresh();
-    });
+      refreshLater(120);
+    }, rBtn);
     return;
   }
   const dBtn = e.target.closest('[data-prof-detail]');
-  if (dBtn) showDetail(dBtn.dataset.profDetail);
+  if (dBtn) showDetail(dBtn.dataset.profDetail, dBtn);
 });
 
 /* Settings -> General */
@@ -2257,14 +2641,18 @@ function buildGeneralFormOnce() {
     if (!t.name) return;
     if (['telegram_bot_token', 'telegram_chat_id', 'telegram_admin_id'].includes(t.name)) return;
     const val = t.type === 'checkbox' ? t.checked : t.type === 'range' ? (Number.isInteger(Number(t.step || 1)) ? parseInt(t.value, 10) : parseFloat(t.value)) : t.value;
-    $('#settingsSaveStatus').textContent = 'Saving…';
+    $('#settingsSaveStatus').innerHTML = '<span class="zdl-spin-inline" aria-hidden="true"></span> Saving…';
+    if (t.type === 'checkbox') t.disabled = true;
     try {
       await api('settings', { [t.name]: val });
+      state.settings = { ...(state.settings || {}), [t.name]: val };
       $('#settingsSaveStatus').textContent = 'Saved automatically';
-      await refresh();
+      refreshLater(250);
     } catch (err) {
       $('#settingsSaveStatus').textContent = err.message || 'Error saving';
       toast(err.message, 'error');
+    } finally {
+      if (t.type === 'checkbox') t.disabled = false;
     }
   });
   form.addEventListener('input', e => {
@@ -2300,7 +2688,7 @@ function syncGeneralSettingsValues() {
   } else {
     box.hidden = true;
   }
-  loadTimezones();
+  if (currentPage === 'settings' && settingsTab === 'general') loadTimezones();
 }
 
 async function loadTimezones() {
@@ -2313,11 +2701,16 @@ async function loadTimezones() {
   } catch {}
 }
 
-$('#globalTimezone').onchange = e => action(async () => {
-  await api('settings', { timezone: e.target.value });
-  toast('Timezone updated.', 'success');
-  await refresh();
-});
+$('#globalTimezone').onchange = e => {
+  const el = e.currentTarget;
+  return action(async () => {
+    const tz = el.value;
+    await api('settings', { timezone: tz });
+    state.settings = { ...(state.settings || {}), timezone: tz };
+    toast('Timezone updated.', 'success');
+    refreshLater(150);
+  }, el);
+};
 
 function gatherTelegramConnectionPayload() {
   return {
@@ -2329,28 +2722,34 @@ function gatherTelegramConnectionPayload() {
 
 $('#settingsForm').onsubmit = ev => {
   ev.preventDefault();
-  action(async () => {
-    await api('settings', gatherTelegramConnectionPayload());
+  const payload = gatherTelegramConnectionPayload();
+  return action(async () => {
+    await api('settings', payload);
+    state.settings = { ...(state.settings || {}), telegram_chat_id: payload.telegram_chat_id, telegram_admin_id: payload.telegram_admin_id, telegram_token_set: state.settings?.telegram_token_set || !!payload.telegram_bot_token };
     $('#telegramToken').value = '';
+    syncGeneralSettingsValues();
     toast('Connection settings saved.', 'success');
-    await refresh();
-  });
+    refreshLater(150);
+  }, { trigger: ev.submitter || $('#settingsForm button[type="submit"]'), busyText: 'Saving…' });
 };
 
-$('#telegramTest').onclick = () => action(async () => {
-  await api('settings', gatherTelegramConnectionPayload());
+$('#telegramTest').onclick = e => action(async () => {
+  const payload = gatherTelegramConnectionPayload();
+  await api('settings', payload);
   $('#telegramToken').value = '';
   await api('telegram/test', {});
   toast('Connection saved; test queued.', 'success');
-  await refresh();
-});
+  refreshLater(180);
+}, { trigger: e.currentTarget, busyText: 'Sending…' });
 
-$('#telegramClearToken').onclick = () => action(async () => {
+$('#telegramClearToken').onclick = e => action(async () => {
   if (!await uiMessage('Clear saved Telegram bot token?', { title: 'Clear Telegram Token', accept: 'Clear Token', danger: true })) return;
   await api('settings', { clear_telegram_token: true });
+  state.settings = { ...(state.settings || {}), telegram_token_set: false };
+  syncGeneralSettingsValues();
   toast('Telegram bot token removed.', 'success');
-  await refresh();
-});
+  refreshLater(150);
+}, { trigger: e.currentTarget, busyText: 'Clearing…' });
 
 /* Settings -> Platforms & Cookies */
 function renderPlatform() {
@@ -2386,22 +2785,24 @@ function renderPlatform() {
 
 $$('[data-platform]').forEach(b => b.onclick = () => { currentPlatform = b.dataset.platform; renderPlatform(); });
 
-$('#platformForm').onsubmit = ev => action(async () => {
+$('#platformForm').onsubmit = ev => {
   ev.preventDefault();
   const fd = new FormData(ev.currentTarget);
-  await api('platforms', {
-    platform: currentPlatform,
-    values: {
-      enabled: !!fd.get('enabled'),
-      require_cookies: !!fd.get('require_cookies'),
-      videos: fd.get('videos'),
-      container: fd.get('container'),
-      folder: String(fd.get('folder') || '').trim(),
-    },
-  });
-  toast('Platform defaults saved.', 'success');
-  await refresh();
-});
+  const values = {
+    enabled: !!fd.get('enabled'),
+    require_cookies: !!fd.get('require_cookies'),
+    videos: fd.get('videos'),
+    container: fd.get('container'),
+    folder: String(fd.get('folder') || '').trim(),
+  };
+  return action(async () => {
+    await api('platforms', { platform: currentPlatform, values });
+    state.platforms = { ...(state.platforms || {}), [currentPlatform]: values };
+    renderPlatform();
+    toast('Platform defaults saved.', 'success');
+    refreshLater(150);
+  }, { trigger: ev.submitter || ev.currentTarget.querySelector('button[type="submit"]'), busyText: 'Saving…' });
+};
 
 $('#cookieFileInput').onchange = async e => {
   const f = e.target.files?.[0];
@@ -2410,27 +2811,33 @@ $('#cookieFileInput').onchange = async e => {
   e.target.value = '';
 };
 
-$('#sessionForm').onsubmit = ev => action(async () => {
+$('#sessionForm').onsubmit = ev => {
   ev.preventDefault();
-  const txt = $('#cookieText').value.trim();
-  const sid = $('#cookieSessionId').value.trim();
-  if (!txt && !sid) { toast('Paste cookies.txt or enter a session token.', 'warning'); return; }
-  const payload = { slot: currentPlatform };
-  if (txt) payload.cookies_txt = txt;
-  if (sid) payload.fields = currentPlatform === 'reddit' ? { reddit_session: sid } : { sessionid: sid };
-  await api('cookies', payload);
-  toast(`Saved ${currentPlatform} cookies.`, 'success');
-  await refresh();
-});
+  return action(async () => {
+    const txt = $('#cookieText').value.trim();
+    const sid = $('#cookieSessionId').value.trim();
+    if (!txt && !sid) { toast('Paste cookies.txt or enter a session token.', 'warning'); return; }
+    const payload = { slot: currentPlatform };
+    if (txt) payload.cookies_txt = txt;
+    if (sid) payload.fields = currentPlatform === 'reddit' ? { reddit_session: sid } : { sessionid: sid };
+    await api('cookies', payload);
+    state.cookie_status = { ...(state.cookie_status || {}), [currentPlatform]: { usable: true, exists: true } };
+    renderPlatform();
+    toast(`Saved ${currentPlatform} cookies.`, 'success');
+    refreshLater(150);
+  }, { trigger: ev.submitter || ev.currentTarget.querySelector('button[type="submit"]'), busyText: 'Saving…' });
+};
 
-$('#deleteCookieBtn').onclick = () => action(async () => {
+$('#deleteCookieBtn').onclick = e => action(async () => {
   if (!await uiMessage(`Clear saved cookies for ${currentPlatform}?`, { title: 'Clear Cookies', accept: 'Clear', danger: true })) return;
   await api('cookies', { slot: currentPlatform, delete: true });
+  state.cookie_status = { ...(state.cookie_status || {}), [currentPlatform]: { usable: false, exists: false } };
+  renderPlatform();
   toast(`Cleared ${currentPlatform} cookies.`, 'success');
-  await refresh();
-});
+  refreshLater(150);
+}, { trigger: e.currentTarget, busyText: 'Clearing…' });
 
-$('#saveRapidApiBtn').onclick = () => action(async () => {
+$('#saveRapidApiBtn').onclick = e => action(async () => {
   const rawProv = $('#rapidProvider').value.trim();
   const prevProv = state.settings?.instagram_rapidapi_provider;
   let provPayload;
@@ -2451,15 +2858,17 @@ $('#saveRapidApiBtn').onclick = () => action(async () => {
   });
   $('#rapidKeys').value = '';
   toast('Instagram RapidAPI configuration saved.', 'success');
-  await refresh();
-});
+  refreshLater(140);
+}, { trigger: e.currentTarget, busyText: 'Saving…' });
 
-$('#clearRapidApiBtn').onclick = () => action(async () => {
+$('#clearRapidApiBtn').onclick = e => action(async () => {
   if (!await uiMessage('Remove all stored RapidAPI keys?', { title: 'Clear API Keys', accept: 'Clear Keys', danger: true })) return;
   await api('settings', { clear_rapidapi_keys: true });
+  state.settings = { ...(state.settings || {}), instagram_rapidapi_key_count: 0, instagram_rapidapi_saved_keys: [] };
+  renderPlatform();
   toast('RapidAPI keys cleared.', 'success');
-  await refresh();
-});
+  refreshLater(140);
+}, { trigger: e.currentTarget, busyText: 'Clearing…' });
 
 /* Settings -> Storage, Account, About */
 let detectedDisks = [];
@@ -2548,27 +2957,30 @@ function renderMultiDrivePanel() {
   }
 }
 
-$('#refreshDrivesBtn')?.addEventListener('click', () => loadDrivesData());
+$('#refreshDrivesBtn')?.addEventListener('click', e => withBusy({ trigger: e.currentTarget, busyText: 'Scanning…' }, () => loadDrivesData()));
 $('#multiDriveCard')?.addEventListener('click', e => {
-  if (e.target.id === 'saveDrivePolicyBtn') {
+  const policyBtn = e.target.closest('#saveDrivePolicyBtn');
+  if (policyBtn) {
     action(async () => {
       const dd = $('#defaultDriveSelect').value;
       const fo = $('#driveFailoverCheck').checked;
       state.drives = await api('drives/settings', { default_drive: dd, drive_failover: fo });
-      renderMultiDrivePanel();
-      await refresh();
+      renderOverview();
+      renderStoragePanel();
+      refreshLater(150);
       toast('Drive policy saved.', 'success');
-    });
+    }, { trigger: policyBtn, busyText: 'Saving…' });
     return;
   }
   const defBtn = e.target.closest('[data-drive-default]');
   if (defBtn) {
     action(async () => {
       state.drives = await api('drives/settings', { default_drive: defBtn.dataset.driveDefault });
-      renderMultiDrivePanel();
-      await refresh();
+      renderOverview();
+      renderStoragePanel();
+      refreshLater(150);
       toast('Default write drive updated.', 'success');
-    });
+    }, defBtn);
     return;
   }
   const moveBtn = e.target.closest('[data-drive-up],[data-drive-down]');
@@ -2583,7 +2995,7 @@ $('#multiDriveCard')?.addEventListener('click', e => {
       state.drives = await api('drives/settings', { drive_priority: prio });
       renderMultiDrivePanel();
       toast('Failover priority updated.', 'success');
-    });
+    }, moveBtn);
     return;
   }
   const togBtn = e.target.closest('[data-drive-toggle]');
@@ -2592,10 +3004,11 @@ $('#multiDriveCard')?.addEventListener('click', e => {
       const id = togBtn.dataset.driveToggle;
       const next = togBtn.dataset.enabled !== '1';
       state.drives = await api('drives/settings', { drive_prefs: { [id]: { enabled: next } } });
-      renderMultiDrivePanel();
-      await refresh();
+      renderOverview();
+      renderStoragePanel();
+      refreshLater(150);
       toast(next ? 'Drive enabled.' : 'Drive disabled.', 'success');
-    });
+    }, togBtn);
     return;
   }
   const renBtn = e.target.closest('[data-drive-rename]');
@@ -2604,10 +3017,11 @@ $('#multiDriveCard')?.addEventListener('click', e => {
       const nextLabel = await uiMessage('Enter a display name for this drive:', { title: 'Rename Drive', accept: 'Save', prompt: true, defaultValue: renBtn.dataset.label || '' });
       if (typeof nextLabel !== 'string' || !nextLabel.trim()) return;
       state.drives = await api('drives/settings', { drive_prefs: { [renBtn.dataset.driveRename]: { label: nextLabel.trim() } } });
-      renderMultiDrivePanel();
-      await refresh();
+      renderOverview();
+      renderStoragePanel();
+      refreshLater(150);
       toast('Drive label updated.', 'success');
-    });
+    }, renBtn);
   }
 });
 
@@ -2627,12 +3041,12 @@ function renderStoragePanel() {
 
 function renderAbout() {
   const a = state.about || {};
-  const ver = state.version || a.version || '3.0.0';
+  const ver = state.version || a.version || '3.4.0';
   $('#appVersion').textContent = 'v' + ver;
   const engines = Object.entries(state.engine_versions || {}).map(([k, v]) => `${k} ${v}`).join(' · ');
   $('#aboutGrid').innerHTML = `
     <div class="about-kv"><span>Application</span><strong>ZDL (v${E(ver)})</strong></div>
-    <div class="about-kv"><span>Semantic Version</span><strong>Major ${a.semver?.major ?? 3} · Minor ${a.semver?.minor ?? 0} · Patch ${a.semver?.patch ?? 0}</strong></div>
+    <div class="about-kv"><span>Semantic Version</span><strong>Major ${a.semver?.major ?? 3} · Minor ${a.semver?.minor ?? 4} · Patch ${a.semver?.patch ?? 0}</strong></div>
     <div class="about-kv"><span>Service Uptime</span><strong>${eta(state.uptime)}</strong></div>
     <div class="about-kv"><span>Python Runtime</span><strong>${E(a.python || '—')}</strong></div>
     <div class="about-kv copyable" data-copy-text="${E(a.app_dir || '/opt/zedair')}" title="Tap to copy"><span>App Directory</span><strong>${E(a.app_dir || '/opt/zedair')}</strong></div>
@@ -2657,7 +3071,7 @@ $('#passwordForm').onsubmit = ev => {
     initialStateReady = false;
     updateAuthScreen();
     toast('Password changed. Sign in with your new password.', 'success');
-  });
+  }, { trigger: ev.submitter || form.querySelector('button[type="submit"]'), busyText: 'Updating…' });
 };
 
 /* State & Fast Progress Loops */
@@ -2684,9 +3098,29 @@ function scheduleNextFast() {
   }, 900);
 }
 
-async function refresh() {
+function refreshLater(delayMs = 150) {
+  clearTimeout(refreshLaterTimer);
+  refreshLaterTimer = setTimeout(() => {
+    refresh({ force: true }).finally(() => scheduleNextRefresh());
+  }, Math.max(20, Number(delayMs) || 120));
+}
+
+window.refreshLater = refreshLater;
+
+async function refresh(opts = {}) {
   if (!state.authenticated) return;
-  if (refreshPromise) return refreshPromise;
+  if (refreshPromise) {
+    if (opts.force) {
+      if (!forceRefreshPromise) {
+        forceRefreshPromise = refreshPromise.catch(() => {}).then(() => {
+          forceRefreshPromise = null;
+          return refresh();
+        });
+      }
+      return forceRefreshPromise;
+    }
+    return refreshPromise;
+  }
   refreshPromise = (async () => {
     try {
       const snap = await api('state');
@@ -2696,14 +3130,15 @@ async function refresh() {
       retryInitTimer = null;
       setConnectionStatus(true);
       Object.assign(state, snap);
-      if (!initialStateReady) {
+      const firstReady = !initialStateReady;
+      if (firstReady) {
         initialStateReady = true;
         updateAuthScreen();
       }
       renderOverview();
       renderJobs(false);
-      renderTorrents();
-      syncGeneralSettingsValues();
+      if (currentPage === 'torrents' || firstReady) renderTorrents();
+      if ((currentPage === 'settings' && settingsTab === 'general') || !settingsLoaded) syncGeneralSettingsValues();
       if (currentPage === 'speed') renderSpeed();
       if (currentPage === 'tools') renderTools();
       if (currentPage === 'settings' && settingsTab === 'storage') renderStoragePanel();

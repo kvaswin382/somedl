@@ -520,14 +520,14 @@ def _parse_geo_payload(src, data):
     return None
 
 
-def _http_json(url, timeout=6):
-    req = urllib.request.Request(url, headers={'User-Agent': 'ZDL/3.3', 'Accept': 'application/json'})
+def _http_json(url, timeout=3):
+    req = urllib.request.Request(url, headers={'User-Agent': 'ZDL/3.4', 'Accept': 'application/json'})
     with urllib.request.urlopen(req, timeout=timeout) as resp:
         return json.loads(resp.read(65536).decode('utf-8', 'replace'))
 
 
 def lookup_geo(desk, force=False):
-    """Fetch public exit IP, city/country, and ISP through active tunnel with bounded caching."""
+    """Fetch public exit IP, city/country, and ISP through active tunnel with bounded positive & negative caching."""
     rt = _read_runtime_status(desk)
     state = rt.get('state', 'disconnected')
     if state != 'connected':
@@ -538,8 +538,11 @@ def lookup_geo(desk, force=False):
     cached = _GEO_CACHE.get(cache_key)
     conn_token = f"{rt.get('profile_id', '')}:{rt.get('connected_at', 0)}"
     now_t = time.time()
-    if not force and cached and cached.get('conn_token') == conn_token and now_t - cached.get('checked_at', 0) < 60:
-        return dict(cached['data'])
+    if not force and cached and cached.get('conn_token') == conn_token:
+        age = now_t - cached.get('checked_at', 0)
+        ttl = 30 if cached.get('negative') else 60
+        if age < ttl:
+            return dict(cached['data'])
 
     providers = (
         ('ipwho.is', 'https://ipwho.is/'),
@@ -549,17 +552,18 @@ def lookup_geo(desk, force=False):
     last_err = 'Location lookup unavailable'
     for src, url in providers:
         try:
-            raw = _http_json(url, timeout=6)
+            raw = _http_json(url, timeout=3)
             parsed = _parse_geo_payload(src, raw)
             if parsed and parsed.get('ip'):
                 parsed['checked_at'] = now_t
                 parsed['error'] = ''
-                _GEO_CACHE[cache_key] = {'conn_token': conn_token, 'checked_at': now_t, 'data': parsed}
+                _GEO_CACHE[cache_key] = {'conn_token': conn_token, 'checked_at': now_t, 'negative': False, 'data': parsed}
                 return dict(parsed)
         except Exception as exc:
             last_err = str(exc)[:180] or 'Geo lookup failed'
 
     err_obj = {'ip': '', 'city': '', 'region': '', 'country': '', 'country_code': '', 'isp': '', 'asn': '', 'timezone': '', 'checked_at': now_t, 'source': '', 'error': last_err}
+    _GEO_CACHE[cache_key] = {'conn_token': conn_token, 'checked_at': now_t, 'negative': True, 'data': err_obj}
     return err_obj
 
 
@@ -762,10 +766,10 @@ def toggle(desk, data):
     _trigger_apply(desk)
 
     if enabled:
-        geo = lookup_geo(desk, force=True)
         rt = _read_runtime_status(desk)
         if rt.get('state') == 'error' and rt.get('error'):
             raise ValueError(rt['error'])
+        geo = lookup_geo(desk, force=True) if rt.get('state') == 'connected' else None
         return full_status(desk, refresh_geo=False, _geo_override=geo)
     return full_status(desk, refresh_geo=False)
 

@@ -62,6 +62,42 @@ button, .btn-outline, .btn-like {
 }
 button:hover:not(:disabled), .btn-outline:hover { background: var(--soft); }
 button:disabled { opacity: .5; cursor: not-allowed; }
+:is(button, .btn-outline, .btn-like)[aria-busy="true"],
+:is(button, .btn-outline, .btn-like).is-busy {
+  opacity: .72;
+  cursor: progress;
+  pointer-events: none;
+  filter: saturate(.85);
+  position: relative;
+}
+:is(button, .btn-outline, .btn-like):not(.hud-icon-btn):not(.rail-btn):not(.icon-btn)[aria-busy="true"]::before,
+:is(button, .btn-outline, .btn-like):not(.hud-icon-btn):not(.rail-btn):not(.icon-btn).is-busy::before {
+  content: "";
+  width: 13px;
+  height: 13px;
+  flex: 0 0 13px;
+  border-radius: 50%;
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+  animation: spin .65s linear infinite;
+  display: inline-block;
+}
+:is(button, .btn-outline, .btn-like):not(.hud-icon-btn):not(.rail-btn):not(.icon-btn)[aria-busy="true"] > svg { display: none; }
+:is(.hud-icon-btn, .rail-btn, .icon-btn)[aria-busy="true"] > svg,
+:is(.hud-icon-btn, .rail-btn, .icon-btn).is-busy > svg { opacity: 0; }
+:is(.hud-icon-btn, .rail-btn, .icon-btn)[aria-busy="true"]::before,
+:is(.hud-icon-btn, .rail-btn, .icon-btn).is-busy::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+  animation: spin .65s linear infinite;
+}
 button.primary { background: var(--blue); border-color: var(--blue); color: #fff; }
 button.primary:hover:not(:disabled) { background: var(--blue-hover); border-color: var(--blue-hover); }
 button.danger { background: var(--red); border-color: var(--red); color: #fff; }

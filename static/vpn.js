@@ -155,7 +155,14 @@ function renderVpnView(data) {
   const toggle = $('#vpnToggle');
   toggle.checked = !!data.enabled;
   toggle.disabled = vpnBusy || (!profiles.length && !data.enabled);
-  $('#vpnToggleLabel').textContent = vpnBusy ? 'Applying…' : data.enabled ? 'VPN On' : 'VPN Off';
+  const sw = toggle.closest('.vpn-switch');
+  if (sw) {
+    sw.classList.toggle('is-busy', vpnBusy);
+    sw.setAttribute('aria-busy', vpnBusy ? 'true' : 'false');
+  }
+  $('#vpnToggleLabel').innerHTML = vpnBusy
+    ? '<span class="zdl-spin-inline" aria-hidden="true"></span> Applying…'
+    : data.enabled ? 'VPN On' : 'VPN Off';
 
   const rt = data.runtime || {};
   const errBox = $('#vpnErrorBox');
@@ -202,9 +209,9 @@ function renderVpnView(data) {
           <strong>${E(`${rt.endpoint || '—'} · ${upTime}${rt.protocol === 'wireguard' ? ` (Handshake ${handshakeStr})` : ''}`)}</strong>
         </div>
         <div class="vpn-kv">
-          <span>Traffic &amp; LAN Bypass</span>
+          <span>Traffic</span>
           <strong>↓ ${E(rate(tr.rx_bps || 0))} (${E(bytes(tr.rx_bytes || 0))}) · ↑ ${E(rate(tr.tx_bps || 0))} (${E(bytes(tr.tx_bytes || 0))})</strong>
-          <small class="hint">DNS: ${E(dnsStr)} · ${rt.lan_preserved ? 'LAN Reachable' : 'Strict Tunnel'}</small>
+          <small class="hint">DNS: ${E(dnsStr)}</small>
         </div>
       </div>
     `;
@@ -221,7 +228,7 @@ function renderVpnView(data) {
   } else {
     listEl.innerHTML = profiles.map(p => `
       <div class="vpn-profile-row ${p.id === data.active_profile ? 'is-active' : ''}">
-        <div class="stack" style="gap:3px;min-width:0">
+        <div class="stack" style="gap:3px;min-width:0;flex:1">
           <div class="row-actions">
             <strong>${E(p.name)}</strong>
             <span class="badge ${p.protocol === 'wireguard' ? 'accent' : ''}">${p.protocol === 'wireguard' ? 'WireGuard' : 'OpenVPN'}</span>
@@ -229,23 +236,24 @@ function renderVpnView(data) {
             ${p.auto_connect ? '<span class="badge">Auto-Boot</span>' : ''}
           </div>
           <div class="muted" style="font-size:12px">
-            Endpoint: ${E(p.endpoint || 'Dynamic')} · ${p.preserve_lan ? 'LAN Preserved' : 'No LAN Rule'} · ${p.use_vpn_dns ? 'VPN DNS' : 'Host DNS'}${p.has_auth ? ' · Credentials Saved' : ''}
+            Endpoint: ${E(p.endpoint || 'Dynamic')}
           </div>
         </div>
-        <div class="row-actions">
-          ${p.id !== data.active_profile ? `<button type="button" class="small-btn" data-vpn-use="${E(p.id)}" ${data.enabled ? 'disabled' : ''}>Use</button>` : ''}
-          <button type="button" class="small-btn" data-vpn-edit="${E(p.id)}">Edit</button>
-          <button type="button" class="small-btn danger-outline" data-vpn-delete="${E(p.id)}" ${data.enabled && p.id === rt.profile_id ? 'disabled' : ''}>Delete</button>
+        <div class="vpn-prof-actions">
+          ${p.id !== data.active_profile ? `<button type="button" class="icon-btn act-ok" data-vpn-use="${E(p.id)}" ${data.enabled ? 'disabled' : ''} title="Use Profile" aria-label="Use Profile">${svgIcon('play', 14)}</button>` : ''}
+          <button type="button" class="icon-btn act-neutral" data-vpn-edit="${E(p.id)}" title="Edit Profile" aria-label="Edit Profile">${svgIcon('edit', 14)}</button>
+          <button type="button" class="icon-btn danger-outline" data-vpn-delete="${E(p.id)}" ${data.enabled && p.id === rt.profile_id ? 'disabled' : ''} title="Delete Profile" aria-label="Delete Profile">${svgIcon('trash', 14)}</button>
         </div>
       </div>
     `).join('');
+    if (typeof syncBusyState === 'function') syncBusyState(listEl);
   }
 
   $('#vpnDiagEngines').innerHTML = `
     <div class="vpn-kv"><span>WireGuard Tools</span><strong>${eng.wireguard ? 'Installed' : 'Not Installed'}</strong></div>
     <div class="vpn-kv"><span>OpenVPN</span><strong>${eng.openvpn ? 'Installed' : 'Not Installed'}</strong></div>
     <div class="vpn-kv"><span>TUN Device (/dev/net/tun)</span><strong>${eng.tun ? 'Available' : 'Unavailable'}</strong></div>
-    <div class="vpn-kv"><span>Host LAN Routing</span><strong>${rt.lan_preserved ? 'Preserved (Table 51821)' : 'Standard'}</strong></div>
+    <div class="vpn-kv"><span>Host LAN Routing</span><strong>${rt.lan_preserved ? 'Enabled' : 'Standard'}</strong></div>
   `;
   $('#vpnDiagLog').textContent = rt.log || 'No recent VPN events recorded.';
 }
@@ -286,7 +294,7 @@ $('#vpnActiveSelect')?.addEventListener('change', ev => action(async () => {
   const res = await api('vpn/profile', { action: 'select', id });
   renderVpnView(res.vpn);
   toast('Active VPN profile updated.', 'info');
-}));
+}, ev.currentTarget));
 
 $('#vpnToggle')?.addEventListener('change', async ev => {
   const want = ev.currentTarget.checked;
@@ -294,9 +302,11 @@ $('#vpnToggle')?.addEventListener('change', async ev => {
   renderVpnView(vpnState || {});
   try {
     const res = await api('vpn/toggle', { enabled: want, profile_id: $('#vpnActiveSelect')?.value || '' });
+    state.vpn = res.vpn;
     renderVpnView(res.vpn);
-    toast(want ? 'VPN tunnel connected.' : 'VPN tunnel disconnected.', want ? 'ok' : 'info');
-    await refresh();
+    renderOverview();
+    toast(want ? 'VPN tunnel connected.' : 'VPN tunnel disconnected.', want ? 'success' : 'info');
+    refreshLater(180);
   } catch (err) {
     toast(err.message, 'error');
     await loadVpnView(false);
@@ -314,35 +324,38 @@ $('#vpnConnectionCard')?.addEventListener('click', ev => {
   }
   const copyBtn = ev.target.closest('#vpnCopyIpBtn');
   if (copyBtn && vpnState?.geo?.ip) {
-    copyText(vpnState.geo.ip, 'Exit IP copied');
+    copyText(vpnState.geo.ip, 'Exit IP copied', copyBtn);
     return;
   }
-  if (ev.target.closest('#vpnRefreshGeoBtn')) {
+  const geoBtn = ev.target.closest('#vpnRefreshGeoBtn');
+  if (geoBtn) {
     return action(async () => {
       await api('vpn/geo', {});
       await loadVpnView(false);
       toast('VPN location updated.', 'info');
-    });
+    }, { trigger: geoBtn, busyText: 'Refreshing…' });
   }
   if (ev.target.closest('#vpnSpeedHoldBtn')) {
     $('#holdToggle')?.click();
     return;
   }
-  if (ev.target.closest('#vpnSpeedStartBtn')) {
+  const startBtn = ev.target.closest('#vpnSpeedStartBtn');
+  if (startBtn) {
     return action(async () => {
       const consent = !!(vpnState?.speedtest?.consent || state.speedtest?.consent) || !!$('#vpnSpeedConsentCheck')?.checked;
       await api('vpn/speedtest', { action: 'start', accept_terms: consent });
       toast('VPN speed test started.', 'info');
       await loadVpnView(false);
-      await refresh();
-    });
+      refreshLater(180);
+    }, { trigger: startBtn, busyText: 'Starting…' });
   }
-  if (ev.target.closest('#vpnSpeedCancelBtn')) {
+  const cancelBtn = ev.target.closest('#vpnSpeedCancelBtn');
+  if (cancelBtn) {
     return action(async () => {
       await api('vpn/speedtest', { action: 'cancel' });
       toast('Stopping VPN speed test…', 'info');
       await loadVpnView(false);
-    });
+    }, { trigger: cancelBtn, busyText: 'Stopping…' });
   }
 });
 
@@ -405,9 +418,10 @@ $('#vpnProfileForm')?.addEventListener('submit', ev => {
     const res = await api('vpn/profile', payload);
     resetVpnForm();
     renderVpnView(res.vpn);
-    toast('VPN profile saved.', 'ok');
-    await refresh();
-  });
+    renderOverview();
+    toast('VPN profile saved.', 'success');
+    refreshLater(140);
+  }, { trigger: ev.submitter || $('#vpnSaveBtn'), busyText: 'Saving…' });
 });
 
 $('#vpnNewProfileBtn')?.addEventListener('click', resetVpnForm);
@@ -419,8 +433,9 @@ $('#vpnProfilesList')?.addEventListener('click', ev => {
     return action(async () => {
       const res = await api('vpn/profile', { action: 'select', id: useBtn.dataset.vpnUse });
       renderVpnView(res.vpn);
+      renderOverview();
       toast('Active VPN profile selected.', 'info');
-    });
+    }, useBtn);
   }
   const editBtn = ev.target.closest('[data-vpn-edit]');
   if (editBtn) {
@@ -454,9 +469,10 @@ $('#vpnProfilesList')?.addEventListener('click', ev => {
       const res = await api('vpn/profile', { action: 'delete', id: delBtn.dataset.vpnDelete });
       if (vpnEditId === delBtn.dataset.vpnDelete) resetVpnForm();
       renderVpnView(res.vpn);
+      renderOverview();
       toast('VPN profile deleted.', 'info');
-      await refresh();
-    });
+      refreshLater(140);
+    }, delBtn);
   }
 });
 

@@ -146,7 +146,7 @@ def manage(desk, data, safe_relative):
         raise ValueError('Unknown folder rule action')
 
 
-def resolve_preset(desk, url, safe_relative_fn=None):
+def resolve_preset(desk, url, safe_relative_fn=None, _rules=None, _platforms=None):
     """Resolve predefined folder & drive for a URL from domain rules or platform defaults."""
     raw = str(url or '').strip()
     if '://' not in raw:
@@ -157,7 +157,8 @@ def resolve_preset(desk, url, safe_relative_fn=None):
 
     best = None
     best_domain = ''
-    for rule in list_rules(desk):
+    rules_list = _rules if _rules is not None else list_rules(desk)
+    for rule in rules_list:
         for dom in rule['domains']:
             if host == dom or host.endswith('.' + dom):
                 if len(dom) > len(best_domain):
@@ -175,7 +176,8 @@ def resolve_preset(desk, url, safe_relative_fn=None):
         }
 
     key = platforms.platform_for(raw)
-    prefs = desk.platform_settings().get(key, {})
+    plat_map = _platforms if _platforms is not None else desk.platform_settings()
+    prefs = plat_map.get(key, {})
     plat_folder = str(prefs.get('folder') or '').strip()
     if safe_relative_fn and plat_folder:
         plat_folder = safe_relative_fn(plat_folder)

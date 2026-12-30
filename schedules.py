@@ -33,31 +33,31 @@ def matches(expression,when,zone=ZONE):
 
 
 def save(desk,data):
-    with desk.lock:return _save(desk,data)
-
-def _save(desk,data):
     kind=data.get('kind')
     if kind not in ('backup','reboot'):raise ValueError('Unknown schedule')
     enabled=data.get('enabled') is True;cron=str(data.get('cron','0 3 * * *'))
     fields(cron)
-    value={'enabled':enabled,'cron':cron,'timezone':desk.get_setting('timezone','Asia/Kolkata')}
-    if kind=='backup':
-        value.update(backup_options(desk,data))
-        password=value.pop('password','')
-        secret=desk.state/'backup-password'
-        if password:
-            import os
-            temp=desk.state/'.backup-password.tmp'
-            fd=os.open(temp,os.O_CREAT|os.O_TRUNC|os.O_WRONLY|os.O_NOFOLLOW,0o600)
-            with os.fdopen(fd,'w') as stream:
-                os.fchmod(stream.fileno(),0o600);stream.write(password)
-            os.replace(temp,secret)
-        else:secret.unlink(missing_ok=True)
-        value['password_saved']=bool(password)
-    desk.set_setting(kind+'_schedule',value)
-    from activities import record
-    record(desk,kind+' schedule changed',cron if enabled else 'disabled')
-    return value
+    # Run rclone remote validation and path probes BEFORE acquiring desk.lock.
+    opts=backup_options(desk,data) if kind=='backup' else {}
+    with desk.lock:
+        value={'enabled':enabled,'cron':cron,'timezone':desk.get_setting('timezone','Asia/Kolkata')}
+        if kind=='backup':
+            value.update(opts)
+            password=value.pop('password','')
+            secret=desk.state/'backup-password'
+            if password:
+                import os
+                temp=desk.state/'.backup-password.tmp'
+                fd=os.open(temp,os.O_CREAT|os.O_TRUNC|os.O_WRONLY|os.O_NOFOLLOW,0o600)
+                with os.fdopen(fd,'w') as stream:
+                    os.fchmod(stream.fileno(),0o600);stream.write(password)
+                os.replace(temp,secret)
+            else:secret.unlink(missing_ok=True)
+            value['password_saved']=bool(password)
+        desk.set_setting(kind+'_schedule',value)
+        from activities import record
+        record(desk,kind+' schedule changed',cron if enabled else 'disabled')
+        return value
 
 
 def backup_options(desk,data):

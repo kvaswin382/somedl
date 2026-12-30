@@ -9,11 +9,13 @@ import maintenance
 import notifications
 
 ARTIFACTS=Path('test-artifacts')
+SCREENSHOT_DIR=ARTIFACTS/os.getenv('ZEDAIR_SCREENSHOT_DIR',time.strftime('ui_screenshots_%H-%M-%S_%d_%m_%y'))
 def screenshot(page,name,keep_toast=False):
     if os.getenv('ZEDAIR_REQUIRE_BROWSER')!='1':return
-    ARTIFACTS.mkdir(exist_ok=True)
+    out=SCREENSHOT_DIR/(name+'.jpg')
+    out.parent.mkdir(parents=True,exist_ok=True)
     if not keep_toast:page.evaluate('() => hideToast()')
-    raw=page.screenshot(path=str(ARTIFACTS/(name+'.jpg')),type='jpeg',quality=55,full_page=False,animations='disabled')
+    raw=page.screenshot(path=str(out),type='jpeg',quality=55,full_page=False,animations='disabled')
     if os.getenv('ZEDAIR_SCREENSHOT_LOGS')=='1':print('ZEDSCREEN '+name+' '+base64.b64encode(raw).decode(),flush=True)
 def no_overflow(page):
     assert page.evaluate('() => document.documentElement.scrollWidth <= innerWidth'), 'Horizontal page overflow'
@@ -115,7 +117,7 @@ with sync_playwright() as pw:
                     assert geometry['fg']!=geometry['bg']
                     return geometry['bg']
                 top_notice()
-                screenshot(page,f'toast-{width}-{"dark" if dark else "light"}',keep_toast=True)
+                screenshot(page,f'features/toast-{width}-{"dark" if dark else "light"}',keep_toast=True)
                 page.evaluate('() => openDialog("messageDialog")');top_notice()
                 assert notice.evaluate('(el)=>el.parentElement.id')=='messageDialog'
                 page.evaluate('() => closeDialog(document.querySelector("#messageDialog"))');top_notice()
@@ -146,7 +148,7 @@ with sync_playwright() as pw:
             expect(page.locator('#downloadForm [name=folder]')).to_have_value('Example')
             page.locator('#downloadNext').click()
             page.locator('#downloadForm [name=filename]').fill('My photo.jpg')
-            screenshot(page,'download-desktop')
+            screenshot(page,'features/download-desktop')
             page.locator('#downloadForm button[type=submit]').click()
             expect(page.locator('#downloadDialog')).not_to_be_visible()
             jobs=desk.rows('SELECT * FROM jobs');assert len(jobs)==1 and jobs[0]['quality']=='best' and jobs[0]['container']=='mp4' and not jobs[0]['remote']
@@ -199,7 +201,28 @@ with sync_playwright() as pw:
             expect(page.locator('[data-progress-job="'+jid+'"] .job-speed')).to_have_text('Merging / finishing · ETA —')
             assert page.evaluate('() => [eta(0),eta(61),eta(3661),eta(90000),eta(null),eta(Infinity)]')==['0s','1m 1s','1h 1m','1d 1h','—','—']
             desk.live[jid]=saved;page.evaluate('() => refresh()')
-            no_overflow(page);screenshot(page,'queue-desktop')
+            no_overflow(page);screenshot(page,'features/queue-desktop')
+            # Verify universal click busy/spinner state + faded background + clean restore
+            page.evaluate("""() => {
+                const orig = window.fetch;
+                window.__origFetch = orig;
+                window.fetch = (url, init) => {
+                    if (String(url).includes('/api/hold')) {
+                        return new Promise(r => setTimeout(() => r(orig(url, init)), 260));
+                    }
+                    return orig(url, init);
+                };
+            }""")
+            hold_btn = page.locator('#holdToggle')
+            hold_btn.click()
+            expect(hold_btn).to_be_disabled()
+            expect(hold_btn).to_have_attribute('aria-busy', 'true')
+            assert float(hold_btn.evaluate('(el) => getComputedStyle(el).opacity')) < 0.9
+            expect(hold_btn).to_be_enabled(timeout=5000)
+            expect(hold_btn).not_to_have_attribute('aria-busy', 'true')
+            page.evaluate('() => { if (window.__origFetch) { window.fetch = window.__origFetch; delete window.__origFetch; } }')
+            hold_btn.click()
+            expect(hold_btn).to_have_text('Pause Queue', timeout=5000)
             page.locator('[data-page=settings]').click()
             slider=page.locator('#settingsForm [name=simultaneous_downloads]')
             expect(slider).to_have_attribute('min','1');expect(slider).to_have_attribute('max','50');expect(slider).to_have_attribute('step','1')
@@ -220,12 +243,12 @@ with sync_playwright() as pw:
             slider.press('Home');slider.press('ArrowRight');slider.press('ArrowRight')
             expect(page.locator('#settingsSaveStatus')).to_have_text('Saved automatically')
             page.set_viewport_size({'width':1680,'height':1000});centered_settings(page)
-            screenshot(page,'settings-desktop')
+            screenshot(page,'features/settings-desktop-light')
             page.locator('#themeBtn').click();original_theme(page,True)
             assert page.locator('#value-simultaneous_downloads').evaluate('(el) => getComputedStyle(el).color')=='rgb(242, 243, 245)'
             assert page.locator('[data-settings-tab=general]').evaluate('(el) => getComputedStyle(el).color')=='rgb(255, 255, 255)'
             assert page.locator('[data-settings-tab=general]').evaluate('(el) => getComputedStyle(el).backgroundColor')!='rgb(242, 243, 245)'
-            screenshot(page,'settings-desktop-dark')
+            screenshot(page,'features/settings-desktop-dark')
             page.locator('#themeBtn').click()
             # Show the normal layout while waiting for initial state, then enable controls.
             pending=[];page.route('**/api/state',lambda route:pending.append(route))
@@ -279,8 +302,8 @@ with sync_playwright() as pw:
             centered_settings(page)
             expect(page.locator('.engine-table tbody tr')).to_have_count(3)
             assert all(row.bounding_box()['height']<90 for row in page.locator('.engine-table tbody tr').all())
-            screenshot(page,'engines-desktop')
-            page.locator('#themeBtn').click();original_theme(page,True);screenshot(page,'engines-desktop-dark')
+            screenshot(page,'features/engines-desktop-light')
+            page.locator('#themeBtn').click();original_theme(page,True);screenshot(page,'features/engines-desktop-dark')
             page.locator('#themeBtn').click()
             page.locator('[data-settings-tab=general]').click()
             page.locator('#globalTimezone').select_option('Europe/London')
@@ -318,7 +341,7 @@ with sync_playwright() as pw:
             page.locator('#usagePeriod').select_option('day')
             expect(page.locator('#usageRange')).to_be_hidden()
             expect(page.locator('#usageReport')).to_contain_text('files.example.com')
-            screenshot(page,'usage-desktop')
+            screenshot(page,'features/usage-desktop')
             page.locator('[data-page=tools]').click()
             page.locator('#storiesForm [name=profile]').fill('https://www.instagram.com/s/aGlnaGxpZ2h0OjE3OTY1ODUwMDI4MTY4NjAx/')
             page.locator('#storiesForm [name=mode]').select_option('highlights')
@@ -344,7 +367,7 @@ with sync_playwright() as pw:
             page.mouse.click(5,5);expect(page.locator('#downloadDialog')).not_to_be_visible()
             page.locator('#themeBtn').click()
             page.set_viewport_size({'width':390,'height':844});page.evaluate('() => scrollTo(0,0)')
-            no_overflow(page);screenshot(page,'queue-mobile-dark')
+            no_overflow(page);screenshot(page,'features/queue-mobile-dark')
             topbar_box=page.locator('.topbar').bounding_box();sidebar_box=page.locator('.sidebar').bounding_box()
             assert topbar_box['y']<sidebar_box['y'] and sidebar_box['height']<=72, (topbar_box,sidebar_box)
             expect(page.locator('.top-brand')).to_be_visible();expect(page.locator('.sidebar .brand-row')).to_be_hidden()
@@ -363,13 +386,16 @@ with sync_playwright() as pw:
             expect(page.locator('#downloadForm h2')).to_have_count(0)
             step_boxes=page.locator('#downloadForm [data-download-step]').evaluate_all('(els)=>els.map(e=>{const r=e.getBoundingClientRect();return {x:r.x,y:r.y,w:r.width}})')
             assert len(step_boxes)==2 and abs(step_boxes[0]['y']-step_boxes[1]['y'])<2 and step_boxes[1]['x']>step_boxes[0]['x'], step_boxes
-            screenshot(page,'download-mobile-dark')
+            screenshot(page,'features/download-mobile-dark')
             no_overflow(page);page.mouse.click(2,2);expect(page.locator('#downloadDialog')).not_to_be_visible()
             page.locator('[data-page=settings]').click();page.locator('[data-settings-tab=general]').click()
-            page.evaluate('() => scrollTo(0,0)');no_overflow(page);centered_settings(page);original_theme(page,True);screenshot(page,'settings-mobile-dark')
+            page.evaluate('() => scrollTo(0,0)');no_overflow(page);centered_settings(page);original_theme(page,True)
+            range_rights=page.locator('#settingsForm .range-head .row-actions').evaluate_all('(els)=>els.map(e=>Math.round(e.getBoundingClientRect().right))')
+            assert len(range_rights)>=5 and max(range_rights)-min(range_rights)<=4, range_rights
+            screenshot(page,'features/settings-mobile-dark')
             page.locator('[data-settings-tab=engines]').click()
             expect(page.locator('.engine-table tbody tr')).to_have_count(3)
-            page.evaluate('() => scrollTo(0,0)');no_overflow(page);centered_settings(page);screenshot(page,'engines-mobile-dark')
+            page.evaluate('() => scrollTo(0,0)');no_overflow(page);centered_settings(page);screenshot(page,'features/engines-mobile-dark')
             page.locator('.engine-command summary').click();no_overflow(page)
             # Polling can replace rows between separate locator measurements.
             # Capture every cell in one browser task so detached nodes cannot race.
@@ -378,7 +404,7 @@ with sync_playwright() as pw:
             for installed,latest in cells:
                 assert installed['width']>=80 and latest['width']>=80
                 assert installed['x']+installed['width']<=latest['x'], 'Installed/latest labels overlap on mobile'
-            screenshot(page,'engine-commands-mobile-dark')
+            screenshot(page,'features/engine-commands-mobile-dark')
             page.locator('.engine-command summary').click()
             # Missing Playwright is repairable; combined commands require all updates.
             inventory_response=page.request.get(f'http://127.0.0.1:{site.server_port}/api/engines').json()
@@ -405,7 +431,9 @@ with sync_playwright() as pw:
             expect(page.locator('#systemGauges .ring-value')).to_have_text(['95%','75%','20%','83°C'])
             expect(page.locator('.usage-ring[data-level=critical]')).to_have_count(1)
             expect(page.locator('.usage-ring[data-level=warning]')).to_have_count(1)
-            page.evaluate('() => scrollTo(0,0)');no_overflow(page);screenshot(page,'system-mobile-dark')
+            gauge_boxes=page.locator('#systemGauges .gauge-card').evaluate_all('(els)=>els.slice(0,2).map(e=>{const r=e.getBoundingClientRect();return {x:r.x,y:r.y,w:r.width};})')
+            assert len(gauge_boxes)==2 and abs(gauge_boxes[0]['y']-gauge_boxes[1]['y'])<=4 and gauge_boxes[1]['x']>gauge_boxes[0]['x'], gauge_boxes
+            page.evaluate('() => scrollTo(0,0)');no_overflow(page);screenshot(page,'features/system-mobile-dark')
             # Actual file toolbar and destructive dialog, desktop/mobile and light/dark.
             for width,dark in [(1360,False),(1360,True),(390,False),(390,True)]:
                 page.set_viewport_size({'width':width,'height':940 if width>760 else 844})
@@ -430,7 +458,7 @@ with sync_playwright() as pw:
                 expect(page.locator('.file-thumb.placeholder>span')).to_have_count(1)
                 assert page.locator('.file-thumb.placeholder>span').evaluate('(el)=>getComputedStyle(el).color')==muted
                 no_overflow(page);page.evaluate('() => scrollTo(0,0)')
-                screenshot(page,'files-'+str(width)+('-dark' if dark else '-light'))
+                screenshot(page,f'features/files-{width}-{"dark" if dark else "light"}')
                 page.locator('#fileList [data-file-folder="Travel photos"]').click()
                 page.locator('#deleteFolder').click();expect(page.locator('#messageDialog')).to_be_visible()
                 button=page.locator('#messageAccept')
@@ -439,7 +467,7 @@ with sync_playwright() as pw:
                 assert button.evaluate('(el)=>getComputedStyle(el).backgroundColor')=='rgb(181, 61, 69)'
                 button.hover();page.wait_for_timeout(200)
                 assert button.evaluate('(el)=>getComputedStyle(el).color')=='rgb(255, 255, 255)'
-                screenshot(page,'confirm-'+str(width)+('-dark' if dark else '-light'))
+                screenshot(page,f'features/confirm-{width}-{"dark" if dark else "light"}')
                 page.locator('#messageCancel').click();page.locator('#filesUp').click()
             page.locator('[data-page=settings]').click()
             page.route('**/api/state',lambda r:r.abort())
@@ -477,7 +505,7 @@ with sync_playwright() as pw:
             expect(page.locator('#activityList .activity-entry[open] pre')).to_be_visible()
             expect(page.locator('#activityList .activity-entry[open]')).to_contain_text('Invalid argument')
             expect(page.locator('#activityList .activity-entry[open] a[download]')).to_be_visible()
-            no_overflow(page);screenshot(page,'activity-redesign')
+            no_overflow(page);screenshot(page,'features/activity')
             original_viewport=page.viewport_size
             for width in (390,1280):
                 page.set_viewport_size({'width':width,'height':850})
@@ -599,7 +627,7 @@ with sync_playwright() as pw:
             assert stream_submissions[0]['buffer_mib']==72 and stream_submissions[0]['remote']=='ui-drive'
             page.locator('[data-cloud-tab=files]').click()
             expect(page.locator('#cloudFiles a')).to_have_attribute('href','http://192.168.1.7:8090/Movie.mp4')
-            no_overflow(page);screenshot(page,'cloud-browse-mobile-dark')
+            no_overflow(page);screenshot(page,'features/cloud-browse-mobile-dark')
             page.locator('[data-cloud-tab=streaming]').click();page.locator('#stopRemoteServer').click()
             expect(page.locator('#streamStatus')).to_contain_text('Stopped')
             assert stream_submissions[-1]=={'action':'stop'}
@@ -615,7 +643,7 @@ with sync_playwright() as pw:
             page.locator('#backupMode').select_option('scheduled')
             page.locator('#backupForm [name=repeat]').select_option('weekly')
             expect(page.locator('#backupForm [name=weekday]')).to_be_visible()
-            no_overflow(page);screenshot(page,'cloud-mobile-dark')
+            no_overflow(page);screenshot(page,'features/cloud-mobile-dark')
             backup_requests=[]
             page.route('**/api/backups/start',lambda route:(backup_requests.append(route.request.post_data_json),route.fulfill(json={'id':'fixture-backup'})))
             page.locator('#backupMode').select_option('once')
@@ -630,14 +658,14 @@ with sync_playwright() as pw:
             page.evaluate('()=>pollTasks()')
             expect(page.locator('#backupTasks [role=progressbar]')).to_have_attribute('aria-valuenow','42')
             expect(page.locator('#backupTasks strong')).to_have_text('Backup · Running')
-            no_overflow(page);screenshot(page,'backup-progress-mobile')
+            no_overflow(page);screenshot(page,'features/backup-progress-mobile')
             page.unroute('**/api/tasks')
             page.locator('[data-cloud-tab=remotes]').click()
             page.locator('#newCryptRemote').click()
             expect(page.locator('#remoteConfigDialog')).to_be_visible()
             expect(page.locator('#remoteConfigForm [name=provider]')).to_have_value('crypt')
             expect(page.locator('#remoteWizardTitle')).to_have_text('Add encrypted remote')
-            no_overflow(page);screenshot(page,'encrypted-remote-wizard')
+            no_overflow(page);screenshot(page,'features/encrypted-remote-wizard')
             page.locator('#remoteConfigDialog [data-close]').first.click()
             page.locator('[data-page=queue]').click()
             page.locator('[data-open=downloadDialog]').first.click()
@@ -663,7 +691,7 @@ with sync_playwright() as pw:
             page.locator('#fileSearch').fill('');expect(page.locator('#fileList [data-file-folder="Travel photos"]')).to_be_visible()
             folder_boxes=page.locator('#fileList .file-card').evaluate_all('(els)=>els.slice(0,2).map(el=>{const r=el.getBoundingClientRect();return {x:r.x,y:r.y,w:r.width}})')
             assert len(folder_boxes)==2 and abs(folder_boxes[0]['y']-folder_boxes[1]['y'])<2 and folder_boxes[1]['x']>folder_boxes[0]['x'], folder_boxes
-            no_overflow(page);screenshot(page,'explorer-mobile-dark')
+            no_overflow(page);screenshot(page,'features/explorer-mobile-dark')
             # Pagination and sort state preserved across Back, Forward, Up, Breadcrumb, and browser Back.
             paged=desk.root/'Paged parent';paged.mkdir()
             for i in range(1,27):
@@ -745,7 +773,7 @@ with sync_playwright() as pw:
             assert video.read_bytes()==original_video
             page.locator('[data-file-view=grid]').click()
             expect(tile.locator('img')).to_be_visible()
-            no_overflow(page);screenshot(page,'video-preview-mobile-dark')
+            no_overflow(page);screenshot(page,'features/video-preview-mobile-dark')
             # Duplicate detection & cleanup run inside Settings -> Cleaner cleanly off-thread.
             for name in ('duplicate-a.bin','duplicate-b.bin'):(desk.root/name).write_bytes(b'identical fixture bytes')
             page.locator('[data-page=settings]').click();page.locator('[data-settings-tab=storage]').click()
@@ -810,7 +838,7 @@ with sync_playwright() as pw:
                 expect(page.locator('#torrent-batch-3')).to_contain_text('Broken torrent fixture')
                 assert len(removals)==1 and removals[0]['delete-local-data'] is False
                 assert (old_folder/'preserved.bin').read_bytes()==b'old torrent data'
-                no_overflow(page);screenshot(page,'torrent-batch-mobile-dark')
+                no_overflow(page);screenshot(page,'features/torrent-batch-mobile-dark')
                 page.locator('#torrentDialog [data-close]').click()
                 torrent_rows.clear()
                 complete={'hashString':'a'*40,'name':'Complete','downloadDir':str(old_folder),
@@ -848,11 +876,11 @@ with sync_playwright() as pw:
                 page.locator('[data-torrent-tab=trackers]').click()
                 expect(page.locator('.torrent-trackers')).to_be_visible()
                 assert page.locator('#detailDialog').evaluate('(el)=>el.scrollWidth<=el.clientWidth')
-                screenshot(page,'torrent-trackers-'+str(width))
+                screenshot(page,f'features/torrent-trackers-{width}')
                 page.locator('[data-torrent-tab=files]').click()
                 for button in page.locator('.torrent-detail .dialog-footer button,.torrent-detail .dialog-actions button').all():
                     if button.is_visible():assert button.bounding_box()['height']<80, 'Torrent action is stretched vertically'
-                screenshot(page,'torrent-details-'+str(width))
+                screenshot(page,f'features/torrent-details-{width}')
             page.locator('#detailDialog [data-close]').click()
             page.set_viewport_size({'width':1360,'height':940})
             # One click retries all failed pages even with an active search.
@@ -973,7 +1001,7 @@ with sync_playwright() as pw:
                 icon=row.locator('.source-icon').bounding_box();title=row.locator('.torrent-info').bounding_box();controls=row.locator('.job-controls').bounding_box()
                 assert icon['x']+icon['width']<=title['x'] and title['x']+title['width']<=controls['x']+1
                 assert abs(icon['y']-title['y'])<20
-                no_overflow(page);screenshot(page,'active-torrent-'+str(width))
+                no_overflow(page);screenshot(page,f'features/active-torrent-{width}')
             desk.torrents=[]
             # Cleaner is paged, thumbnail-led, and scanned off the request thread.
             import cleaner
@@ -988,7 +1016,7 @@ with sync_playwright() as pw:
                 page.set_viewport_size({'width':width,'height':940})
                 for view in ('list','grid'):
                     page.locator('[data-cleaner-view='+view+']').click()
-                    no_overflow(page);screenshot(page,'cleaner-'+view+'-'+str(width))
+                    no_overflow(page);screenshot(page,f'features/cleaner-{view}-{width}')
             page.locator('[data-cleaner-select]').first.check()
             expect(page.locator('#cleanerDelete')).to_be_enabled()
             page.locator('#cleanerDelete').click();expect(page.locator('#messageDialog')).to_be_visible();page.locator('#messageCancel').click()
@@ -1014,7 +1042,7 @@ with sync_playwright() as pw:
                 page.locator('[data-queue-lane='+lane+']').click()
                 expect(page.locator('[data-select-job="'+jid+'"]')).to_be_visible()
             for width in (390,1360):
-                page.set_viewport_size({'width':width,'height':940});no_overflow(page);screenshot(page,'finished-history-'+str(width))
+                page.set_viewport_size({'width':width,'height':940});no_overflow(page);screenshot(page,f'features/finished-history-{width}')
             page.locator('#searchJobs').fill('')
             # New social lanes remain separate; lane actions never touch another platform.
             social=desk.add_jobs({'urls':['https://instagram.com/p/queue_fixture/','https://threads.com/@fixture/post/queue_fixture']})['ids']
@@ -1030,7 +1058,7 @@ with sync_playwright() as pw:
             for width in (390,1360):
                 page.set_viewport_size({'width':width,'height':940})
                 page.locator('[data-queue-lane=instagram]').click()
-                no_overflow(page);screenshot(page,'social-queues-'+str(width))
+                no_overflow(page);screenshot(page,f'features/social-queues-{width}')
             page.locator('[data-page=settings]').click();page.locator('[data-settings-tab=engines]').click()
             page.locator('[data-engine-tab=plugins]').click()
             expect(page.locator('#pluginComposerCard')).to_be_visible()
@@ -1053,7 +1081,11 @@ with sync_playwright() as pw:
             page.locator('#pluginTestBtn').click()
             expect(page.locator('#pluginTestResult')).to_contain_text('fixture.py')
             for width in (390,1360):
-                page.set_viewport_size({'width':width,'height':940});no_overflow(page);screenshot(page,'plugins-'+str(width))
+                page.set_viewport_size({'width':width,'height':940});no_overflow(page)
+                if width==390:
+                    p_boxes=page.locator('#pluginList .plugin-item .plugin-actions .icon-btn').evaluate_all('(els)=>els.map(e=>{const r=e.getBoundingClientRect();return {x:r.x,y:r.y,r:r.right};})')
+                    assert len(p_boxes)==4 and max(b['y'] for b in p_boxes)-min(b['y'] for b in p_boxes)<=4 and p_boxes[-1]['r']>=300, p_boxes
+                screenshot(page,f'features/plugins-{width}')
             page.locator('[data-engine-tab=engines]').click()
             # Predefined Domain Folder Presets & Smart Step-1 Direct Queue without Step-2 unless opted in.
             page.set_viewport_size({'width':1360,'height':940})
@@ -1071,7 +1103,7 @@ with sync_playwright() as pw:
             for width,height,dev in [(1360,940,'desktop'),(390,844,'mobile')]:
                 page.set_viewport_size({'width':width,'height':height})
                 page.evaluate('()=>document.querySelector("#domainRulesCard").scrollIntoView({block:"start"})')
-                no_overflow(page);screenshot(page,f'domain-rules-{dev}')
+                no_overflow(page);screenshot(page,f'features/domain-rules-{dev}')
             page.set_viewport_size({'width':1360,'height':940})
             page.locator('[data-page=queue]').click()
             page.locator('[data-open=downloadDialog]').first.click()
@@ -1082,7 +1114,7 @@ with sync_playwright() as pw:
             expect(page.locator('#downloadSubmit')).to_be_visible()
             for width,height,dev in [(1360,940,'desktop'),(390,844,'mobile')]:
                 page.set_viewport_size({'width':width,'height':height})
-                no_overflow(page);screenshot(page,f'download-preset-{dev}')
+                no_overflow(page);screenshot(page,f'features/download-preset-{dev}')
             page.set_viewport_size({'width':1360,'height':940})
             # Submitting directly on Step 1 queues immediately WITHOUT moving to Step 2
             page.locator('#downloadSubmit').click()
@@ -1104,8 +1136,14 @@ with sync_playwright() as pw:
                     page.evaluate('(d)=>applyTheme(d)',dark)
                     for pg in ('queue','torrents','files','speed','tools'):
                         page.locator(f'[data-page={pg}]').click()
+                        if pg=='speed':
+                            expect(page.locator('#speedLivePanel .speed-duo')).to_be_visible()
+                            expect(page.locator('#speedSummaryStats .speed-summary-cell')).to_have_count(4)
+                        elif pg=='tools':
+                            expect(page.locator('#toolsPage')).to_contain_text('Profile Scraper')
+                            expect(page.locator('#toolsPage')).to_contain_text('Recent Profile Scrapes')
                         page.evaluate('()=>scrollTo(0,0)');no_overflow(page)
-                        screenshot(page,f'matrix-{pg}-{dev}-{mode}')
+                        screenshot(page,f'{dev}-{mode}/{pg}')
                     page.locator('[data-page=settings]').click()
                     for tab in ('general','platforms','engines','storage','cleaner','backup','usage','system','vpn','activity','account','about'):
                         if tab=='system':
@@ -1124,20 +1162,22 @@ with sync_playwright() as pw:
                                 bg=page.locator('[data-settings-tab=platforms]').evaluate('(e)=>getComputedStyle(e).backgroundColor')
                                 fg=page.locator('[data-settings-tab=platforms]').evaluate('(e)=>getComputedStyle(e).color')
                                 assert bg=='rgb(22, 32, 30)' and fg=='rgb(255, 255, 255)', (bg,fg)
+                            if tab=='usage':
+                                expect(page.locator('#usageReport .usage-metrics .usage-metric-cell')).to_have_count(3)
                         if tab=='backup':
                             for ctab in ('backups','remotes','files','downloads','streaming'):
                                 page.locator(f'[data-cloud-tab={ctab}]').click()
                                 page.evaluate('()=>scrollTo(0,0)');no_overflow(page)
-                                screenshot(page,f'matrix-settings-{tab}-{ctab}-{dev}-{mode}')
+                                screenshot(page,f'{dev}-{mode}/settings-{tab}-{ctab}')
                         elif tab=='engines':
                             for etab,ename in [('engines','engines'),('plugins','plugins')]:
                                 page.locator(f'[data-engine-tab={etab}]').click()
                                 page.evaluate('()=>scrollTo(0,0)');no_overflow(page)
-                                screenshot(page,f'matrix-settings-{ename}-{dev}-{mode}')
+                                screenshot(page,f'{dev}-{mode}/settings-{ename}')
                             page.locator('[data-engine-tab=engines]').click()
                         else:
                             page.evaluate('()=>scrollTo(0,0)');no_overflow(page)
-                            screenshot(page,f'matrix-settings-{tab}-{dev}-{mode}')
+                            screenshot(page,f'{dev}-{mode}/settings-{tab}')
             # Standalone Reels (/reels and /reels/settings): recursive subfolders, scroll next/prev, lookahead & mobile/desktop screenshots.
             png_1x1=base64.b64decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aA9sAAAAASUVORK5CYII=')
             for rel in ('ReelsRoot/SubOne/Deep/slide1.png','ReelsRoot/SubOne/slide2.png','ReelsOther/ignored.png'):
@@ -1157,7 +1197,7 @@ with sync_playwright() as pw:
                     if dark:
                         page.locator('#settingsThemeBtn').click()
                     no_overflow(page)
-                    screenshot(page,f'matrix-reels-settings-{dev}-{mode}')
+                    screenshot(page,f'{dev}-{mode}/reels-settings')
                     if dark:
                         page.locator('#settingsThemeBtn').click()
             page.locator('#saveAndWatchBtn').click()
@@ -1177,7 +1217,7 @@ with sync_playwright() as pw:
             expect(page.locator('#hudCounter')).to_have_text('2 / 2')
             second_file=page.locator('#downloadBtn').get_attribute('download')
             assert second_file!=first_file and second_file in ('slide1.png','slide2.png'),second_file
-            no_overflow(page);screenshot(page,'matrix-reels-player-desktop')
+            no_overflow(page);screenshot(page,'desktop-light/reels-player')
             page.locator('#infoBtn').click()
             expect(page.locator('#hudBottomLeft')).to_be_visible()
             expect(page.locator('#hudFolder')).to_contain_text('ReelsRoot')
@@ -1187,7 +1227,7 @@ with sync_playwright() as pw:
             expect(page.locator('#hudCounter')).to_have_text('1 / 2')
             assert page.locator('#downloadBtn').get_attribute('download')==first_file
             page.set_viewport_size({'width':390,'height':844})
-            no_overflow(page);screenshot(page,'matrix-reels-player-mobile')
+            no_overflow(page);screenshot(page,'mobile-light/reels-player')
             # Multi-drive UI verification & screenshots (2 drives: primary + drive-2).
             (root/'ssd2/Zedair/TwoFolder').mkdir(parents=True)
             (root/'ssd2/Zedair/two-file.png').write_bytes(png_1x1)
@@ -1214,7 +1254,7 @@ with sync_playwright() as pw:
                 md_page.locator('#authForm [name=password]').fill('fixture-password-long')
                 md_page.locator('#authSubmit').click()
                 expect(md_page.locator('#shell')).to_be_visible(timeout=12000)
-                expect(md_page.locator('#appVersion')).to_have_text('v3.3.0')
+                expect(md_page.locator('#appVersion')).to_have_text('v3.4.0')
                 # Download & Torrent modals show drive selector when 2+ drives configured
                 for width,height,dev in [(1360,940,'desktop'),(390,844,'mobile')]:
                     md_page.set_viewport_size({'width':width,'height':height})
@@ -1224,12 +1264,12 @@ with sync_playwright() as pw:
                     md_page.locator('#downloadNext').click()
                     expect(md_page.locator('#dlDriveWrap')).to_be_visible()
                     expect(md_page.locator('#dlDrive option')).to_have_count(3)
-                    no_overflow(md_page);screenshot(md_page,f'matrix-multidrive-download-{dev}')
+                    no_overflow(md_page);screenshot(md_page,f'multidrive/{dev}/download')
                     md_page.locator('#downloadDialog [data-close]').click()
                     md_page.locator('[data-page=torrents]').click()
                     md_page.locator('[data-open=torrentDialog]').click()
                     expect(md_page.locator('#torrentDriveWrap')).to_be_visible()
-                    no_overflow(md_page);screenshot(md_page,f'matrix-multidrive-torrent-{dev}')
+                    no_overflow(md_page);screenshot(md_page,f'multidrive/{dev}/torrent')
                     md_page.locator('#torrentDialog [data-close]').click()
                 # Files page shows drive switcher tabs and supports cross-drive move
                 md_page.locator('[data-page=files]').click()
@@ -1237,14 +1277,14 @@ with sync_playwright() as pw:
                 expect(md_page.locator('[data-file-drive]')).to_have_count(2)
                 for width,height,dev in [(1360,940,'desktop'),(390,844,'mobile')]:
                     md_page.set_viewport_size({'width':width,'height':height})
-                    no_overflow(md_page);screenshot(md_page,f'matrix-multidrive-files-{dev}')
+                    no_overflow(md_page);screenshot(md_page,f'multidrive/{dev}/files')
                 md_page.set_viewport_size({'width':1360,'height':940})
                 md_page.locator('[data-select-file="one-move.png"]').check()
                 md_page.locator('#moveSelected').click()
                 expect(md_page.locator('#organizeDriveWrap')).to_be_visible()
                 for width,height,dev in [(1360,940,'desktop'),(390,844,'mobile')]:
                     md_page.set_viewport_size({'width':width,'height':height})
-                    no_overflow(md_page);screenshot(md_page,f'matrix-multidrive-organize-{dev}')
+                    no_overflow(md_page);screenshot(md_page,f'multidrive/{dev}/organize')
                 md_page.locator('#organizeDrive').select_option('drive-2')
                 md_page.locator('#organizeSubmit').click()
                 expect(md_page.locator('#organizeDialog')).not_to_be_visible()
@@ -1263,7 +1303,7 @@ with sync_playwright() as pw:
                     for dark,mode in [(False,'light'),(True,'dark')]:
                         md_page.evaluate('(d)=>applyTheme(d)',dark)
                         md_page.evaluate('()=>scrollTo(0,0)');no_overflow(md_page)
-                        screenshot(md_page,f'matrix-multidrive-storage-{dev}-{mode}')
+                        screenshot(md_page,f'multidrive/{dev}-{mode}/storage')
                 # Settings -> System renders per-drive gauges cleanly
                 md_page.evaluate('()=>applyTheme(false)')
                 with md_page.expect_response('**/api/system'):
@@ -1272,14 +1312,14 @@ with sync_playwright() as pw:
                 for width,height,dev in [(1360,940,'desktop'),(390,844,'mobile')]:
                     md_page.set_viewport_size({'width':width,'height':height})
                     md_page.evaluate('()=>scrollTo(0,0)');no_overflow(md_page)
-                    screenshot(md_page,f'matrix-multidrive-system-{dev}')
+                    screenshot(md_page,f'multidrive/{dev}/system')
                 # Settings -> Cleaner & Backup multi-drive UI
                 for ctab_name in ('cleaner','backup'):
                     md_page.locator(f'[data-settings-tab={ctab_name}]').click()
                     for width,height,dev in [(1360,940,'desktop'),(390,844,'mobile')]:
                         md_page.set_viewport_size({'width':width,'height':height})
                         md_page.evaluate('()=>scrollTo(0,0)');no_overflow(md_page)
-                        screenshot(md_page,f'matrix-multidrive-{ctab_name}-{dev}')
+                        screenshot(md_page,f'multidrive/{dev}/{ctab_name}')
             finally:
                 md_page.close();md_site.shutdown();md_site.server_close();md_thread.join();md_desk.close()
 
@@ -1320,7 +1360,7 @@ with sync_playwright() as pw:
                     vpn_page.locator('#authForm [name=password]').fill('fixture-password-long')
                     vpn_page.locator('#authSubmit').click()
                     expect(vpn_page.locator('#shell')).to_be_visible(timeout=12000)
-                    expect(vpn_page.locator('#appVersion')).to_have_text('v3.3.0')
+                    expect(vpn_page.locator('#appVersion')).to_have_text('v3.4.0')
                     vpn_page.locator('[data-page=settings]').click()
                     vpn_page.locator('[data-settings-tab=vpn]').click()
                     expect(vpn_page.locator('#vpnStateBadge')).to_have_text('Disconnected')
@@ -1328,7 +1368,7 @@ with sync_playwright() as pw:
                     for width,height,dev in [(1360,940,'desktop'),(390,844,'mobile')]:
                         vpn_page.set_viewport_size({'width':width,'height':height})
                         vpn_page.evaluate('()=>scrollTo(0,0)');no_overflow(vpn_page)
-                        screenshot(vpn_page,f'matrix-vpn-disconnected-{dev}')
+                        screenshot(vpn_page,f'vpn/{dev}/disconnected')
                     # Save a WireGuard profile via Paste Config mode
                     vpn_page.set_viewport_size({'width':1360,'height':940})
                     vpn_page.locator('#vpnProfileName').fill('Amsterdam WG')
@@ -1336,9 +1376,15 @@ with sync_playwright() as pw:
                     vpn_page.locator('#vpnConfigText').fill(valid_wg_conf)
                     vpn_page.locator('#vpnSaveBtn').click()
                     expect(vpn_page.locator('#vpnProfilesList')).to_contain_text('Amsterdam WG')
+                    expect(vpn_page.locator('#vpnProfilesList')).to_contain_text('Endpoint:')
+                    expect(vpn_page.locator('#vpnProfilesList')).not_to_contain_text('LAN Preserved')
+                    expect(vpn_page.locator('#vpnProfilesList')).not_to_contain_text('VPN DNS')
+                    expect(vpn_page.locator('#vpnProfilesList')).not_to_contain_text('Host DNS')
+                    expect(vpn_page.locator('#vpnProfilesList')).not_to_contain_text('Credentials Saved')
+                    expect(vpn_page.locator('#vpnProfilesList .vpn-prof-actions .icon-btn')).to_have_count(2)
                     for width,height,dev in [(1360,940,'desktop'),(390,844,'mobile')]:
                         vpn_page.set_viewport_size({'width':width,'height':height})
-                        no_overflow(vpn_page);screenshot(vpn_page,f'matrix-vpn-config-{dev}')
+                        no_overflow(vpn_page);screenshot(vpn_page,f'vpn/{dev}/config')
                     # Enable VPN via switch -> location, ISP, IP mask/reveal, and VPN speed card appear
                     vpn_page.set_viewport_size({'width':1360,'height':940})
                     vpn_page.locator('label.vpn-switch').click()
@@ -1355,7 +1401,7 @@ with sync_playwright() as pw:
                         for dark,mode in [(False,'light'),(True,'dark')]:
                             vpn_page.evaluate('(d)=>applyTheme(d)',dark)
                             vpn_page.evaluate('()=>scrollTo(0,0)');no_overflow(vpn_page)
-                            screenshot(vpn_page,f'matrix-vpn-connected-{dev}-{mode}')
+                            screenshot(vpn_page,f'vpn/{dev}-{mode}/connected')
                     # Run inline Connection Speed Check over enabled VPN
                     vpn_page.evaluate('()=>applyTheme(false)')
                     vpn_page.set_viewport_size({'width':1360,'height':940})
@@ -1366,7 +1412,7 @@ with sync_playwright() as pw:
                     for width,height,dev in [(1360,940,'desktop'),(390,844,'mobile')]:
                         vpn_page.set_viewport_size({'width':width,'height':height})
                         vpn_page.evaluate('()=>scrollTo(0,0)');no_overflow(vpn_page)
-                        screenshot(vpn_page,f'matrix-vpn-speed-{dev}')
+                        screenshot(vpn_page,f'vpn/{dev}/speed')
                     # Disable VPN via switch -> live panel and VPN speed card hide cleanly
                     vpn_page.set_viewport_size({'width':1360,'height':940})
                     vpn_page.locator('label.vpn-switch').click()

@@ -20,19 +20,34 @@ LEGACY_SCRIPT=Path('/opt/zedair/engine_update.py')
 UPDATE_RULE=Path('/etc/polkit-1/rules.d/49-zedair-updates.rules')
 
 
+_BIN_CACHE={}
+_BIN_LOCK=threading.Lock()
+
+def _tool_version(name,args):
+    path=shutil.which(name)
+    if not path:
+        return {'name':name,'version':'Not installed','path':None}
+    now_t=time.monotonic()
+    key=(name,path)
+    with _BIN_LOCK:
+        cached=_BIN_CACHE.get(key)
+        if cached and now_t-cached[0]<60.0:
+            return {'name':name,'version':cached[1],'path':path}
+    try:
+        result=subprocess.run([path,*args],capture_output=True,text=True,timeout=3)
+        version=((result.stdout or result.stderr).splitlines() or ['Unknown'])[0]
+    except (OSError,subprocess.TimeoutExpired):
+        version='Version check unavailable'
+    with _BIN_LOCK:
+        _BIN_CACHE[key]=(now_t,version)
+    return {'name':name,'version':version,'path':path}
+
 def inventory(desk,check=False):
     releases=check_releases(desk,force=check)
     packages=sorted([{'name':re.sub(r'[-_.]+','-',d.metadata.get('Name','unknown').lower()),'version':d.version} for d in importlib.metadata.distributions()],key=lambda d:d['name'].lower())
     for name in sorted(UPDATES):
         if not any(p['name'].lower()==name for p in packages):packages.append({'name':name,'version':'Not installed'})
-    binaries=[]
-    for name,args in [('ffmpeg',['-version']),('rclone',['version']),('deno',['--version']),('transmission-daemon',['--version'])]:
-        path=shutil.which(name)
-        try:
-            result=subprocess.run([path,*args],capture_output=True,text=True,timeout=3) if path else None
-            version=((result.stdout or result.stderr).splitlines() or ['Unknown'])[0] if result else 'Not installed'
-        except (OSError,subprocess.TimeoutExpired):version='Version check unavailable'
-        binaries.append({'name':name,'version':version,'path':path})
+    binaries=[_tool_version(name,args) for name,args in (('ffmpeg',['-version']),('rclone',['version']),('deno',['--version']),('transmission-daemon',['--version']))]
     for package in packages:
         current=releases.get('packages',{}).get(package['name'].lower(),{})
         package.update(current)

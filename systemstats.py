@@ -73,13 +73,20 @@ class SystemStats:
                 except (OSError,ValueError):continue
             drive_cards=[]
             for d in (drives or []):
-                stats=disk_stats(d.get('root')) if d.get('ready') else None
+                ready=bool(d.get('ready'))
+                if ready and d.get('total',0)>0:
+                    total_b=int(d.get('total',0))
+                    used_b=int(d.get('used',0))
+                    avail_b=int(d.get('free',0))
+                    stats={'total':total_b,'used':used_b,'available':avail_b,'percent':round(100*used_b/total_b,1) if total_b else 0}
+                else:
+                    stats=disk_stats(d.get('root')) if ready else None
                 drive_cards.append({
                     'id':d.get('id',''),
                     'label':d.get('label','Drive'),
                     'mount':d.get('mount',''),
                     'is_default':bool(d.get('is_default')),
-                    'ready':bool(d.get('ready')),
+                    'ready':ready,
                     'writable':bool(d.get('writable')),
                     'full':bool(d.get('full')),
                     'enabled':d.get('enabled',True),

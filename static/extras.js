@@ -183,14 +183,14 @@ $('#backupFormat').onchange = syncBackupFormUi;
 $('#backupRepeat').onchange = () => syncScheduleFields('backup');
 $('#rebootRepeat').onchange = () => syncScheduleFields('reboot');
 
-$('#backupPickBtn').onclick = () => action(async () => {
+$('#backupPickBtn').onclick = e => action(async () => {
   const res = await api('folders?path=');
   const picker = $('#backupPicker');
   const entries = res.entries || [];
-  picker.innerHTML = entries.length ? entries.map(e => `
-    <label class="check-label"><input type="checkbox" name="backup_selected" value="${E(e.name)}"><span>${E(e.directory ? '📁 ' : '')}${E(e.name)}</span></label>
+  picker.innerHTML = entries.length ? entries.map(ent => `
+    <label class="check-label"><input type="checkbox" name="backup_selected" value="${E(ent.name)}"><span>${E(ent.directory ? '📁 ' : '')}${E(ent.name)}</span></label>
   `).join('') : '<div class="muted">External Storage root is empty.</div>';
-});
+}, { trigger: e.currentTarget, busyText: 'Loading…' });
 
 function gatherBackupPayload() {
   const bf = $('#backupForm');
@@ -212,7 +212,7 @@ function gatherBackupPayload() {
   };
 }
 
-$('#backupNow').onclick = () => action(async () => {
+$('#backupNow').onclick = e => action(async () => {
   const payload = gatherBackupPayload();
   const r = await api('backups/start', payload);
   $('#backupForm [name=archive_password]').value = '';
@@ -220,20 +220,32 @@ $('#backupNow').onclick = () => action(async () => {
   toast('One-time backup queued.', 'success');
   await pollTasks();
   return r;
-});
+}, { trigger: e.currentTarget, busyText: 'Starting…' });
 
-$('#backupForm').onsubmit = ev => action(async () => {
+$('#backupForm').onsubmit = ev => {
   ev.preventDefault();
-  const payload = gatherBackupPayload();
-  await api('schedules', {
-    kind: 'backup',
-    enabled: !!$('#backupForm [name=enabled]').checked,
-    cron: cronValue('backup'),
-    ...payload,
-  });
-  $('#backupForm [name=archive_password]').value = '';
-  $('#backupForm [name=archive_password_confirm]').value = '';
-  toast('Backup schedule saved.', 'success');
+  return action(async () => {
+    const payload = gatherBackupPayload();
+    await api('schedules', {
+      kind: 'backup',
+      enabled: !!$('#backupForm [name=enabled]').checked,
+      cron: cronValue('backup'),
+      ...payload,
+    });
+    $('#backupForm [name=archive_password]').value = '';
+    $('#backupForm [name=archive_password_confirm]').value = '';
+    toast('Backup schedule saved.', 'success');
+  }, { trigger: ev.submitter || $('#saveBackupSchedule'), busyText: 'Saving…' });
+};
+
+$('#backupTasks')?.addEventListener('click', e => {
+  const stopBtn = e.target.closest('[data-stop-task]');
+  if (!stopBtn) return;
+  action(async () => {
+    await api('tasks/stop', { id: stopBtn.dataset.stopTask, kind: 'backup' });
+    toast('Backup stop requested.', 'info');
+    await pollTasks();
+  }, { trigger: stopBtn, busyText: 'Stopping…' });
 });
 
 /* Task Polling Across Backups, Storage, Thumbnails */
@@ -287,11 +299,11 @@ $('#thumbnailQueueLabel')?.addEventListener('click', () => {
   pollTasks();
 });
 
-$('#thumbnailScan')?.addEventListener('click', () => action(async () => {
+$('#thumbnailScan')?.addEventListener('click', e => action(async () => {
   await api('thumbnails/scan', {});
   toast('Thumbnail scan queued.', 'info');
   await pollTasks();
-}));
+}, { trigger: e.currentTarget, busyText: 'Scanning…' }));
 
 /* Remote Wizard & Manager */
 async function ensureProviders(filterTerm = '') {
@@ -319,14 +331,17 @@ async function startRemoteWizard(defaultProvider = '') {
   $('#remoteQuestionBox').innerHTML = '';
   $('#remoteSetupName').value = '';
   $('#remoteProviderSearch').value = '';
+  if (!providersCache.length) {
+    $('#remoteProvider').innerHTML = '<option value="">Loading providers…</option>';
+  }
+  openDialog('remoteConfigDialog');
   await ensureProviders('');
   if (defaultProvider && providersCache.some(p => p.name === defaultProvider)) $('#remoteProvider').value = defaultProvider;
-  openDialog('remoteConfigDialog');
 }
 
-$('#newRemote').onclick = () => action(() => startRemoteWizard(''));
-$('#newCryptRemote').onclick = () => action(() => startRemoteWizard('crypt'));
-$('#refreshRemotes').onclick = () => loadCloud();
+$('#newRemote').onclick = e => action(() => startRemoteWizard(''), e.currentTarget);
+$('#newCryptRemote').onclick = e => action(() => startRemoteWizard('crypt'), e.currentTarget);
+$('#refreshRemotes').onclick = e => withBusy({ trigger: e.currentTarget, busyText: 'Refreshing…' }, () => loadCloud());
 $('#importRemote').onclick = () => openDialog('remoteImportDialog');
 
 $('#remoteImportForm').onsubmit = ev => {
@@ -334,7 +349,7 @@ $('#remoteImportForm').onsubmit = ev => {
   const form = ev.currentTarget;
   return action(async () => {
     const file = $('#importFile').files?.[0];
-    if (!file) return;
+    if (!file) { toast('Select an rclone config file first.', 'warning'); return; }
     const content = await file.text();
     const password = $('#importPass').value;
     const r = await api('remotes/import', { content, password });
@@ -342,7 +357,7 @@ $('#remoteImportForm').onsubmit = ev => {
     closeDialog($('#remoteImportDialog'));
     toast(`Imported ${r.added?.length || 0} remote(s).`, 'success');
     await loadCloud();
-  });
+  }, { trigger: ev.submitter || form.querySelector('button[type="submit"]'), busyText: 'Importing…' });
 };
 
 function renderWizardStep(res) {
@@ -370,18 +385,20 @@ function renderWizardStep(res) {
   $$('[data-wiz-ex]', box).forEach(b => b.onclick = () => { $('#wizardAnswer').value = b.dataset.wizEx; });
 }
 
-$('#remoteConfigForm').onsubmit = ev => action(async () => {
+$('#remoteConfigForm').onsubmit = ev => {
   ev.preventDefault();
-  if (!$('#remoteSetupStart').hidden) {
-    wizardState.name = $('#remoteSetupName').value.trim();
-    const res = await api('remotes/configure', { action: 'start', name: wizardState.name, provider: $('#remoteProvider').value });
-    renderWizardStep(res);
-  } else {
-    const answer = $('#wizardAnswer')?.value || '';
-    const res = await api('remotes/configure', { action: 'answer', name: wizardState.name, answer });
-    renderWizardStep(res);
-  }
-});
+  return action(async () => {
+    if (!$('#remoteSetupStart').hidden) {
+      wizardState.name = $('#remoteSetupName').value.trim();
+      const res = await api('remotes/configure', { action: 'start', name: wizardState.name, provider: $('#remoteProvider').value });
+      renderWizardStep(res);
+    } else {
+      const answer = $('#wizardAnswer')?.value || '';
+      const res = await api('remotes/configure', { action: 'answer', name: wizardState.name, answer });
+      renderWizardStep(res);
+    }
+  }, { trigger: ev.submitter || ev.currentTarget.querySelector('button[type="submit"]'), busyText: 'Submitting…' });
+};
 
 $('#remoteList').addEventListener('click', e => {
   const resBtn = e.target.closest('[data-resume-remote]');
@@ -392,7 +409,7 @@ $('#remoteList').addEventListener('click', e => {
       $('#remoteWizardTitle').textContent = `Resume ${wizardState.name}`;
       renderWizardStep(r);
       openDialog('remoteConfigDialog');
-    });
+    }, resBtn);
     return;
   }
   const expBtn = e.target.closest('[data-explore-remote]');
@@ -410,7 +427,7 @@ $('#remoteList').addEventListener('click', e => {
       await api('remotes/delete', { remote: name, confirm: true });
       toast(`Removed remote "${name}".`, 'success');
       await loadCloud();
-    });
+    }, { trigger: delBtn, busyText: 'Removing…' });
   }
 });
 
@@ -445,22 +462,22 @@ $('#remoteFolders').addEventListener('click', e => {
   refreshRemotePicker();
 });
 
-$('#remoteUp').onclick = () => {
+$('#remoteUp').onclick = e => withBusy(e.currentTarget, () => {
   if (!remotePickerCtx || !remotePickerCtx.path) return;
   const parts = remotePickerCtx.path.split('/');
   parts.pop();
   remotePickerCtx.path = parts.join('/');
-  refreshRemotePicker();
-};
+  return refreshRemotePicker();
+});
 
-$('#remoteMkdir').onclick = () => action(async () => {
+$('#remoteMkdir').onclick = e => action(async () => {
   if (!remotePickerCtx) return;
   const name = await uiMessage('New remote folder name:', { title: 'Create Remote Folder', prompt: true, accept: 'Create' });
   if (!name || !name.trim()) return;
   const full = remotePickerCtx.path ? `${remotePickerCtx.path}/${name.trim()}` : name.trim();
   await api('remotes/mkdir', { remote: remotePickerCtx.remote, path: full });
   await refreshRemotePicker();
-});
+}, { trigger: e.currentTarget, busyText: 'Creating…' });
 
 $('#remoteChoose').onclick = () => {
   if (!remotePickerCtx) return;
@@ -479,21 +496,29 @@ $('#cloudCopyBrowse').onclick = () => openRemotePicker($('#cloudTargetRemote').v
 
 /* Cloud File Browser & Copy */
 let cloudFilesCache = [];
-async function loadCloudFiles() {
+let cloudAbortCtrl = null;
+async function loadCloudFiles(triggerEl = null) {
   const remote = $('#cloudBrowseRemote').value;
   if (!remote) { $('#cloudFiles').innerHTML = '<div class="sub-card muted">Add a remote first.</div>'; return; }
+  if (cloudAbortCtrl) { try { cloudAbortCtrl.abort(); } catch {} }
+  cloudAbortCtrl = new AbortController();
   $('#cloudPathBadge').textContent = `${remote}:/${cloudBrowsePath}`;
-  try {
-    const [r, st] = await Promise.all([
-      api(`remotes/files?remote=${encodeURIComponent(remote)}&path=${encodeURIComponent(cloudBrowsePath)}`),
-      api('remotes/serve').catch(() => streamingState),
-    ]);
-    streamingState = st || streamingState;
-    cloudFilesCache = r.entries || [];
-    renderCloudFiles();
-  } catch (err) {
-    $('#cloudFiles').innerHTML = `<div class="inline-alert error">${E(err.message)}</div>`;
-  }
+  $('#cloudFiles').classList.add('is-loading');
+  return withBusy(triggerEl, async () => {
+    try {
+      const [r, st] = await Promise.all([
+        api(`remotes/files?remote=${encodeURIComponent(remote)}&path=${encodeURIComponent(cloudBrowsePath)}`, null, { signal: cloudAbortCtrl.signal }),
+        api('remotes/serve', null, { signal: cloudAbortCtrl.signal }).catch(() => streamingState),
+      ]);
+      streamingState = st || streamingState;
+      cloudFilesCache = r.entries || [];
+      renderCloudFiles();
+    } catch (err) {
+      if (!err?.aborted) $('#cloudFiles').innerHTML = `<div class="inline-alert error">${E(err.message)}</div>`;
+    } finally {
+      $('#cloudFiles').classList.remove('is-loading');
+    }
+  });
 }
 
 function renderCloudFiles() {
@@ -530,16 +555,16 @@ function renderCloudFiles() {
   }).join('');
 }
 
-$('#cloudBrowseRemote').onchange = () => { cloudBrowsePath = ''; loadCloudFiles(); };
-$('#cloudRefresh').onclick = () => loadCloudFiles();
+$('#cloudBrowseRemote').onchange = e => { cloudBrowsePath = ''; loadCloudFiles(e.currentTarget); };
+$('#cloudRefresh').onclick = e => loadCloudFiles(e.currentTarget);
 $('#cloudSearch').addEventListener('input', renderCloudFiles);
-$('#cloudUp').onclick = () => {
+$('#cloudUp').onclick = e => {
   if (!cloudBrowsePath) return;
   const parts = cloudBrowsePath.split('/'); parts.pop();
   cloudBrowsePath = parts.join('/');
-  loadCloudFiles();
+  loadCloudFiles(e.currentTarget);
 };
-$('#cloudMkdir').onclick = () => action(async () => {
+$('#cloudMkdir').onclick = e => action(async () => {
   const remote = $('#cloudBrowseRemote').value;
   if (!remote) return;
   const name = await uiMessage('New folder name:', { title: 'Create Remote Folder', prompt: true, accept: 'Create' });
@@ -547,11 +572,11 @@ $('#cloudMkdir').onclick = () => action(async () => {
   const path = cloudBrowsePath ? `${cloudBrowsePath}/${name.trim()}` : name.trim();
   await api('remotes/mkdir', { remote, path });
   await loadCloudFiles();
-});
+}, { trigger: e.currentTarget, busyText: 'Creating…' });
 
 $('#cloudFiles').addEventListener('click', e => {
   const enter = e.target.closest('[data-cloud-enter]');
-  if (enter) { cloudBrowsePath = enter.dataset.cloudEnter; loadCloudFiles(); return; }
+  if (enter) { cloudBrowsePath = enter.dataset.cloudEnter; loadCloudFiles(enter); return; }
   const copy = e.target.closest('[data-cloud-copy]');
   if (copy) {
     const remote = $('#cloudBrowseRemote').value;
@@ -566,19 +591,21 @@ $('#cloudFiles').addEventListener('click', e => {
   }
 });
 
-$('#cloudCopyForm').onsubmit = ev => action(async () => {
+$('#cloudCopyForm').onsubmit = ev => {
   ev.preventDefault();
-  const f = ev.currentTarget;
-  await api('remotes/copy', {
-    remote: f.dataset.srcRemote,
-    path: f.dataset.srcPath,
-    directory: f.dataset.srcDir === '1',
-    target_remote: $('#cloudTargetRemote').value,
-    target_path: $('#cloudTargetPath').value.trim(),
-  });
-  closeDialog($('#cloudCopyDialog'));
-  toast('Server-side remote copy queued.', 'success');
-});
+  return action(async () => {
+    const f = ev.currentTarget;
+    await api('remotes/copy', {
+      remote: f.dataset.srcRemote,
+      path: f.dataset.srcPath,
+      directory: f.dataset.srcDir === '1',
+      target_remote: $('#cloudTargetRemote').value,
+      target_path: $('#cloudTargetPath').value.trim(),
+    });
+    closeDialog($('#cloudCopyDialog'));
+    toast('Server-side remote copy queued.', 'success');
+  }, { trigger: ev.submitter || ev.currentTarget.querySelector('button[type="submit"]'), busyText: 'Queuing…' });
+};
 
 /* Cloud Downloads */
 $('#remoteDlUrls').addEventListener('input', e => {
@@ -586,23 +613,33 @@ $('#remoteDlUrls').addEventListener('input', e => {
   $('#remoteLinkCount').textContent = `${links.length} link${links.length === 1 ? '' : 's'}`;
 });
 
-$('#remoteDownloadForm').onsubmit = ev => action(async () => {
+$('#remoteDownloadForm').onsubmit = ev => {
   ev.preventDefault();
-  const fd = new FormData(ev.currentTarget);
-  const urls = cleanLinks(fd.get('urls'));
-  if (!urls.length) { toast('Paste at least one valid URL.', 'warning'); return; }
-  const r = await api('jobs', {
-    urls,
-    remote: fd.get('remote'),
-    remote_path: String(fd.get('remote_path') || '').trim(),
-    quality: fd.get('quality'),
-    container: fd.get('container'),
-  });
-  $('#remoteDownloadResult').textContent = `${r.ids.length} cloud download(s) queued.`;
-  $('#remoteDlUrls').value = '';
-  $('#remoteLinkCount').textContent = '0 links';
-  await refresh();
-});
+  return action(async () => {
+    const fd = new FormData(ev.currentTarget);
+    const urls = cleanLinks(fd.get('urls'));
+    if (!urls.length) { toast('Paste at least one valid URL.', 'warning'); return; }
+    const r = await api('jobs', {
+      urls,
+      remote: fd.get('remote'),
+      remote_path: String(fd.get('remote_path') || '').trim(),
+      quality: fd.get('quality'),
+      container: fd.get('container'),
+    });
+    if (Array.isArray(r.jobs) && r.jobs.length) {
+      const existingIds = new Set((state.jobs || []).map(j => j.id));
+      for (const job of r.jobs) {
+        if (!existingIds.has(job.id)) state.jobs.push(job);
+      }
+      renderJobs(false);
+      renderOverview();
+    }
+    $('#remoteDownloadResult').textContent = `${r.ids.length} cloud download(s) queued.`;
+    $('#remoteDlUrls').value = '';
+    $('#remoteLinkCount').textContent = '0 links';
+    refreshLater(140);
+  }, { trigger: ev.submitter || ev.currentTarget.querySelector('button[type="submit"]'), busyText: 'Queuing…' });
+};
 
 /* Streaming Server */
 function syncStreamPortFields() {
@@ -667,7 +704,7 @@ async function loadStreaming() {
   }
 }
 
-$('#startRemoteServer').onclick = () => action(async () => {
+$('#startRemoteServer').onclick = e => action(async () => {
   const f = $('#streamForm');
   const payload = {
     action: 'start',
@@ -686,30 +723,35 @@ $('#startRemoteServer').onclick = () => action(async () => {
   f.elements.password.value = '';
   renderStreamingState(r);
   toast('Streaming server started.', 'success');
-});
+}, { trigger: e.currentTarget, busyText: 'Starting…' });
 
-$('#stopRemoteServer').onclick = () => action(async () => {
+$('#stopRemoteServer').onclick = e => action(async () => {
   const r = await api('remotes/serve', { action: 'stop' });
   renderStreamingState(r);
   toast('Streaming server stopped.', 'info');
-});
+}, { trigger: e.currentTarget, busyText: 'Stopping…' });
 
 /* Usage Analytics */
-async function loadUsage() {
+async function loadUsage(triggerEl = null, userTriggered = false) {
   const period = $('#usagePeriod').value;
   $('#usageRange').hidden = period !== 'custom';
   let q = `usage?period=${encodeURIComponent(period)}`;
   if (period === 'custom') {
     const s = $('#usageStart').value, e = $('#usageEnd').value;
-    if (!s || !e) return;
+    if (!s || !e) {
+      if (userTriggered) toast('Choose both start and end dates.', 'warning');
+      return;
+    }
     q += `&start=${encodeURIComponent(s)}&end=${encodeURIComponent(e)}`;
   }
-  try {
-    const u = await api(q);
-    renderUsage(u);
-  } catch (err) {
-    $('#usageReport').innerHTML = `<div class="inline-alert error">${E(err.message)}</div>`;
-  }
+  await withBusy(triggerEl, async () => {
+    try {
+      const u = await api(q);
+      renderUsage(u);
+    } catch (err) {
+      $('#usageReport').innerHTML = `<div class="inline-alert error">${E(err.message)}</div>`;
+    }
+  });
 }
 
 function renderUsage(u) {
@@ -728,10 +770,10 @@ function renderUsage(u) {
   }).join('');
 
   $('#usageReport').innerHTML = `
-    <div class="stats">
-      <div class="stat-card"><span>Downloaded</span><strong>${bytes(u.total || 0)}</strong></div>
-      <div class="stat-card"><span>Uploaded</span><strong>${bytes(u.uploaded || 0)}</strong></div>
-      <div class="stat-card"><span>Window (${E(u.timezone)})</span><strong style="font-size:15px">${E(u.since)} – ${E(u.until)}</strong></div>
+    <div class="usage-metrics">
+      <div class="usage-metric-cell"><span>Downloaded</span><strong>${bytes(u.total || 0)}</strong></div>
+      <div class="usage-metric-cell"><span>Uploaded</span><strong>${bytes(u.uploaded || 0)}</strong></div>
+      <div class="usage-metric-cell is-window"><span>Window (${E(u.timezone)})</span><strong>${E(u.since)} – ${E(u.until)}</strong></div>
     </div>
     <div class="usage-chart-wrap sub-card">
       <svg viewBox="0 0 ${w} ${h}" role="img" aria-label="Bandwidth usage bar chart">
@@ -751,8 +793,8 @@ function renderUsage(u) {
   `;
 }
 
-$('#usagePeriod').onchange = () => loadUsage();
-$('#usageApplyBtn').onclick = () => loadUsage();
+$('#usagePeriod').onchange = e => loadUsage(e.currentTarget, false);
+$('#usageApplyBtn').onclick = e => loadUsage({ trigger: e.currentTarget, busyText: 'Applying…' }, true);
 
 /* System Stats & Process Monitor */
 function usageRing(title, pct, level, subtitle, extra = '', centerLabel = null) {
@@ -851,21 +893,23 @@ function renderProcessTable() {
   `;
 }
 
-async function loadProcesses() {
-  try {
-    const r = await api('processes');
-    processesCache = r.processes || [];
-    renderProcessTable();
-  } catch (err) {
-    $('#processList').innerHTML = `<div class="inline-alert error">${E(err.message)}</div>`;
-  }
+async function loadProcesses(triggerEl = null) {
+  await withBusy(triggerEl, async () => {
+    try {
+      const r = await api('processes');
+      processesCache = r.processes || [];
+      renderProcessTable();
+    } catch (err) {
+      $('#processList').innerHTML = `<div class="inline-alert error">${E(err.message)}</div>`;
+    }
+  });
 }
 
 $('#showProcesses').onchange = e => {
   $('#processDrawer').hidden = !e.target.checked;
   if (e.target.checked) loadProcesses();
 };
-$('#refreshProcesses').onclick = () => loadProcesses();
+$('#refreshProcesses').onclick = e => loadProcesses({ trigger: e.currentTarget, busyText: 'Refreshing…' });
 $('#procSearch').addEventListener('input', renderProcessTable);
 $$('[data-proc-scope]').forEach(b => b.onclick = () => {
   procScope = b.dataset.procScope;
@@ -879,74 +923,81 @@ $('#processList').addEventListener('click', e => {
     await api('tasks/stop', { id: stopBtn.dataset.stopTask, kind: stopBtn.dataset.kind });
     toast('Stop requested.', 'info');
     loadProcesses();
-  });
+  }, { trigger: stopBtn, busyText: 'Stopping…' });
 });
 
-$('#rebootForm').onsubmit = ev => action(async () => {
+$('#rebootForm').onsubmit = ev => {
   ev.preventDefault();
-  await api('schedules', {
-    kind: 'reboot',
-    enabled: !!$('#rebootForm [name=enabled]').checked,
-    cron: cronValue('reboot'),
-  });
-  toast('Scheduled reboot policy saved.', 'success');
-});
+  return action(async () => {
+    await api('schedules', {
+      kind: 'reboot',
+      enabled: !!$('#rebootForm [name=enabled]').checked,
+      cron: cronValue('reboot'),
+    });
+    toast('Scheduled reboot policy saved.', 'success');
+  }, { trigger: ev.submitter || ev.currentTarget.querySelector('button[type="submit"]'), busyText: 'Saving…' });
+};
 
 /* Activity Log */
-async function loadActivity(reset = true) {
+async function loadActivity(reset = true, triggerEl = null) {
   if (reset) activityBefore = null;
   const q = $('#activityQuery').value.trim();
   const qs = `activity?category=${encodeURIComponent(activityCat)}&q=${encodeURIComponent(q)}` + (activityBefore ? `&before=${activityBefore}` : '');
-  try {
-    const r = await api(qs);
-    const entries = r.entries || [];
-    const list = $('#activityList');
-    if (reset) list.innerHTML = '';
-    if (!entries.length && reset) {
-      list.innerHTML = '<div class="sub-card muted">No matching activity entries.</div>';
-      $('#loadMoreActivity').hidden = true;
-      return;
+  await withBusy(triggerEl, async () => {
+    try {
+      const r = await api(qs);
+      const entries = r.entries || [];
+      const list = $('#activityList');
+      if (reset) list.innerHTML = '';
+      if (!entries.length && reset) {
+        list.innerHTML = '<div class="sub-card muted">No matching activity entries.</div>';
+        $('#loadMoreActivity').hidden = true;
+        return;
+      }
+      const html = entries.map(e => {
+        const [firstLine, ...rest] = String(e.detail || '').split('\n');
+        const title = firstLine ? `${e.event}: ${firstLine}` : e.event;
+        const body = [firstLine, ...rest].filter(Boolean).join('\n');
+        return `
+          <details class="activity-entry">
+            <summary>
+              <div class="activity-head">
+                <span class="badge">${E(e.category || 'system')}</span>
+                <span class="activity-title">${E(title)}</span>
+              </div>
+              <span class="activity-time">${E(appDate(e.time))}</span>
+            </summary>
+            ${e.job ? `<div><a class="diagnostic-log-link" href="/api/job/log?id=${encodeURIComponent(e.job)}" download="download-${E(e.job)}.log">Download diagnostic log</a></div>` : ''}
+            <pre class="copyable" data-copy-text="${E(body || 'No additional detail.')}" data-copy-label="Activity details copied." title="Tap to copy">${E(body || 'No additional detail.')}</pre>
+          </details>
+        `;
+      }).join('');
+      list.insertAdjacentHTML('beforeend', html);
+      if (entries.length) activityBefore = entries.at(-1).id;
+      $('#loadMoreActivity').hidden = entries.length < 30;
+    } catch (err) {
+      $('#activityList').innerHTML = `<div class="inline-alert error">${E(err.message)}</div>`;
     }
-    const html = entries.map(e => {
-      const [firstLine, ...rest] = String(e.detail || '').split('\n');
-      const title = firstLine ? `${e.event}: ${firstLine}` : e.event;
-      const body = [firstLine, ...rest].filter(Boolean).join('\n');
-      return `
-        <details class="activity-entry">
-          <summary>
-            <div class="activity-head">
-              <span class="badge">${E(e.category || 'system')}</span>
-              <span class="activity-title">${E(title)}</span>
-            </div>
-            <span class="activity-time">${E(appDate(e.time))}</span>
-          </summary>
-          ${e.job ? `<div><a class="diagnostic-log-link" href="/api/job/log?id=${encodeURIComponent(e.job)}" download="download-${E(e.job)}.log">Download diagnostic log</a></div>` : ''}
-          <pre class="copyable" data-copy-text="${E(body || 'No additional detail.')}" data-copy-label="Activity details copied." title="Tap to copy">${E(body || 'No additional detail.')}</pre>
-        </details>
-      `;
-    }).join('');
-    list.insertAdjacentHTML('beforeend', html);
-    if (entries.length) activityBefore = entries.at(-1).id;
-    $('#loadMoreActivity').hidden = entries.length < 30;
-  } catch (err) {
-    $('#activityList').innerHTML = `<div class="inline-alert error">${E(err.message)}</div>`;
-  }
+  });
 }
 
-$('#activitySearch').onsubmit = ev => { ev.preventDefault(); loadActivity(true); };
-$('#refreshActivity').onclick = () => loadActivity(true);
-$('#loadMoreActivity').onclick = () => loadActivity(false);
+$('#activitySearch').onsubmit = ev => {
+  ev.preventDefault();
+  loadActivity(true, ev.submitter || ev.currentTarget.querySelector('button[type="submit"]'));
+};
+$('#refreshActivity').onclick = e => loadActivity(true, { trigger: e.currentTarget, busyText: 'Refreshing…' });
+$('#loadMoreActivity').onclick = e => loadActivity(false, { trigger: e.currentTarget, busyText: 'Loading…' });
 $$('[data-activity-cat]').forEach(b => b.onclick = () => {
   activityCat = b.dataset.activityCat;
   $$('[data-activity-cat]').forEach(x => x.classList.toggle('selected', x === b));
-  loadActivity(true);
+  loadActivity(true, b);
 });
-$('#clearActivity').onclick = () => action(async () => {
+$('#clearActivity').onclick = e => action(async () => {
   if (!await uiMessage('Clear the entire activity journal?', { title: 'Clear Activity Log', accept: 'Clear Journal', danger: true })) return;
   await api('activity/clear', { confirm: true });
   toast('Activity journal cleared.', 'success');
   await loadActivity(true);
-});
+}, { trigger: e.currentTarget, busyText: 'Clearing…' });
 
 /* Engines & Plugin Manager */
 function updateEnginePluginBadges() {
@@ -1107,14 +1158,15 @@ function renderPluginsList() {
             : '<span class="domain-chip">All domains</span>'}
         </div>
       </div>
-      <div class="row-actions">
-        <button type="button" class="small-btn" data-plugin-enabled="${p.enabled ? 'false' : 'true'}" data-id="${E(p.id)}">${p.enabled ? 'Disable' : 'Enable'}</button>
-        <button type="button" class="small-btn" data-plugin-domains="${E(p.id)}" data-current="${E((p.domains || []).join(', '))}">Domains</button>
-        <button type="button" class="small-btn" data-plugin-inspect="${E(p.id)}">Inspect Code</button>
-        <button type="button" class="small-btn danger-outline" data-plugin-del="${E(p.id)}">Delete</button>
+      <div class="plugin-actions">
+        <button type="button" class="icon-btn ${p.enabled ? 'act-warn' : 'act-ok'}" data-plugin-enabled="${p.enabled ? 'false' : 'true'}" data-plugin-name="${E(p.name)}" data-id="${E(p.id)}" title="${p.enabled ? 'Disable' : 'Enable'}" aria-label="${p.enabled ? 'Disable' : 'Enable'}">${svgIcon(p.enabled ? 'pause' : 'play', 14)}</button>
+        <button type="button" class="icon-btn act-info" data-plugin-domains="${E(p.id)}" data-current="${E((p.domains || []).join(', '))}" title="Edit Domains" aria-label="Edit Domains">${svgIcon('globe', 14)}</button>
+        <button type="button" class="icon-btn act-neutral" data-plugin-inspect="${E(p.id)}" title="Inspect Code" aria-label="Inspect Code">${svgIcon('eye', 14)}</button>
+        <button type="button" class="icon-btn danger-outline" data-plugin-del="${E(p.id)}" title="Delete" aria-label="Delete">${svgIcon('trash', 14)}</button>
       </div>
     </div>
   `).join('') : `<div class="sub-card muted">${pluginsCache.length ? 'No plugins match the current search or filter.' : 'No custom yt-dlp extractor plugins uploaded yet. Add a .py extractor below.'}</div>`;
+  if (typeof syncBusyState === 'function') syncBusyState($('#pluginList'));
 }
 
 async function loadPluginsList() {
@@ -1138,19 +1190,29 @@ $$('[data-plugin-filter]').forEach(b => b.onclick = () => {
   renderPluginsList();
 });
 
-async function loadEnginesView(check = false) {
+async function loadEnginesView(check = false, triggerEl = null) {
   showEngineTab(engineTab);
   updateEnginePluginBadges();
-  try {
-    const inv = await api(check ? 'engines?check=1' : 'engines');
-    renderInventory(inv);
-  } catch (err) {
-    $('#packageInventory').innerHTML = `<div class="inline-alert error">${E(err.message)}</div>`;
-  }
+  await withBusy(triggerEl, async () => {
+    try {
+      let inv = await api(check ? 'engines?check=1' : 'engines');
+      renderInventory(inv);
+      let tries = 0;
+      while (check && inv?.checking && tries < 10) {
+        tries++;
+        await new Promise(r => setTimeout(r, 1200));
+        if (currentPage !== 'settings' || settingsTab !== 'engines') break;
+        inv = await api('engines');
+        renderInventory(inv);
+      }
+    } catch (err) {
+      $('#packageInventory').innerHTML = `<div class="inline-alert error">${E(err.message)}</div>`;
+    }
+  });
   loadPluginsList();
 }
 
-$('#loadPackages').onclick = () => loadEnginesView(true);
+$('#loadPackages').onclick = e => loadEnginesView(true, { trigger: e.currentTarget, busyText: 'Checking…' });
 
 $$('[data-plugin-input]').forEach(b => b.onclick = () => {
   pluginInputMode = b.dataset.pluginInput;
@@ -1159,7 +1221,7 @@ $$('[data-plugin-input]').forEach(b => b.onclick = () => {
   $('#pluginPasteWrap').hidden = pluginInputMode !== 'paste';
 });
 
-$('#uploadPlugin').onclick = () => action(async () => {
+$('#uploadPlugin').onclick = e => action(async () => {
   let name = '';
   let source = '';
   if (pluginInputMode === 'paste') {
@@ -1179,16 +1241,17 @@ $('#uploadPlugin').onclick = () => action(async () => {
   $('#pluginDomains').value = '';
   toast(`Plugin ${name} uploaded (disabled until enabled).`, 'success');
   await loadPluginsList();
-});
+  refreshLater(140);
+}, { trigger: e.currentTarget, busyText: 'Uploading…' });
 
-$('#pluginTestBtn').onclick = () => action(async () => {
+$('#pluginTestBtn').onclick = e => action(async () => {
   const url = $('#pluginTestUrl').value.trim();
   const r = await api('plugins', { action: 'match', url });
   const hits = r.matched || [];
   $('#pluginTestResult').innerHTML = hits.length
     ? hits.map(p => `<div class="sub-card"><strong>${E(p.name)}</strong> <span class="badge ${p.enabled ? 'ok' : 'warn'}">${p.enabled ? 'Will Run (Enabled)' : 'Matches Host (Disabled)'}</span> · ${E(p.all_hosts ? 'All domains' : (p.domains || []).join(', '))}</div>`).join('')
     : `<div class="sub-card muted">No plugin domain rule matches host "${E(r.host)}".</div>`;
-});
+}, { trigger: e.currentTarget, busyText: 'Testing…' });
 
 $('#pluginList').addEventListener('click', e => {
   const toggle = e.target.closest('[data-plugin-enabled]');
@@ -1199,7 +1262,7 @@ $('#pluginList').addEventListener('click', e => {
       await api('plugins', { action: 'update', id: toggle.dataset.id, enabled: next });
       toast(next ? 'Plugin enabled.' : 'Plugin disabled.', 'success');
       await loadPluginsList();
-    });
+    }, toggle);
     return;
   }
   const domBtn = e.target.closest('[data-plugin-domains]');
@@ -1212,7 +1275,7 @@ $('#pluginList').addEventListener('click', e => {
       await api('plugins', { action: 'update', id: domBtn.dataset.pluginDomains, domains: val });
       toast('Plugin domains updated.', 'success');
       await loadPluginsList();
-    });
+    }, domBtn);
     return;
   }
   const inspBtn = e.target.closest('[data-plugin-inspect]');
@@ -1223,7 +1286,7 @@ $('#pluginList').addEventListener('click', e => {
       $('#pluginCodeMeta').textContent = `${bytes(r.bytes)} · ${r.plugin.domains?.length ? r.plugin.domains.join(', ') : 'All domains'}`;
       $('#pluginCodeBody').textContent = r.source;
       openDialog('pluginCodeDialog');
-    });
+    }, inspBtn);
     return;
   }
   const delBtn = e.target.closest('[data-plugin-del]');
@@ -1231,10 +1294,11 @@ $('#pluginList').addEventListener('click', e => {
     action(async () => {
       if (!await uiMessage('Delete this extractor plugin permanently?', { title: 'Delete Plugin', accept: 'Delete', danger: true })) return;
       await api('plugins', { action: 'delete', id: delBtn.dataset.pluginDel, confirm: true });
+      pluginsCache = pluginsCache.filter(x => x.id !== delBtn.dataset.pluginDel);
+      renderPluginsList();
       toast('Plugin deleted.', 'success');
-      await loadPluginsList();
-      await refresh();
-    });
+      refreshLater(140);
+    }, delBtn);
   }
 });
 
@@ -1302,8 +1366,8 @@ $('#domainRuleForm')?.addEventListener('submit', ev => {
     renderDomainRules();
     if (typeof evaluateDownloadRouting === 'function') evaluateDownloadRouting();
     toast('Domain folder preset saved.', 'success');
-    await refresh();
-  });
+    refreshLater(140);
+  }, { trigger: ev.submitter || $('#ruleSaveBtn'), busyText: 'Saving…' });
 });
 
 $('#domainRulesList')?.addEventListener('click', e => {
@@ -1334,12 +1398,12 @@ $('#domainRulesList')?.addEventListener('click', e => {
       renderDomainRules();
       if (typeof evaluateDownloadRouting === 'function') evaluateDownloadRouting();
       toast('Domain preset deleted.', 'info');
-      await refresh();
-    });
+      refreshLater(140);
+    }, { trigger: delBtn, busyText: 'Deleting…' });
   }
 });
 
-$('#ruleTestBtn')?.addEventListener('click', () => action(async () => {
+$('#ruleTestBtn')?.addEventListener('click', e => action(async () => {
   const url = $('#ruleTestUrl').value.trim();
   if (!url) { toast('Enter a URL or hostname to test.', 'warning'); return; }
   const r = await api('folder-rules', { action: 'match', url });
@@ -1349,4 +1413,4 @@ $('#ruleTestBtn')?.addEventListener('click', () => action(async () => {
   } else {
     $('#ruleTestResult').innerHTML = `<span class="badge warn">No Preset</span> <span class="muted">Host "${E(r.matched_domain)}" has no preset — Add Downloads will prompt Step 2 to pick a folder.</span>`;
   }
-}));
+}, { trigger: e.currentTarget, busyText: 'Checking…' }));

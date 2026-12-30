@@ -224,8 +224,7 @@ def forget_dates(desk,paths):
         desk.db.executemany('DELETE FROM file_dates WHERE drive=? AND folder=? AND name=?',entries)
         desk.db.commit()
     import reels as reels_mod
-    for drive_id,rel in reel_targets:
-        reels_mod.remove_path(desk, rel, drive=drive_id)
+    reels_mod.remove_paths(desk, reel_targets)
 
 
 def delete_batch(desk,data,job=None):

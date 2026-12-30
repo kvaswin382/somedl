@@ -13,8 +13,12 @@ from test_desk import Fixture
 from server import Server, Handler
 import activities
 import app_time
+import fileops
 import maintenance
 import platforms
+import reels
+import schedules
+import vpn
 
 
 class PerformanceLockTests(Fixture):
@@ -225,3 +229,153 @@ class PerformanceLockTests(Fixture):
         self.assertNotIn('setInterval(refresh', app_js)
         self.assertIn('refreshPromise', app_js)
         self.assertIn('scheduleNextRefresh', app_js)
+        self.assertIn('withBusy', app_js)
+
+    def test_add_jobs_batch_500_and_batch_queue_single_activity(self):
+        indexes = {r[1] for r in self.desk.db.execute("PRAGMA index_list('jobs')").fetchall()}
+        self.assertIn('jobs_position', indexes)
+        self.assertIn('jobs_lane_status', indexes)
+
+        now_ts = time.time()
+        seed_rows = [
+            (f'{i:012x}', f'https://old.example.com/{i}', 'video', '', f'Old {i}', 'Example',
+             'best', 0, 0, 'auto', 'done', 1, 0.0, now_ts - i, now_ts - i, 100.0, 'Done', '', float(i))
+            for i in range(1500)
+        ]
+        with self.desk.lock:
+            self.desk.db.executemany(
+                '''INSERT INTO jobs(
+                    id,url,kind,folder,name,subdir,quality,playlist,subtitles,cookie_profile,
+                    status,attempts,next_try,created,updated,progress,detail,last_error,position
+                ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)''',
+                seed_rows,
+            )
+            self.desk.db.commit()
+
+        urls = [f'https://batch.example.com/v/{i}.mp4' for i in range(250)]
+        with patch('server.validate_url'):
+            res = self.desk.add_jobs({'urls': urls, 'folder': 'Batch'})
+        self.assertEqual(len(res['ids']), 250)
+        self.assertEqual(len(res['jobs']), 250)
+        self.assertTrue(all(j['status'] == 'queued' and j['folder'] == 'Batch' for j in res['jobs']))
+
+        before_act = self.desk.rows('SELECT count(*) c FROM activity')[0]['c']
+        p_res = self.desk.selected_queue_action({'action': 'pause', 'ids': res['ids']})
+        self.assertEqual(p_res['count'], 250)
+        after_act = self.desk.rows('SELECT count(*) c FROM activity')[0]['c']
+        # Batch operation records 1 summary entry instead of 250 per-row commits.
+        self.assertEqual(after_act - before_act, 1)
+
+        rem_res = self.desk.selected_queue_action({'action': 'remove', 'ids': res['ids'], 'confirm': True})
+        self.assertEqual(rem_res['count'], 250)
+        self.assertEqual(self.desk.rows("SELECT count(*) c FROM jobs WHERE folder='Batch'")[0]['c'], 0)
+
+    def test_schedules_save_releases_desk_lock_across_rclone_probe(self):
+        entered = threading.Event()
+        release = threading.Event()
+        orig_opts = schedules.backup_options
+
+        def blocking_opts(desk, data):
+            entered.set()
+            release.wait(timeout=4.0)
+            return {'remote': 'r1', 'path': '', 'scope': 'system', 'days': 7, 'selected': [], 'archive_format': 'tar', 'compression_level': 1, 'password': ''}
+
+        err_box = []
+        def runner():
+            try:
+                schedules.save(self.desk, {'kind': 'backup', 'enabled': True, 'cron': '0 3 * * *'})
+            except Exception as exc:
+                err_box.append(exc)
+
+        with patch('schedules.backup_options', side_effect=blocking_opts):
+            th = threading.Thread(target=runner, daemon=True)
+            th.start()
+            try:
+                self.assertTrue(entered.wait(timeout=2.0))
+                acq = self.desk.lock.acquire(blocking=False)
+                self.assertTrue(acq, 'desk.lock was held across schedules backup validation!')
+                if acq:
+                    self.desk.lock.release()
+            finally:
+                release.set()
+                th.join(timeout=3.0)
+        self.assertFalse(err_box, err_box)
+        self.assertTrue(callable(orig_opts))
+
+    def test_fileops_manage_batch_single_protection_and_folders_covers_batch(self):
+        src_dir = self.desk.root / 'Src'
+        dst_dir = self.desk.root / 'Dst'
+        src_dir.mkdir(parents=True, exist_ok=True)
+        dst_dir.mkdir(parents=True, exist_ok=True)
+        files = []
+        for i in range(5):
+            fp = src_dir / f'clip-{i}.mp4'
+            fp.write_bytes(b'data-' + str(i).encode())
+            st = fp.stat()
+            files.append({'path': f'Src/clip-{i}.mp4', 'stamp': f'{st.st_size}:{st.st_mtime_ns}'})
+
+        with patch('fileops.protection', wraps=fileops.protection) as prot_spy:
+            out = fileops.manage_batch(self.desk, {'action': 'copy', 'folder': 'Dst', 'files': files})
+            self.assertEqual(out['remaining'], 0)
+            self.assertEqual(prot_spy.call_count, 1)
+
+        with self.desk.lock:
+            self.desk.db.execute("INSERT OR REPLACE INTO covers(folder,name,drive) VALUES('Src','clip-0.mp4','primary')")
+            self.desk.db.commit()
+
+        srv = Server(('127.0.0.1', 0), Handler)
+        srv.desk = self.desk
+        th = threading.Thread(target=srv.serve_forever, daemon=True)
+        th.start()
+        try:
+            self.desk.write('INSERT INTO admin VALUES (1,?,?)', ('admin', 'unused'))
+            token, _ = self.desk.new_session()
+            with patch.object(self.desk, 'folder_cover', side_effect=AssertionError('should query covers in batch')):
+                conn = http.client.HTTPConnection('127.0.0.1', srv.server_port, timeout=5)
+                conn.request('GET', '/api/folders?path=', headers={'Cookie': f'zedair_session={token}'})
+                resp = conn.getresponse()
+                data = json.loads(resp.read().decode())
+                self.assertEqual(resp.status, 200)
+                src_entry = next(e for e in data['entries'] if e['name'] == 'Src')
+                self.assertTrue(src_entry['directory'])
+                conn.close()
+        finally:
+            srv.shutdown()
+            srv.server_close()
+            th.join()
+
+    def test_vpn_negative_geo_cache_reels_sql_tree_and_bin_cache(self):
+        vpn._GEO_CACHE.clear()
+        status_path = self.desk.state / 'vpn-status-test.json'
+        self.desk.config['vpn_status_file'] = str(status_path)
+        status_path.write_text(json.dumps({'state': 'connected', 'profile_id': 'p1', 'connected_at': 12345.0}))
+        try:
+            with patch('vpn._http_json', side_effect=TimeoutError('offline')) as geo_mock:
+                first = vpn.lookup_geo(self.desk)
+                second = vpn.lookup_geo(self.desk)
+                self.assertIn('error', first)
+                self.assertEqual(first, second)
+                self.assertEqual(geo_mock.call_count, 3)  # 3 providers once; second call hits negative cache!
+        finally:
+            vpn._GEO_CACHE.clear()
+
+        img = self.desk.root / 'Gallery/Sub/pic.png'
+        img.parent.mkdir(parents=True, exist_ok=True)
+        img.write_bytes(b'\x89PNG\r\n\x1a\n' + b'0' * 128)
+        reels.reindex(self.desk)
+        with patch('os.walk', side_effect=AssertionError('folder_tree should query sqlite without os.walk')):
+            tree = reels.folder_tree(self.desk)
+            self.assertIn('Gallery/Sub', [f['path'] for f in tree['folders']])
+
+        maintenance._BIN_CACHE.clear()
+        fake_res = type('R', (), {'returncode': 0, 'stdout': 'ffmpeg version 7.0\n', 'stderr': ''})()
+        try:
+            with patch('maintenance.shutil.which', return_value='/usr/bin/ffmpeg'), \
+                 patch('maintenance.subprocess.run', return_value=fake_res) as run_mock:
+                v1 = maintenance._tool_version('ffmpeg', ['-version'])
+                v2 = maintenance._tool_version('ffmpeg', ['-version'])
+                self.assertEqual(v1, 'ffmpeg version 7.0')
+                self.assertEqual(v1, v2)
+                self.assertEqual(run_mock.call_count, 1)
+        finally:
+            maintenance._BIN_CACHE.clear()

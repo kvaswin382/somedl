@@ -20,45 +20,66 @@ function renderQueuePolicies() {
   $('#threadsResume').hidden = queueLane !== 'threads' || !tp.review;
 }
 
-$('#pauseWaiting').onclick = () => action(async () => {
+$('#pauseWaiting').onclick = e => action(async () => {
   const r = await api('jobs/pause-waiting', { lane: queueLane });
+  for (const j of state.jobs || []) {
+    if ((j.queue_lane || 'base') === queueLane && (j.status === 'queued' || j.status === 'blocked') && !j.attempts) j.status = 'paused';
+  }
   toast(`${r.count} fresh downloads paused.`, 'info');
-  await refresh();
-});
+  renderJobs(false);
+  renderOverview();
+  refreshLater(140);
+}, e.currentTarget);
 
-$('#clearWaiting').onclick = () => action(async () => {
+$('#clearWaiting').onclick = e => action(async () => {
   if (!await uiMessage('Clear all waiting entries in this lane? Files stay untouched on External Storage.', { title: 'Clear waiting downloads', accept: 'Clear Waiting', danger: true })) return;
   const r = await api('jobs/clear-waiting', { lane: queueLane, confirm: true });
+  state.jobs = (state.jobs || []).filter(j => !((j.queue_lane || 'base') === queueLane && (j.status === 'queued' || j.status === 'blocked') && !j.attempts));
   toast(`${r.count} waiting item(s) cleared. Files kept.`, 'success');
-  await refresh();
-});
+  renderJobs(false);
+  renderOverview();
+  refreshLater(140);
+}, e.currentTarget);
 
-$('#pauseRetrying').onclick = () => tabAction('pause');
-$('#clearTab').onclick = () => tabAction('remove');
+$('#pauseRetrying').onclick = e => tabAction('pause', e.currentTarget);
+$('#clearTab').onclick = e => tabAction('remove', e.currentTarget);
 
-function tabAction(operation) {
+function tabAction(operation, triggerEl = null) {
   action(async () => {
     const tab = filter;
     if (operation === 'remove' && !await uiMessage(`Clear all entries in ${tab === 'done' ? 'Finished' : tab === 'error' ? 'Attention' : tab}, in this queue across all pages? Files stay untouched on External Storage.`, { title: 'Clear queue entries', accept: 'Clear All', danger: true })) return;
     const r = await api('jobs/tab-action', { tab, lane: queueLane, action: operation, confirm: operation === 'remove' });
+    if (operation === 'remove') {
+      state.jobs = (state.jobs || []).filter(j => !((j.queue_lane || 'base') === queueLane && matchesFilter(j, tab)));
+    } else if (operation === 'pause') {
+      for (const j of state.jobs || []) {
+        if ((j.queue_lane || 'base') === queueLane && matchesFilter(j, tab)) j.status = 'paused';
+      }
+    }
     toast(`${r.count} entries updated. Files kept.`, 'success');
-    await refresh();
-  });
+    renderJobs(false);
+    renderOverview();
+    refreshLater(140);
+  }, triggerEl);
 }
 
-$('#instagramResume').onclick = () => action(async () => {
+$('#instagramResume').onclick = e => action(async () => {
   if (!await uiMessage('Resume after verifying your Instagram account? Rate-limit delays remain.', { title: 'Resume Instagram', accept: 'Account verified' })) return;
   await api('instagram/resume', { confirm: true });
+  state.instagram_policy = { ...(state.instagram_policy || {}), review: false };
   toast('Instagram hold cleared.', 'success');
-  await refresh();
-});
+  renderQueuePolicies();
+  refreshLater(120);
+}, e.currentTarget);
 
-$('#threadsResume').onclick = () => action(async () => {
+$('#threadsResume').onclick = e => action(async () => {
   if (!await uiMessage('Resume after verifying your Threads account? Rate-limit delays remain.', { title: 'Resume Threads', accept: 'Account verified' })) return;
   await api('threads/resume', { confirm: true });
+  state.threads_policy = { ...(state.threads_policy || {}), review: false };
   toast('Threads hold cleared.', 'success');
-  await refresh();
-});
+  renderQueuePolicies();
+  refreshLater(120);
+}, e.currentTarget);
 
 function setDownloadStep(step) {
   if (step === 1 && !cleanLinks($('#downloadForm [name=urls]').value).length) {

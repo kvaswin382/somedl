@@ -7,6 +7,7 @@ import secrets
 import shutil
 import subprocess
 import threading
+import time
 from pathlib import Path
 from notifications import sanitized
 
@@ -73,6 +74,7 @@ def relative(value):
 class Remotes:
     def __init__(self,desk):
         self.desk=desk;self.config=desk.state/'rclone.conf';self.lock=threading.RLock();self.questions={};self.responses={}
+        self._names_cache=None;self._providers_cache=None
         self.session_path=desk.state/'rclone-setup.json'
         try:self.responses=json.loads(self.session_path.read_text());self.questions={k:v.get('State','') for k,v in self.responses.items()}
         except (OSError,ValueError,TypeError):pass
@@ -93,8 +95,20 @@ class Remotes:
         if len(p.stdout)>16*1024*1024:raise ValueError('Remote listing is too large; choose a smaller folder')
         return json.loads(p.stdout or '{}') if json_output else p.stdout
 
+    def _invalidate_names(self):
+        self._names_cache=None
+
     def names(self):
-        return [s[:-1] for s in self.run('listremotes',json_output=False).splitlines() if s.endswith(':') and remote_name(s[:-1])]
+        cached=getattr(self,'_names_cache',None)
+        if cached and time.monotonic()-cached[0]<8.0:
+            try:sig=self.config.stat().st_mtime_ns
+            except OSError:sig=0
+            if sig==cached[1]:return list(cached[2])
+        result=[s[:-1] for s in self.run('listremotes',json_output=False).splitlines() if s.endswith(':') and remote_name(s[:-1])]
+        try:sig=self.config.stat().st_mtime_ns
+        except OSError:sig=0
+        self._names_cache=(time.monotonic(),sig,list(result))
+        return result
 
     def import_config(self,data):
         with self.lock:
@@ -116,6 +130,7 @@ class Remotes:
                     stream=io.StringIO();parser.write(stream);content=stream.getvalue()
                 finally:temp.unlink(missing_ok=True)
             result=merge_config(self.config,content)
+            self._invalidate_names()
             from activities import record
             record(self.desk,'rclone config imported',', '.join(result['added']))
             return result
@@ -177,8 +192,13 @@ class Remotes:
         return {'ok':True}
 
     def providers(self):
+        cached=getattr(self,'_providers_cache',None)
+        if cached and time.monotonic()-cached[0]<60.0:
+            return [dict(p) for p in cached[1]]
         result=self.run('config','providers')
-        return [{'name':p['Name'],'description':p.get('Description',p['Name'])} for p in (result if isinstance(result,list) else result['providers'])]
+        parsed=[{'name':p['Name'],'description':p.get('Description',p['Name'])} for p in (result if isinstance(result,list) else result['providers'])]
+        self._providers_cache=(time.monotonic(),[dict(p) for p in parsed])
+        return parsed
 
     def configure(self,data):
         name=data.get('name','')
@@ -213,7 +233,7 @@ class Remotes:
             if option.get('Name')=='config_is_local':
                 response=self.run('config','update',name,'--continue','--non-interactive','--all','--state',response['State'],'--result','false')
                 self.questions[name]=response.get('State','');option=response.get('Option') or {}
-            self.responses[name]=response;self.save_sessions()
+            self.responses[name]=response;self.save_sessions();self._invalidate_names()
             return {'name':name,'done':not bool(response.get('State')),'option':option,'error':response.get('Error','')}
 
     def save_sessions(self):
@@ -234,7 +254,7 @@ class Remotes:
                 if other!=name and any(re.search(r'(?:^|[ =])'+re.escape(name)+':',str(entry.get(k,''))) for k in ('remote','remotes','upstreams')):
                     raise ValueError('Another remote depends on this one: '+other)
             self.run('config','delete',name,json_output=False)
-            self.questions.pop(name,None);self.responses.pop(name,None);self.save_sessions()
+            self.questions.pop(name,None);self.responses.pop(name,None);self.save_sessions();self._invalidate_names()
         return {'ok':True}
 
     def read_target(self,name,path=''):

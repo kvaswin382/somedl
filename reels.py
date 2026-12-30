@@ -217,6 +217,20 @@ def remove_path(desk, rel_path, drive='primary'):
         desk.db.commit()
 
 
+def remove_paths(desk, items):
+    clean_items = [
+        (d or 'primary', str(p or '').strip().replace('\\', '/'))
+        for d, p in (items or [])
+        if str(p or '').strip()
+    ]
+    if not clean_items:
+        return
+    with desk.lock:
+        ensure_schema(desk.db)
+        desk.db.executemany('DELETE FROM reels_media WHERE drive=? AND path=?', clean_items)
+        desk.db.commit()
+
+
 def remove_folder_prefix(desk, prefix, drive='primary'):
     clean = str(prefix or '').strip().strip('/')
     if not clean:
@@ -332,30 +346,22 @@ def _like_prefix(folder):
 
 
 def folder_tree(desk):
-    """Return every visible folder across ready drives and recursive media counts."""
+    """Return every indexed folder across ready drives and recursive media counts (SQLite-backed)."""
     summary = ensure_indexed(desk)
     roots = desk.ready_roots() if hasattr(desk, 'ready_roots') else [('primary', 'Primary Drive', desk.root)]
     if not summary.get('ready') or not roots:
         return {**summary, 'folders': []}
 
     all_dirs = {''}
-    for _, _, drive_root in roots:
-        for current, dirs, _names in os.walk(drive_root, followlinks=False):
-            cur_path = Path(current)
-            dirs[:] = sorted(
-                n for n in dirs
-                if not n.startswith('.') and not (cur_path / n).is_symlink() and not os.path.ismount(cur_path / n)
-            )
-            for n in dirs:
-                rel = (cur_path / n).relative_to(drive_root).as_posix()
-                all_dirs.add(rel)
-
     direct = {}
     rows = desk.rows('SELECT folder, kind, COUNT(*) AS c FROM reels_media GROUP BY folder, kind')
     for r in rows:
         f = r['folder']
-        if f not in all_dirs:
-            all_dirs.add(f)
+        if f:
+            acc = ''
+            for part in f.split('/'):
+                acc = f'{acc}/{part}' if acc else part
+                all_dirs.add(acc)
         slot = direct.setdefault(f, {'image': 0, 'video': 0})
         slot[r['kind']] = r['c']
 

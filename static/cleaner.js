@@ -4,6 +4,8 @@ let cleanerMode = 'duplicates';
 let cleanerView = localStorage.getItem('zdl_cleaner_view') || 'list';
 let cleanerScanIds = { duplicates: '', large: '' };
 let cleanerPollTimer = null;
+let cleanerSearchTimer = null;
+let cleanerAbortCtrl = null;
 let cleanerOffset = 0;
 let cleanerCurrentData = null;
 const cleanerSelected = new Set();
@@ -25,8 +27,14 @@ function syncCleanerModeUi() {
 
 function updateCleanerDeleteBtn() {
   const del = $('#cleanerDelete');
+  if (!del) return;
+  const label = cleanerSelected.size ? `Delete Selected (${cleanerSelected.size})` : 'Delete Selected';
+  if (del.dataset.busy === '1') {
+    del.dataset.origLabel = label;
+    return;
+  }
   del.disabled = cleanerSelected.size === 0;
-  del.textContent = cleanerSelected.size ? `Delete Selected (${cleanerSelected.size})` : 'Delete Selected';
+  del.textContent = label;
 }
 
 function cleanerDriveParam(item) {
@@ -127,7 +135,7 @@ function renderCleanerEntries(data) {
   updateCleanerDeleteBtn();
 }
 
-async function fetchCleanerResults() {
+async function fetchCleanerResults(triggerEl = null) {
   if (cleanerMode === 'cache') return;
   const id = cleanerScanIds[cleanerMode];
   if (!id) {
@@ -139,29 +147,38 @@ async function fetchCleanerResults() {
     updateCleanerDeleteBtn();
     return;
   }
-  try {
-    const threshold = $('#cleanerThreshold').value || '100';
-    const sort = $('#cleanerSort').value || 'size';
-    const q = $('#cleanerSearch').value || '';
-    const r = await api(`cleaner?id=${encodeURIComponent(id)}&threshold=${encodeURIComponent(threshold)}&offset=${cleanerOffset}&sort=${encodeURIComponent(sort)}&q=${encodeURIComponent(q)}`);
-    if (r.status === 'queued' || r.status === 'running') {
-      $('#cleanerStatus').textContent = r.detail || 'Scanning External Storage…';
-      clearTimeout(cleanerPollTimer);
-      cleanerPollTimer = setTimeout(fetchCleanerResults, 900);
-      return;
+  if (cleanerAbortCtrl) { try { cleanerAbortCtrl.abort(); } catch {} }
+  cleanerAbortCtrl = new AbortController();
+  const signal = cleanerAbortCtrl.signal;
+  await withBusy(triggerEl, async () => {
+    try {
+      const threshold = $('#cleanerThreshold').value || '100';
+      const sort = $('#cleanerSort').value || 'size';
+      const q = $('#cleanerSearch').value || '';
+      const r = await api(
+        `cleaner?id=${encodeURIComponent(id)}&threshold=${encodeURIComponent(threshold)}&offset=${cleanerOffset}&sort=${encodeURIComponent(sort)}&q=${encodeURIComponent(q)}`,
+        null,
+        { signal },
+      );
+      if (r.status === 'queued' || r.status === 'running') {
+        $('#cleanerStatus').textContent = r.detail || 'Scanning External Storage…';
+        clearTimeout(cleanerPollTimer);
+        cleanerPollTimer = setTimeout(() => fetchCleanerResults(), 900);
+        return;
+      }
+      if (r.status === 'error') {
+        $('#cleanerStatus').textContent = r.detail || 'Scan failed';
+        return;
+      }
+      renderCleanerEntries(r);
+      if (r.previews_pending) {
+        clearTimeout(cleanerPollTimer);
+        cleanerPollTimer = setTimeout(() => fetchCleanerResults(), 2000);
+      }
+    } catch (err) {
+      if (!err?.aborted) $('#cleanerStatus').textContent = err.message || 'Scan unavailable';
     }
-    if (r.status === 'error') {
-      $('#cleanerStatus').textContent = r.detail || 'Scan failed';
-      return;
-    }
-    renderCleanerEntries(r);
-    if (r.previews_pending) {
-      clearTimeout(cleanerPollTimer);
-      cleanerPollTimer = setTimeout(fetchCleanerResults, 2000);
-    }
-  } catch (err) {
-    $('#cleanerStatus').textContent = err.message || 'Scan unavailable';
-  }
+  });
 }
 
 function renderCleaner() {
@@ -170,15 +187,16 @@ function renderCleaner() {
   else fetchCleanerResults();
 }
 
-$('#cleanerScan').onclick = () => action(async () => {
-  if (cleanerMode === 'cache') return loadCacheInspector();
+$('#cleanerScan').onclick = e => action(async () => {
+  if (cleanerMode === 'cache') return loadCacheInspector(e.currentTarget);
   cleanerOffset = 0;
   cleanerSelected.clear();
+  updateCleanerDeleteBtn();
   const r = await api('cleaner/scan', { mode: cleanerMode });
   cleanerScanIds[cleanerMode] = r.id;
   $('#cleanerStatus').textContent = 'Scanning…';
   await fetchCleanerResults();
-});
+}, { trigger: e.currentTarget, busyText: 'Scanning…' });
 
 $$('[data-cleaner-mode]').forEach(b => b.onclick = () => {
   cleanerMode = b.dataset.cleanerMode;
@@ -194,11 +212,15 @@ $$('[data-cleaner-view]').forEach(b => b.onclick = () => {
   if (cleanerCurrentData && cleanerMode !== 'cache') renderCleanerEntries(cleanerCurrentData);
 });
 
-$('#cleanerThreshold').onchange = () => { cleanerOffset = 0; cleanerSelected.clear(); fetchCleanerResults(); };
-$('#cleanerSort').onchange = () => { cleanerOffset = 0; fetchCleanerResults(); };
-$('#cleanerSearch').addEventListener('input', () => { cleanerOffset = 0; fetchCleanerResults(); });
-$('#cleanerPrev').onclick = () => { if (cleanerOffset >= 60) { cleanerOffset -= 60; fetchCleanerResults(); } };
-$('#cleanerNext').onclick = () => { cleanerOffset += 60; fetchCleanerResults(); };
+$('#cleanerThreshold').onchange = e => { cleanerOffset = 0; cleanerSelected.clear(); fetchCleanerResults(e.currentTarget); };
+$('#cleanerSort').onchange = e => { cleanerOffset = 0; fetchCleanerResults(e.currentTarget); };
+$('#cleanerSearch').addEventListener('input', () => {
+  cleanerOffset = 0;
+  clearTimeout(cleanerSearchTimer);
+  cleanerSearchTimer = setTimeout(() => fetchCleanerResults(), 180);
+});
+$('#cleanerPrev').onclick = e => { if (cleanerOffset >= 60) { cleanerOffset -= 60; fetchCleanerResults(e.currentTarget); } };
+$('#cleanerNext').onclick = e => { cleanerOffset += 60; fetchCleanerResults(e.currentTarget); };
 
 $('#cleanerResults').addEventListener('change', e => {
   const box = e.target.closest('[data-cleaner-select]');
@@ -254,7 +276,7 @@ function autoSelectDuplicates(keepMode) {
 $('#cleanerKeepOldest').onclick = () => autoSelectDuplicates('oldest');
 $('#cleanerKeepNewest').onclick = () => autoSelectDuplicates('newest');
 
-$('#cleanerDelete').onclick = () => action(async () => {
+$('#cleanerDelete').onclick = e => action(async () => {
   const paths = [...cleanerSelected];
   if (!paths.length) return;
   hideToast();
@@ -263,28 +285,30 @@ $('#cleanerDelete').onclick = () => action(async () => {
   const res = await api('cleaner/delete', { scan: id, paths, confirm: true });
   toast(`Deletion queued (${paths.length} files).`, 'info');
   cleanerSelected.clear();
-  const checkDone = async () => {
+  updateCleanerDeleteBtn();
+  for (let i = 0; i < 120; i++) {
+    await new Promise(r => setTimeout(r, 250));
     const t = await api('tasks?id=' + encodeURIComponent(res.id));
     const job = (t.tasks || []).find(x => x.id === res.id);
-    if (!job || job.status === 'queued' || job.status === 'running') {
-      setTimeout(checkDone, 300);
-      return;
-    }
+    if (!job || job.status === 'queued' || job.status === 'running') continue;
     if (job.status === 'done') toast(`Deleted ${job.result?.removed ?? paths.length} file(s).`, 'success');
     else toast(job.detail || 'Delete failed', 'error');
-    fetchCleanerResults();
-  };
-  setTimeout(checkDone, 250);
-});
+    await fetchCleanerResults();
+    return;
+  }
+  await fetchCleanerResults();
+}, { trigger: e.currentTarget, busyText: 'Deleting…' });
 
 /* Cache & Incomplete Inspector */
-async function loadCacheInspector() {
-  try {
-    cacheData = await api('cache/inspect');
-    renderCacheInspector();
-  } catch (err) {
-    $('#cleanerCachePanel').innerHTML = `<div class="inline-alert error">${E(err.message)}</div>`;
-  }
+async function loadCacheInspector(triggerEl = null) {
+  await withBusy(triggerEl, async () => {
+    try {
+      cacheData = await api('cache/inspect');
+      renderCacheInspector();
+    } catch (err) {
+      $('#cleanerCachePanel').innerHTML = `<div class="inline-alert error">${E(err.message)}</div>`;
+    }
+  });
 }
 
 function renderCacheInspector() {
@@ -358,28 +382,28 @@ function renderCacheInspector() {
     </div>
   `;
 
-  $('#clearSafeCacheBtn')?.addEventListener('click', () => action(async () => {
+  $('#clearSafeCacheBtn')?.addEventListener('click', e => action(async () => {
     if (!await uiMessage('Clear safe diagnostic caches and favicons? Incomplete downloads remain intact.', { title: 'Clear Safe Cache', accept: 'Clear', danger: true })) return;
     const r = await api('cache/clear', {});
     toast(`Removed ${r.removed} item(s) (${bytes(r.bytes)} freed).`, 'success');
     await loadCacheInspector();
-  }));
+  }, { trigger: e.currentTarget, busyText: 'Clearing…' }));
 
-  $('#clearThumbsBtn')?.addEventListener('click', () => action(async () => {
+  $('#clearThumbsBtn')?.addEventListener('click', e => action(async () => {
     if (!await uiMessage('Delete cached video preview thumbnails? Videos themselves stay safe and thumbnails regenerate when opened.', { title: 'Clear Thumbnails', accept: 'Clear Thumbnails', danger: true })) return;
     const r = await api('cache/clear', { clear_thumbnails: true, confirm: true });
     toast(`Removed ${r.removed} item(s) (${bytes(r.bytes)} freed).`, 'success');
     await loadCacheInspector();
-  }));
+  }, { trigger: e.currentTarget, busyText: 'Clearing…' }));
 
-  $('#purgeAbandonedIncomplete')?.addEventListener('click', () => action(async () => {
+  $('#purgeAbandonedIncomplete')?.addEventListener('click', e => action(async () => {
     if (!await uiMessage('Permanently delete abandoned/cancelled incomplete download folders? Active or paused downloads stay safe.', { title: 'Purge Abandoned Folders', accept: 'Purge Abandoned', danger: true })) return;
     const r = await api('cache/clear', { remove_abandoned: true, confirm: true });
     toast(`Purged ${r.removed} folder/cache item(s) (${bytes(r.bytes)} freed).`, 'success');
     await loadCacheInspector();
-  }));
+  }, { trigger: e.currentTarget, busyText: 'Purging…' }));
 
-  $('#purgeCheckedIncomplete')?.addEventListener('click', () => action(async () => {
+  $('#purgeCheckedIncomplete')?.addEventListener('click', e => action(async () => {
     const stages = [...cacheSelectedStages];
     if (!stages.length) return;
     if (!await uiMessage(`Permanently delete ${stages.length} checked incomplete download folder(s)? Partial files inside them cannot be recovered.`, { title: 'Purge Incomplete Folders', accept: 'Purge Selected', danger: true })) return;
@@ -387,10 +411,10 @@ function renderCacheInspector() {
     cacheSelectedStages.clear();
     toast(`Purged ${r.removed} item(s) (${bytes(r.bytes)} freed).`, 'success');
     await loadCacheInspector();
-  }));
+  }, { trigger: e.currentTarget, busyText: 'Purging…' }));
 }
 
-$('#cleanerRefreshCache').onclick = () => loadCacheInspector();
+$('#cleanerRefreshCache').onclick = e => loadCacheInspector({ trigger: e.currentTarget, busyText: 'Refreshing…' });
 
 $('#cleanerCachePanel').addEventListener('change', e => {
   const box = e.target.closest('[data-cache-stage]');

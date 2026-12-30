@@ -94,7 +94,7 @@ def protection(desk):
     """One ownership snapshot per batch, with persisted torrent protection offline."""
     torrents=torrent_paths(desk)
     legacy=[]
-    for j in desk.rows("SELECT * FROM jobs WHERE status IN ('running','queued','retry','paused','blocked')"):
+    for j in desk.rows("SELECT id,folder,subdir,layout,drive,resolved_drive FROM jobs WHERE status IN ('running','queued','retry','paused','blocked')"):
         if j['layout']==1:
             r=desk.resolve_drive(j.get('resolved_drive') or j.get('drive') or '').root if hasattr(desk,'resolve_drive') else desk.root
             legacy.append(r/j['folder']/j['subdir'])
@@ -135,14 +135,14 @@ def target_name(value,source):
     return filename(stem)+source.suffix
 
 
-def manage(desk,data):
+def manage(desk,data,ownership=None):
     action=data.get('action')
     if action not in ('rename','copy','move'):raise ValueError('Choose rename, copy or move')
     with desk.file_lock:
         src_drive_req=data.get('drive') or ''
         source=desk.destination(data.get('path',''),reserve=False,drive=src_drive_req)
         src_drive,src_root=_drive_of(desk,source)
-        st=guard(desk,source,data.get('stamp'))
+        st=guard(desk,source,data.get('stamp'),ownership=ownership)
         dst_drive_req=src_drive if action=='rename' else (data.get('target_drive') or src_drive)
         folder=source.parent if action=='rename' else desk.destination(data.get('folder',''),reserve=False,drive=dst_drive_req)
         dst_drive,dst_root=_drive_of(desk,folder)
@@ -209,10 +209,11 @@ def manage_batch(desk,data):
         dst_drive,_=_drive_of(desk,folder)
         if not folder.is_dir():raise ValueError('Choose an existing destination')
         copy_total=0
+        ownership=protection(desk)
         for item in items:
             src_drive_req=item.get('drive') or data.get('drive') or ''
             source=desk.destination(item.get('path',''),reserve=False,drive=src_drive_req)
-            sz=guard(desk,source,item.get('stamp')).st_size
+            sz=guard(desk,source,item.get('stamp'),ownership=ownership).st_size
             src_drive,_=_drive_of(desk,source)
             if action=='copy' or src_drive!=dst_drive:copy_total+=sz
             if source.parent==folder:raise ValueError('Choose a different destination folder')
@@ -222,7 +223,7 @@ def manage_batch(desk,data):
         results=[]
         for item in items:
             src_drive_req=item.get('drive') or data.get('drive') or ''
-            try:results.append({'source':item['path'],**manage(desk,{**item,'action':action,'drive':src_drive_req,'target_drive':dst_drive,'folder':data.get('folder','')})})
+            try:results.append({'source':item['path'],**manage(desk,{**item,'action':action,'drive':src_drive_req,'target_drive':dst_drive,'folder':data.get('folder','')},ownership=ownership)})
             except Exception as exc:
                 return {'results':results,'error':str(exc),'failed':item['path'],'remaining':len(items)-len(results)}
         return {'results':results,'remaining':0}
@@ -262,7 +263,7 @@ def delete_folder(desk,data):
         drive_id,drive_root=_drive_of(desk,path)
         inventory=folder_inventory(desk,path,drive_root=drive_root)
         if data.get('stamp')!=inventory['stamp']:raise ValueError('Folder changed. Review its contents and confirm deletion again.')
-        for j in desk.rows("SELECT * FROM jobs WHERE status IN ('running','queued','retry','paused','blocked')"):
+        for j in desk.rows("SELECT id,folder,subdir,layout,drive,resolved_drive FROM jobs WHERE status IN ('running','queued','retry','paused','blocked')"):
             jdrive=j.get('resolved_drive') or j.get('drive') or 'primary'
             if jdrive==drive_id and (drive_root/j['folder']/j['subdir']).is_relative_to(path):raise ValueError('A queued download uses this folder. Remove or cancel it first.')
         running=set(desk.workers)|set(desk.processes)|({desk.current} if desk.current else set())

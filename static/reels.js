@@ -93,6 +93,8 @@ const reelsState = {
   hudHidden: false,
   showInfo: localStorage.getItem('zdl_reels_info') === '1',
   loadingFeed: false,
+  feedGen: 0,
+  feedAbortCtrl: null,
   seenPaths: new Set(),
   autoTimerId: null,
   autoStartedAt: 0,
@@ -137,15 +139,82 @@ function applyTheme(dark) {
   if (btn) btn.innerHTML = ico(reelsState.darkMode ? 'sun' : 'moon', 16);
 }
 
-async function api(path, body = null) {
+async function withBusy(triggerOrOpts, fn) {
+  let el = null;
+  let busyText = '';
+  if (triggerOrOpts && (triggerOrOpts instanceof Element || triggerOrOpts.nodeType === 1)) {
+    el = triggerOrOpts;
+  } else if (triggerOrOpts && typeof triggerOrOpts === 'object') {
+    el = triggerOrOpts.submitter || triggerOrOpts.trigger || null;
+    busyText = triggerOrOpts.busyText || '';
+  }
+  if (!el) return await fn();
+  if (el.dataset.busy === '1') return null;
+  const prevDisabled = !!el.disabled;
+  el.setAttribute('aria-busy', 'true');
+  el.dataset.busy = '1';
+  el.classList.add('is-busy');
+  if ('disabled' in el) el.disabled = true;
+  const canSwapLabel = busyText && !el.classList.contains('hud-icon-btn') && !el.classList.contains('rail-btn') && !el.classList.contains('icon-btn');
+  if (canSwapLabel) {
+    el.dataset.origLabel = el.textContent;
+    if (!el.style.minWidth && el.offsetWidth) el.style.minWidth = el.offsetWidth + 'px';
+    el.textContent = busyText;
+  }
+  try {
+    return await fn(el);
+  } finally {
+    el.removeAttribute('aria-busy');
+    delete el.dataset.busy;
+    el.classList.remove('is-busy');
+    if ('disabled' in el) el.disabled = prevDisabled;
+    if (el.dataset.origLabel !== undefined) {
+      el.textContent = el.dataset.origLabel;
+      delete el.dataset.origLabel;
+      el.style.minWidth = '';
+    }
+  }
+}
+
+async function api(path, body = null, opts = {}) {
   const headers = {};
-  const init = { method: body === null ? 'GET' : 'POST', headers };
+  const init = { method: body === null ? 'GET' : 'POST', headers, credentials: 'same-origin' };
   if (body !== null) {
     headers['Content-Type'] = 'application/json';
     if (reelsState.csrf) headers['X-Zedair-CSRF'] = reelsState.csrf;
     init.body = JSON.stringify(body);
   }
-  const res = await fetch(path.startsWith('/') ? path : `/api/${path}`, init);
+  const ctrl = new AbortController();
+  const routePath = path.replace(/^\/+/, '');
+  const timeoutMs = opts.timeout || (/reindex|files\/delete/.test(routePath) ? 60000 : 20000);
+  let timedOut = false;
+  let extAbort = null;
+  if (opts.signal) {
+    if (opts.signal.aborted) ctrl.abort();
+    else {
+      extAbort = () => ctrl.abort();
+      opts.signal.addEventListener('abort', extAbort, { once: true });
+    }
+  }
+  const timer = setTimeout(() => { timedOut = true; ctrl.abort(); }, timeoutMs);
+  init.signal = ctrl.signal;
+  let res;
+  try {
+    res = await fetch(path.startsWith('/') ? path : `/api/${routePath}`, init);
+  } catch (err) {
+    if (err.name === 'AbortError') {
+      if (opts.signal?.aborted && !timedOut) {
+        const cancelled = new Error('Request cancelled');
+        cancelled.aborted = true;
+        throw cancelled;
+      }
+      throw new Error(`Request timed out after ${Math.round(timeoutMs / 1000)} seconds`);
+    }
+    throw err;
+  } finally {
+    clearTimeout(timer);
+    if (opts.signal && extAbort) opts.signal.removeEventListener('abort', extAbort);
+  }
   const data = await res.json().catch(() => ({}));
   if (res.status === 401 && path !== 'auth' && path !== 'login' && path !== 'setup') {
     reelsState.authenticated = false;
@@ -191,24 +260,27 @@ $('#toggleAuthPass').onclick = () => {
   $('#toggleAuthPass').innerHTML = ico(hidden ? 'eyeOff' : 'eye', 16);
 };
 
-$('#authForm').onsubmit = async ev => {
+$('#authForm').onsubmit = ev => {
   ev.preventDefault();
-  $('#authError').hidden = true;
-  const fd = new FormData(ev.currentTarget);
-  try {
-    const endpoint = reelsState.setup ? 'setup' : 'login';
-    const payload = { username: String(fd.get('username') || '').trim(), password: String(fd.get('password') || '') };
-    if (reelsState.setup) payload.setup_key = String(fd.get('setup_key') || '').trim();
-    const res = await api(endpoint, payload);
-    reelsState.authenticated = true;
-    reelsState.setup = false;
-    reelsState.csrf = res.csrf || '';
-    renderAuthGate();
-    await loadReelsInitial();
-  } catch (err) {
-    $('#authError').textContent = err.message || 'Authentication failed';
-    $('#authError').hidden = false;
-  }
+  const form = ev.currentTarget;
+  return withBusy({ trigger: ev.submitter || $('#authSubmit'), busyText: reelsState.setup ? 'Creating…' : 'Signing in…' }, async () => {
+    $('#authError').hidden = true;
+    const fd = new FormData(form);
+    try {
+      const endpoint = reelsState.setup ? 'setup' : 'login';
+      const payload = { username: String(fd.get('username') || '').trim(), password: String(fd.get('password') || '') };
+      if (reelsState.setup) payload.setup_key = String(fd.get('setup_key') || '').trim();
+      const res = await api(endpoint, payload);
+      reelsState.authenticated = true;
+      reelsState.setup = false;
+      reelsState.csrf = res.csrf || '';
+      renderAuthGate();
+      await loadReelsInitial();
+    } catch (err) {
+      $('#authError').textContent = err.message || 'Authentication failed';
+      $('#authError').hidden = false;
+    }
+  });
 };
 
 function clearAllBlobCache() {
@@ -311,8 +383,14 @@ function syncHudButtons() {
   $('#nextSlideBtn').disabled = reelsState.history.length <= 1 && reelsState.totalMatching <= 1;
 }
 
-async function fetchMoreSlides(limit = 12) {
-  if (reelsState.loadingFeed) return [];
+async function fetchMoreSlides(limit = 12, opts = {}) {
+  if (reelsState.loadingFeed && !opts.abortPrevious) return [];
+  if (opts.abortPrevious && reelsState.feedAbortCtrl) {
+    try { reelsState.feedAbortCtrl.abort(); } catch {}
+  }
+  const gen = reelsState.feedGen;
+  const ctrl = new AbortController();
+  reelsState.feedAbortCtrl = ctrl;
   reelsState.loadingFeed = true;
   try {
     const body = {
@@ -321,7 +399,8 @@ async function fetchMoreSlides(limit = 12) {
       seen: [...reelsState.seenPaths].slice(-800),
     };
     if (reelsState.folderOverride) body.folder = reelsState.folderOverride;
-    const res = await api('reels/feed', body);
+    const res = await api('reels/feed', body, { signal: ctrl.signal });
+    if (gen !== reelsState.feedGen) return [];
     reelsState.totalMatching = Number(res.total) || 0;
     const added = [];
     for (const item of res.items || []) {
@@ -335,27 +414,37 @@ async function fetchMoreSlides(limit = 12) {
     if (res.cycled) reelsState.seenPaths.clear();
     return added;
   } catch (err) {
-    toast(err.message || 'Failed to load media feed', 'error');
+    if (!err?.aborted) toast(err.message || 'Failed to load media feed', 'error');
     return [];
   } finally {
-    reelsState.loadingFeed = false;
+    if (reelsState.feedAbortCtrl === ctrl) {
+      reelsState.loadingFeed = false;
+      reelsState.feedAbortCtrl = null;
+    }
   }
 }
 
-async function reloadFeed(resetScroll = true) {
-  clearAutoAdvance();
-  clearAllBlobCache();
-  reelsState.history = [];
-  reelsState.seenPaths.clear();
-  reelsState.activeIndex = 0;
-  $('#feedViewport').innerHTML = '';
-  const added = await fetchMoreSlides(12);
-  appendSlots(added);
-  updateEmptyState();
-  if (resetScroll) $('#feedViewport').scrollTop = 0;
-  if (reelsState.history.length) {
-    await activateSlide(0);
+async function reloadFeed(resetScroll = true, triggerEl = null) {
+  const gen = ++reelsState.feedGen;
+  if (reelsState.feedAbortCtrl) {
+    try { reelsState.feedAbortCtrl.abort(); } catch {}
   }
+  return withBusy(triggerEl, async () => {
+    clearAutoAdvance();
+    clearAllBlobCache();
+    reelsState.history = [];
+    reelsState.seenPaths.clear();
+    reelsState.activeIndex = 0;
+    $('#feedViewport').innerHTML = '';
+    const added = await fetchMoreSlides(12, { abortPrevious: true });
+    if (gen !== reelsState.feedGen) return;
+    appendSlots(added);
+    updateEmptyState();
+    if (resetScroll) $('#feedViewport').scrollTop = 0;
+    if (reelsState.history.length) {
+      await activateSlide(0);
+    }
+  });
 }
 
 function appendSlots(items) {
@@ -415,7 +504,7 @@ function mountSlotMedia(idx) {
     const vid = document.createElement('video');
     vid.className = 'reel-media';
     vid.src = item.url;
-    vid.preload = 'auto';
+    vid.preload = idx === reelsState.activeIndex ? 'auto' : 'metadata';
     vid.playsInline = true;
     vid.muted = reelsState.muted;
     vid.loop = reelsState.settings.video_end !== 'next';
@@ -427,6 +516,7 @@ function mountSlotMedia(idx) {
     };
     vid.addEventListener('loadeddata', clearSpinner);
     vid.addEventListener('canplay', clearSpinner);
+    vid.addEventListener('error', clearSpinner);
     vid.addEventListener('timeupdate', () => {
       if (idx === reelsState.activeIndex && !reelsState.scrubbing && vid.duration > 0) {
         $('#scrubber').value = String(Math.round((vid.currentTime / vid.duration) * 1000));
@@ -496,6 +586,11 @@ async function prefetchSlide(item) {
         await probe.decode().catch(() => {});
       }
       blobCache.set(cacheKey, { objectUrl, stamp: item.stamp, kind: 'image' });
+      const mountedSlot = $$(`.reel-slot`, $('#feedViewport')).find(s => s.dataset.path === item.path);
+      const mountedImg = mountedSlot?.querySelector('img.reel-media');
+      if (mountedImg && mountedImg.src !== objectUrl) {
+        mountedImg.src = objectUrl;
+      }
       while (blobCache.size > 8) {
         const oldestKey = blobCache.keys().next().value;
         const oldest = blobCache.get(oldestKey);
@@ -579,6 +674,7 @@ async function resumeActiveMedia() {
   const vid = slot.querySelector('video');
   $('#unmutePrompt').hidden = true;
   if (vid) {
+    if (vid.preload !== 'auto') vid.preload = 'auto';
     vid.muted = reelsState.muted;
     vid.loop = reelsState.settings.video_end !== 'next';
     if (!reelsState.paused) {
@@ -604,6 +700,7 @@ async function activateSlide(idx) {
   if (idx < 0 || idx >= reelsState.history.length) return;
   reelsState.activeIndex = idx;
   clearAutoAdvance();
+  lookaheadWarmup(idx);
   reconcileWindow(idx);
 
   const item = reelsState.history[idx];
@@ -626,8 +723,7 @@ async function activateSlide(idx) {
   });
 
   syncHudButtons();
-  await resumeActiveMedia();
-  lookaheadWarmup(idx);
+  resumeActiveMedia();
 
   // Replenish queue smoothly before reaching the end
   const prefetchMargin = reelsState.totalMatching <= 3 ? 0 : 4;
@@ -738,36 +834,48 @@ $('#infoBtn').onclick = () => {
 $('#copyPathBtn').onclick = async () => {
   const item = reelsState.history[reelsState.activeIndex];
   if (!item) return;
-  try {
-    if (navigator.clipboard && window.isSecureContext) {
+  let ok = false;
+  if (navigator.clipboard && window.isSecureContext) {
+    try {
       await navigator.clipboard.writeText(item.path);
-    }
-    toast(`Copied path: ${item.path}`, 'success');
-  } catch {
-    toast(item.path, 'info');
+      ok = true;
+    } catch {}
   }
+  if (!ok) {
+    const ta = document.createElement('textarea');
+    ta.value = item.path;
+    ta.setAttribute('readonly', '');
+    ta.style.cssText = 'position:fixed;top:-9999px;left:-9999px;opacity:0';
+    document.body.appendChild(ta);
+    ta.focus();
+    ta.select();
+    ta.setSelectionRange(0, item.path.length);
+    try { ok = document.execCommand('copy'); } catch {}
+    ta.remove();
+  }
+  toast(ok ? `Copied path: ${item.path}` : item.path, ok ? 'success' : 'info');
 };
 
 $('#hudToggleBtn').onclick = () => { reelsState.hudHidden = true; syncHudButtons(); };
 $('#hudRestoreBtn').onclick = () => { reelsState.hudHidden = false; syncHudButtons(); };
 $('#prevSlideBtn').onclick = () => goToSlide(reelsState.activeIndex - 1);
 $('#nextSlideBtn').onclick = () => goToSlide(reelsState.activeIndex + 1);
-$('#shuffleBtn').onclick = () => reloadFeed(true);
+$('#shuffleBtn').onclick = e => reloadFeed(true, e.currentTarget);
 $('#openSettingsBtn').onclick = () => setRoute('settings', true);
 $('#emptySettingsBtn').onclick = () => setRoute('settings', true);
-$('#emptyRescanBtn').onclick = () => rescanCatalog(true);
+$('#emptyRescanBtn').onclick = e => rescanCatalog(true, { trigger: e.currentTarget, busyText: 'Scanning…' });
 
-$('#folderChip').onclick = () => {
+$('#folderChip').onclick = e => {
   reelsState.folderOverride = '';
   window.history.replaceState({ route: 'player' }, '', '/reels');
-  reloadFeed(true);
+  reloadFeed(true, e.currentTarget);
 };
 
 $$('[data-quick-type]').forEach(btn => {
   btn.onclick = () => {
     reelsState.quickType = btn.dataset.quickType;
     syncHudButtons();
-    reloadFeed(true);
+    reloadFeed(true, btn);
   };
 });
 
@@ -794,7 +902,8 @@ function confirmDeleteModal(item) {
   });
 }
 
-$('#deleteBtn').onclick = async () => {
+$('#deleteBtn').onclick = async e => {
+  const delBtn = e.currentTarget;
   const item = reelsState.history[reelsState.activeIndex];
   if (!item) return;
   const wasPaused = reelsState.paused;
@@ -804,23 +913,25 @@ $('#deleteBtn').onclick = async () => {
     if (!wasPaused) resumeActiveMedia();
     return;
   }
-  try {
-    await api('files/delete', { confirm: true, files: [{ drive: item.drive || 'primary', path: item.path, stamp: item.stamp }] });
-    toast(`Deleted ${item.name}`, 'success');
-    const rmIdx = reelsState.activeIndex;
-    unmountSlotMedia(rmIdx);
-    reelsState.history.splice(rmIdx, 1);
-    const vp = $('#feedViewport');
-    if (vp.children[rmIdx]) vp.children[rmIdx].remove();
-    for (let i = 0; i < vp.children.length; i++) vp.children[i].dataset.idx = String(i);
-    reelsState.totalMatching = Math.max(0, reelsState.totalMatching - 1);
-    updateEmptyState();
-    if (reelsState.history.length > 0) {
-      await activateSlide(Math.min(rmIdx, reelsState.history.length - 1));
+  await withBusy(delBtn, async () => {
+    try {
+      await api('files/delete', { confirm: true, files: [{ drive: item.drive || 'primary', path: item.path, stamp: item.stamp }] });
+      toast(`Deleted ${item.name}`, 'success');
+      const rmIdx = reelsState.activeIndex;
+      unmountSlotMedia(rmIdx);
+      reelsState.history.splice(rmIdx, 1);
+      const vp = $('#feedViewport');
+      if (vp.children[rmIdx]) vp.children[rmIdx].remove();
+      for (let i = 0; i < vp.children.length; i++) vp.children[i].dataset.idx = String(i);
+      reelsState.totalMatching = Math.max(0, reelsState.totalMatching - 1);
+      updateEmptyState();
+      if (reelsState.history.length > 0) {
+        await activateSlide(Math.min(rmIdx, reelsState.history.length - 1));
+      }
+    } catch (err) {
+      toast(err.message || 'Could not delete file', 'error');
     }
-  } catch (err) {
-    toast(err.message || 'Could not delete file', 'error');
-  }
+  });
 };
 
 // Keyboard shortcuts
@@ -869,19 +980,17 @@ async function loadFolderTree() {
   }
 }
 
-async function rescanCatalog(reloadAfter = false) {
-  const btn = $('#rescanReelsBtn');
-  if (btn) btn.disabled = true;
-  try {
-    const res = await api('reels/reindex', {});
-    toast(`Indexed ${res.total || 0} media item(s) across External Storage.`, 'success');
-    if (reelsState.route === 'settings') await loadFolderTree();
-    if (reloadAfter) await reloadFeed(true);
-  } catch (err) {
-    toast(err.message || 'Rescan failed', 'error');
-  } finally {
-    if (btn) btn.disabled = false;
-  }
+async function rescanCatalog(reloadAfter = false, triggerEl = null) {
+  return withBusy(triggerEl || { trigger: $('#rescanReelsBtn'), busyText: 'Scanning…' }, async () => {
+    try {
+      const res = await api('reels/reindex', {});
+      toast(`Indexed ${res.total || 0} media item(s) across External Storage.`, 'success');
+      if (reelsState.route === 'settings') await loadFolderTree();
+      if (reloadAfter) await reloadFeed(true);
+    } catch (err) {
+      toast(err.message || 'Rescan failed', 'error');
+    }
+  });
 }
 
 function renderStatsStrip() {
@@ -975,19 +1084,26 @@ function syncDraftFromForm() {
   d.browser_safe = $('#cfgBrowserSafe').checked;
 }
 
-async function saveDraftSettings(openPlayer = false) {
+async function saveDraftSettings(openPlayer = false, triggerEl = null) {
   syncDraftFromForm();
-  try {
-    const res = await api('reels/settings', reelsState.draftSettings);
-    applySettingsToState(res.settings, true);
-    toast('Reels settings saved.', 'success');
-    if (openPlayer) {
-      setRoute('player', true);
-      await reloadFeed(true);
+  return withBusy(triggerEl, async () => {
+    try {
+      const res = await api('reels/settings', reelsState.draftSettings);
+      applySettingsToState(res.settings, true);
+      clearAutoAdvance();
+      clearAllBlobCache();
+      reelsState.history = [];
+      reelsState.seenPaths.clear();
+      reelsState.activeIndex = 0;
+      toast('Reels settings saved.', 'success');
+      if (openPlayer) {
+        setRoute('player', true);
+        await reloadFeed(true);
+      }
+    } catch (err) {
+      toast(err.message || 'Could not save Reels settings', 'error');
     }
-  } catch (err) {
-    toast(err.message || 'Could not save Reels settings', 'error');
-  }
+  });
 }
 
 // Settings event listeners
@@ -996,9 +1112,9 @@ $('#backToPlayerBtn').onclick = () => {
   if (!reelsState.history.length) reloadFeed(true);
 };
 $('#settingsThemeBtn').onclick = () => applyTheme(!reelsState.darkMode);
-$('#rescanReelsBtn').onclick = () => rescanCatalog(false);
-$('#saveReelsBtn').onclick = () => saveDraftSettings(false);
-$('#saveAndWatchBtn').onclick = () => saveDraftSettings(true);
+$('#rescanReelsBtn').onclick = e => rescanCatalog(false, { trigger: e.currentTarget, busyText: 'Scanning…' });
+$('#saveReelsBtn').onclick = e => saveDraftSettings(false, { trigger: e.currentTarget, busyText: 'Saving…' });
+$('#saveAndWatchBtn').onclick = e => saveDraftSettings(true, { trigger: e.currentTarget, busyText: 'Saving…' });
 
 $$('[data-scope-mode]').forEach(btn => {
   btn.onclick = () => {

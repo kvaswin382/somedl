@@ -3,22 +3,36 @@ import importlib.util
 import json
 import re
 import sys
+import threading
+import time
 from pathlib import Path
 from urllib.parse import urlsplit, parse_qs
 
 MODES = ('posts', 'reels', 'everything')
 BROWSERS = Path('/opt/zedair/browsers')
+_BROWSER_CACHE = {}
+_BROWSER_LOCK = threading.Lock()
 
 
 def browser_ready():
     spec=importlib.util.find_spec('playwright')
     if spec is None or not spec.origin or not BROWSERS.is_dir():return False
+    key=(str(BROWSERS),spec.origin)
+    now_t=time.monotonic()
+    with _BROWSER_LOCK:
+        cached=_BROWSER_CACHE.get(key)
+        if cached and now_t-cached[0]<10.0:
+            return cached[1]
+    ready=False
     try:
         manifest=json.loads((Path(spec.origin).parent/'driver/package/browsers.json').read_text())
         entry=next(b for b in manifest['browsers'] if b['name']=='chromium-headless-shell')
         root=BROWSERS/('chromium_headless_shell-'+entry['revision'])
-        return any(p.is_file() for p in root.glob('**/chrome-headless-shell')) or any(p.is_file() for p in root.glob('**/headless_shell'))
-    except (OSError,KeyError,ValueError,StopIteration):return False
+        ready=any(p.is_file() for p in root.glob('**/chrome-headless-shell')) or any(p.is_file() for p in root.glob('**/headless_shell'))
+    except (OSError,KeyError,ValueError,StopIteration):ready=False
+    with _BROWSER_LOCK:
+        _BROWSER_CACHE[key]=(now_t,ready)
+    return ready
 
 
 def profile_target(platform, value):
