@@ -424,7 +424,7 @@ class Desk:
     def next_position(self):
         return max(now(),self.db.execute("SELECT coalesce(max(position),0)+1 FROM jobs").fetchone()[0])
 
-    def add_jobs(self, data):
+    def add_jobs(self, data, include_jobs=False):
         from url_input import clean
         original=data.get('urls',[])
         if isinstance(original,list) and len(original)>500:raise APIError('Paste at most 500 URLs')
@@ -544,7 +544,9 @@ class Desk:
                 )
                 self.db.commit()
         dest_label = ('External Storage/' + (destinations[0] if len(destinations) == 1 else f'{len(destinations)} preset folders')) if not remote and destinations else ''
-        out = {'ids': result, 'jobs': created_jobs, 'skipped': max(len(urls), raw_count) - len(result)}
+        out = {'ids': result, 'skipped': max(len(urls), raw_count) - len(result)}
+        if include_jobs:
+            out['jobs'] = created_jobs
         if dest_label:
             out['destination'] = dest_label
         return out
@@ -2102,7 +2104,7 @@ class Handler(BaseHTTPRequestHandler):
         if path == '/api/profiles':
             self.reply(d.add_profile(data));return
         if path == '/api/jobs':
-            res=d.add_jobs(data)
+            res=d.add_jobs(data, include_jobs=True)
             target=(str(data.get('remote'))+':'+(str(data.get('remote_path') or '') or '/')) if data.get('remote') else (res.get('destination') or ('External Storage/'+(str(data.get('folder') or '').strip() or 'Auto')))
             self._audit_detail=f"Queued {len(res['ids'])} download(s) → {target}"
             self._audit_category='downloads'

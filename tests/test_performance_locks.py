@@ -254,7 +254,7 @@ class PerformanceLockTests(Fixture):
 
         urls = [f'https://batch.example.com/v/{i}.mp4' for i in range(250)]
         with patch('server.validate_url'):
-            res = self.desk.add_jobs({'urls': urls, 'folder': 'Batch'})
+            res = self.desk.add_jobs({'urls': urls, 'folder': 'Batch'}, include_jobs=True)
         self.assertEqual(len(res['ids']), 250)
         self.assertEqual(len(res['jobs']), 250)
         self.assertTrue(all(j['status'] == 'queued' and j['folder'] == 'Batch' for j in res['jobs']))
@@ -330,7 +330,7 @@ class PerformanceLockTests(Fixture):
         try:
             self.desk.write('INSERT INTO admin VALUES (1,?,?)', ('admin', 'unused'))
             token, _ = self.desk.new_session()
-            with patch.object(self.desk, 'folder_cover', side_effect=AssertionError('should query covers in batch')):
+            with patch.object(self.desk, 'rows', wraps=self.desk.rows) as rows_spy:
                 conn = http.client.HTTPConnection('127.0.0.1', srv.server_port, timeout=5)
                 conn.request('GET', '/api/folders?path=', headers={'Cookie': f'zedair_session={token}'})
                 resp = conn.getresponse()
@@ -338,6 +338,8 @@ class PerformanceLockTests(Fixture):
                 self.assertEqual(resp.status, 200)
                 src_entry = next(e for e in data['entries'] if e['name'] == 'Src')
                 self.assertTrue(src_entry['directory'])
+                covers_calls = [c for c in rows_spy.call_args_list if 'FROM covers' in str(c.args[0])]
+                self.assertEqual(len(covers_calls), 1)
                 conn.close()
         finally:
             srv.shutdown()
@@ -374,7 +376,7 @@ class PerformanceLockTests(Fixture):
                  patch('maintenance.subprocess.run', return_value=fake_res) as run_mock:
                 v1 = maintenance._tool_version('ffmpeg', ['-version'])
                 v2 = maintenance._tool_version('ffmpeg', ['-version'])
-                self.assertEqual(v1, 'ffmpeg version 7.0')
+                self.assertEqual(v1['version'], 'ffmpeg version 7.0')
                 self.assertEqual(v1, v2)
                 self.assertEqual(run_mock.call_count, 1)
         finally:
