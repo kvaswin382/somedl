@@ -208,7 +208,7 @@ with sync_playwright() as pw:
                 window.__origFetch = orig;
                 window.fetch = (url, init) => {
                     if (String(url).includes('/api/hold')) {
-                        return new Promise(r => setTimeout(() => r(orig(url, init)), 260));
+                        return new Promise(r => setTimeout(() => r(orig(url, init)), 400));
                     }
                     return orig(url, init);
                 };
@@ -217,7 +217,9 @@ with sync_playwright() as pw:
             hold_btn.click()
             expect(hold_btn).to_be_disabled()
             expect(hold_btn).to_have_attribute('aria-busy', 'true')
-            assert float(hold_btn.evaluate('(el) => getComputedStyle(el).opacity')) < 0.9
+            expect(hold_btn).to_have_css('cursor', 'progress')
+            assert hold_btn.evaluate('(el) => getComputedStyle(el, "::before").animationName') == 'zdl-spin'
+            page.wait_for_function("() => parseFloat(getComputedStyle(document.querySelector('#holdToggle')).opacity) < 0.85", timeout=2000)
             expect(hold_btn).to_be_enabled(timeout=5000)
             expect(hold_btn).not_to_have_attribute('aria-busy', 'true')
             page.evaluate('() => { if (window.__origFetch) { window.fetch = window.__origFetch; delete window.__origFetch; } }')
@@ -390,7 +392,7 @@ with sync_playwright() as pw:
             no_overflow(page);page.mouse.click(2,2);expect(page.locator('#downloadDialog')).not_to_be_visible()
             page.locator('[data-page=settings]').click();page.locator('[data-settings-tab=general]').click()
             page.evaluate('() => scrollTo(0,0)');no_overflow(page);centered_settings(page);original_theme(page,True)
-            range_rights=page.locator('#settingsForm .range-head .row-actions').evaluate_all('(els)=>els.map(e=>Math.round(e.getBoundingClientRect().right))')
+            range_rights=page.locator('#generalSettingGroups .range-head .row-actions').evaluate_all('(els)=>els.map(e=>Math.round(e.getBoundingClientRect().right))')
             assert len(range_rights)>=5 and max(range_rights)-min(range_rights)<=4, range_rights
             screenshot(page,'features/settings-mobile-dark')
             page.locator('[data-settings-tab=engines]').click()
