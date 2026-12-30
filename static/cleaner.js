@@ -137,6 +137,8 @@ function renderCleanerEntries(data) {
 
 async function fetchCleanerResults(triggerEl = null) {
   if (cleanerMode === 'cache') return;
+  clearTimeout(cleanerSearchTimer);
+  cleanerSearchTimer = null;
   const id = cleanerScanIds[cleanerMode];
   if (!id) {
     $('#cleanerStatus').textContent = cleanerMode === 'duplicates'

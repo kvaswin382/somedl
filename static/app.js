@@ -1132,14 +1132,18 @@ function renderJobs(fastOnly = false) {
 }
 
 $('#searchJobs').addEventListener('input', () => {
+  queuePage = 1;
+  selectedJobs.clear();
   clearTimeout(jobsSearchTimer);
-  jobsSearchTimer = setTimeout(() => { queuePage = 1; selectedJobs.clear(); renderJobs(); }, 120);
+  jobsSearchTimer = setTimeout(() => { jobsSearchTimer = null; renderJobs(); }, 120);
 });
-$('#queuePageSize').onchange = e => { queuePageSize = Number(e.target.value) || 20; queuePage = 1; renderJobs(); };
-$('#queuePrev').onclick = () => { if (queuePage > 1) { queuePage--; renderJobs(); } };
-$('#queueNext').onclick = () => { queuePage++; renderJobs(); };
+$('#queuePageSize').onchange = e => { clearTimeout(jobsSearchTimer); jobsSearchTimer = null; queuePageSize = Number(e.target.value) || 20; queuePage = 1; renderJobs(); };
+$('#queuePrev').onclick = () => { if (queuePage > 1) { clearTimeout(jobsSearchTimer); jobsSearchTimer = null; queuePage--; renderJobs(); } };
+$('#queueNext').onclick = () => { clearTimeout(jobsSearchTimer); jobsSearchTimer = null; queuePage++; renderJobs(); };
 
 $$('[data-queue-lane]').forEach(b => b.onclick = () => {
+  clearTimeout(jobsSearchTimer);
+  jobsSearchTimer = null;
   queueLane = b.dataset.queueLane;
   queuePage = 1;
   selectedJobs.clear();
@@ -1148,6 +1152,8 @@ $$('[data-queue-lane]').forEach(b => b.onclick = () => {
 });
 
 $$('[data-filter]').forEach(b => b.onclick = () => {
+  clearTimeout(jobsSearchTimer);
+  jobsSearchTimer = null;
   filter = b.dataset.filter;
   queuePage = 1;
   selectedJobs.clear();
@@ -1924,6 +1930,8 @@ function setExplorerBusy(triggerEl, loading) {
 
 async function loadFiles(clampRetry = true, triggerEl = null) {
   if (!state.authenticated) return;
+  clearTimeout(filesSearchTimer);
+  filesSearchTimer = null;
   if (filesAbortCtrl) {
     try { filesAbortCtrl.abort(); } catch {}
   }
