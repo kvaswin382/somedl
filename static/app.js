@@ -19,7 +19,7 @@ const state = {
   speedtest: { status: 'idle', history: [] },
   about: null,
   tools: {},
-  version: '3.4.0',
+  version: '3.4.1',
   uptime: 0,
   session_days: 35,
   threads_policy: {},
@@ -62,6 +62,8 @@ let darkMode = localStorage.getItem('zdl_theme') === 'dark';
 let settingsLoaded = false;
 let timezonesLoaded = false;
 let initialStateReady = false;
+let initialLoadFailed = false;
+let initRetryAttempt = 0;
 let retryInitTimer = null;
 let pollFails = 0;
 let toastTimer = null;
@@ -374,8 +376,8 @@ async function api(path, body = null, opts = {}) {
   }
   const ctrl = new AbortController();
   const routePath = path.replace(/^\/+/, '');
-  const slowRoute = /^(remotes|backup|cleaner|storage\/|system|files\/|folders|drives|vpn\/|torrent|cache\/|thumbnails\/|reels\/)/.test(routePath);
-  const timeoutMs = opts.timeout || (slowRoute ? 95000 : 15000);
+  const slowRoute = /^(remotes|backup|cleaner|storage\/|system|files\/|folders|drives|vpn\/|torrent|cache\/|thumbnails\/|reels\/|engines|plugins|usage|activity|speedtest)/.test(routePath);
+  const timeoutMs = opts.timeout || (slowRoute ? 95000 : routePath === 'state' ? 25000 : 15000);
   let timedOut = false;
   let extAbort = null;
   if (opts.signal) {
@@ -407,6 +409,10 @@ async function api(path, body = null, opts = {}) {
   if (resp.status === 401 && path !== 'auth' && path !== 'login' && path !== 'setup') {
     state.authenticated = false;
     initialStateReady = false;
+    initialLoadFailed = false;
+    initRetryAttempt = 0;
+    clearTimeout(retryInitTimer);
+    retryInitTimer = null;
     updateAuthScreen();
   }
   const text = await resp.text();
@@ -670,7 +676,8 @@ $$('[data-open]').forEach(btn => btn.onclick = () => openDialog(btn.dataset.open
 function updateAuthScreen() {
   const showAuth = !state.authenticated;
   $('#auth').hidden = !showAuth;
-  $('#shell').inert = showAuth || !initialStateReady;
+  $('#shell').inert = showAuth || (!initialStateReady && !initialLoadFailed);
+  if (showAuth && $('#connectionBanner')) $('#connectionBanner').hidden = true;
   if (showAuth) {
     $('#authHeading').textContent = state.setup ? 'Create Administrator Account' : 'Sign in to ZDL';
     $('#authIntro').textContent = state.setup ? 'Set up initial administrator access using your host setup key.' : 'Self-hosted downloader and media workspace';
@@ -704,6 +711,8 @@ $('#authForm').onsubmit = ev => {
       state.authenticated = true;
       state.setup = false;
       initialStateReady = false;
+      initialLoadFailed = false;
+      initRetryAttempt = 0;
       form.reset();
       updateAuthScreen();
       await refresh({ force: true });
@@ -719,6 +728,11 @@ async function logout(trigger = null) {
     await api('logout', {});
     state.authenticated = false;
     initialStateReady = false;
+    initialLoadFailed = false;
+    initRetryAttempt = 0;
+    clearTimeout(retryInitTimer);
+    retryInitTimer = null;
+    setConnectionStatus(true);
     updateAuthScreen();
   }, { trigger, busyText: 'Signing out…' });
 }
@@ -743,12 +757,31 @@ function toggleHoldQueue(trigger = null) {
 
 $('#holdToggle').onclick = e => toggleHoldQueue(e.currentTarget);
 
-function setConnectionStatus(ok) {
+function setConnectionStatus(ok, detail = '') {
   const badge = $('#connection');
-  if (!badge) return;
-  badge.classList.toggle('offline', !ok);
-  badge.textContent = ok ? 'Connected' : 'Reconnecting…';
+  if (badge) {
+    badge.classList.toggle('offline', !ok);
+    badge.textContent = ok ? 'Connected' : 'Reconnecting…';
+    badge.title = ok ? '' : (detail || 'Server did not respond');
+  }
+  const banner = $('#connectionBanner');
+  if (banner) {
+    banner.hidden = ok || !state.authenticated;
+    if (!ok && state.authenticated && $('#connectionBannerText')) {
+      $('#connectionBannerText').textContent = detail
+        ? `Server unavailable (${detail}). Controls remain usable while reconnecting…`
+        : 'Server unavailable. Controls remain usable while reconnecting…';
+    }
+  }
 }
+
+$('#retryConnectionBtn')?.addEventListener('click', ev => {
+  clearTimeout(retryInitTimer);
+  retryInitTimer = null;
+  initRetryAttempt = 0;
+  return withBusy({ trigger: ev.currentTarget, busyText: 'Retrying…' }, () => refresh({ force: true }));
+});
+$('#bannerLogoutBtn')?.addEventListener('click', ev => logout(ev.currentTarget));
 
 function driveParam(driveId = currentDrive) {
   return driveId && driveId !== 'primary' ? `&drive=${encodeURIComponent(driveId)}` : '';
@@ -835,7 +868,7 @@ function renderOverview() {
   $('#queueResourceBanner').hidden = !resNotice;
   $('#queueResourceBanner').textContent = resNotice;
 
-  $('#appVersion').textContent = 'v' + (state.version || '3.4.0');
+  $('#appVersion').textContent = 'v' + (state.version || '3.4.1');
   const sideVpn = $('#sideVpnBadge');
   if (sideVpn) {
     const v = state.vpn || {};
@@ -3049,12 +3082,12 @@ function renderStoragePanel() {
 
 function renderAbout() {
   const a = state.about || {};
-  const ver = state.version || a.version || '3.4.0';
+  const ver = state.version || a.version || '3.4.1';
   $('#appVersion').textContent = 'v' + ver;
   const engines = Object.entries(state.engine_versions || {}).map(([k, v]) => `${k} ${v}`).join(' · ');
   $('#aboutGrid').innerHTML = `
     <div class="about-kv"><span>Application</span><strong>ZDL (v${E(ver)})</strong></div>
-    <div class="about-kv"><span>Semantic Version</span><strong>Major ${a.semver?.major ?? 3} · Minor ${a.semver?.minor ?? 4} · Patch ${a.semver?.patch ?? 0}</strong></div>
+    <div class="about-kv"><span>Semantic Version</span><strong>Major ${a.semver?.major ?? 3} · Minor ${a.semver?.minor ?? 4} · Patch ${a.semver?.patch ?? 1}</strong></div>
     <div class="about-kv"><span>Service Uptime</span><strong>${eta(state.uptime)}</strong></div>
     <div class="about-kv"><span>Python Runtime</span><strong>${E(a.python || '—')}</strong></div>
     <div class="about-kv copyable" data-copy-text="${E(a.app_dir || '/opt/zedair')}" title="Tap to copy"><span>App Directory</span><strong>${E(a.app_dir || '/opt/zedair')}</strong></div>
@@ -3077,6 +3110,11 @@ $('#passwordForm').onsubmit = ev => {
     form.reset();
     state.authenticated = false;
     initialStateReady = false;
+    initialLoadFailed = false;
+    initRetryAttempt = 0;
+    clearTimeout(retryInitTimer);
+    retryInitTimer = null;
+    setConnectionStatus(true);
     updateAuthScreen();
     toast('Password changed. Sign in with your new password.', 'success');
   }, { trigger: ev.submitter || form.querySelector('button[type="submit"]'), busyText: 'Updating…' });
@@ -3133,14 +3171,17 @@ async function refresh(opts = {}) {
     try {
       const snap = await api('state');
       pollFails = 0;
+      initRetryAttempt = 0;
       lastRefreshOkAt = Date.now();
       clearTimeout(retryInitTimer);
       retryInitTimer = null;
       setConnectionStatus(true);
       Object.assign(state, snap);
       const firstReady = !initialStateReady;
-      if (firstReady) {
+      const clearedFailure = initialLoadFailed;
+      if (firstReady || clearedFailure) {
         initialStateReady = true;
+        initialLoadFailed = false;
         updateAuthScreen();
       }
       renderOverview();
@@ -3157,9 +3198,22 @@ async function refresh(opts = {}) {
       if (typeof pollTasks === 'function') pollTasks();
     } catch (err) {
       pollFails++;
-      if (pollFails >= 2) setConnectionStatus(false);
-      if (!initialStateReady && state.authenticated && !retryInitTimer) {
-        retryInitTimer = setTimeout(() => { retryInitTimer = null; refresh(); }, 250);
+      const detail = err?.message || 'Unable to reach server.';
+      if (!initialStateReady && state.authenticated) {
+        const firstFailure = !initialLoadFailed;
+        initialLoadFailed = true;
+        updateAuthScreen();
+        setConnectionStatus(false, detail);
+        renderOverview();
+        renderJobs(false);
+        if (firstFailure) toast(`Cannot load ZDL state: ${detail}. Controls remain available.`, 'error');
+        if (!retryInitTimer) {
+          initRetryAttempt = Math.min(5, initRetryAttempt + 1);
+          const delayMs = Math.min(12000, 1000 * Math.pow(2, initRetryAttempt - 1));
+          retryInitTimer = setTimeout(() => { retryInitTimer = null; refresh(); }, delayMs);
+        }
+      } else if (pollFails >= 2) {
+        setConnectionStatus(false, detail);
       }
     } finally {
       refreshPromise = null;

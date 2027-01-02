@@ -97,6 +97,13 @@
     </header>
 
     <div class="workspace">
+      <div id="connectionBanner" class="banner error conn-banner" hidden>
+        <span id="connectionBannerText">Cannot reach ZDL server. Retrying…</span>
+        <div class="row-actions">
+          <button id="retryConnectionBtn" type="button" class="small-btn primary">Retry Now</button>
+          <button id="bannerLogoutBtn" type="button" class="small-btn">Sign Out</button>
+        </div>
+      </div>
       <div id="storageBanner" class="banner error" hidden></div>
       <div id="holdBanner" class="banner warn" hidden>Queue hold active. Active jobs finish safely; queued downloads are paused.</div>
       <div id="queueResourceBanner" class="banner warn" hidden></div>
@@ -1472,7 +1479,7 @@
               <div>
                 <div class="row-actions">
                   <h2 style="margin:0">ZDL</h2>
-                  <span id="appVersion" class="badge accent">v3.4.0</span>
+                  <span id="appVersion" class="badge accent">v3.4.1</span>
                 </div>
                 <p class="muted card-desc">Self-hosted media downloader, torrent client bridge, and External Storage manager.</p>
               </div>

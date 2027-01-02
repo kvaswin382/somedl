@@ -1159,19 +1159,23 @@ $('#excludeFolderList').addEventListener('change', e => {
 async function boot() {
   applyTheme(reelsState.darkMode);
   hydrateStaticIcons();
-  try {
-    const a = await api('auth');
-    reelsState.setup = !!a.setup;
-    reelsState.authenticated = !!a.authenticated;
-    reelsState.csrf = a.csrf || '';
-    renderAuthGate();
-    if (reelsState.authenticated) {
-      await loadReelsInitial();
+  const tryAuth = async () => {
+    try {
+      const a = await api('auth');
+      reelsState.setup = !!a.setup;
+      reelsState.authenticated = !!a.authenticated;
+      reelsState.csrf = a.csrf || '';
+      renderAuthGate();
+      if (reelsState.authenticated) {
+        await loadReelsInitial();
+      }
+    } catch (err) {
+      toast(err.message || 'Connecting to server…', 'warning');
+      renderAuthGate();
+      setTimeout(tryAuth, 2000);
     }
-  } catch (err) {
-    toast(err.message || 'Connecting to server…', 'warning');
-    renderAuthGate();
-  }
+  };
+  await tryAuth();
 }
 
 boot();

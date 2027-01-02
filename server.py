@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """ZDL — Self-hosted media downloader & LAN storage server."""
 import argparse
+import gzip
 import importlib.metadata
 import base64
 import random
@@ -259,6 +260,7 @@ class Desk:
         self.db.execute('CREATE INDEX IF NOT EXISTS usage_hourly_hour ON usage_hourly(hour)')
         self.db.commit()
         snap_cols = ','.join(r[1] for r in self.db.execute('PRAGMA table_info(jobs)') if r[1] != 'last_error') or '*'
+        self._snapshot_job_cols = snap_cols
         self._snapshot_job_sql = (
             'SELECT ' + snap_cols +
             " FROM jobs WHERE remove_requested=0 ORDER BY CASE WHEN status='running' THEN 0 WHEN status IN ('queued','retry','blocked','paused') THEN 1 ELSE 2 END, CASE WHEN status IN ('queued','retry','blocked','paused') THEN position ELSE -created END LIMIT 10000"
@@ -1107,7 +1109,8 @@ class Desk:
                 active_rows=[]
             available={lane:cap-sum((j.get('queue_lane') or 'base')==lane for j in active_rows) for lane,cap in (('base',limit),('instagram',1),('threads',1))}
             self.queue_resource_notice=''
-            rows=self.rows("SELECT * FROM jobs WHERE status IN ('queued','retry','blocked') AND next_try<=? ORDER BY position",(now(),))
+            cols = getattr(self, '_snapshot_job_cols', '*')
+            rows=self.rows(f"SELECT {cols} FROM jobs WHERE status IN ('queued','retry','blocked') AND next_try<=? ORDER BY position",(now(),))
         if not rows:
             return
         general=[r for r in rows if (r.get('queue_lane') or 'base')=='base']
@@ -1326,8 +1329,10 @@ class Desk:
             torrents = list(self.torrents)
             torrent_error = self.torrent_error
             notice = self.queue_resource_notice
+        live_ids = set(self.live)
         for job in jobs:
-            job.update(self.live_progress(job['id']))
+            if job['id'] in live_ids:
+                job.update(self.live_progress(job['id']))
             job.pop('last_error', None)
         if 'storage' in self.__dict__:
             storage_info = self.storage()
@@ -1344,7 +1349,7 @@ class Desk:
                 'torrent_error': torrent_error, 'telegram_result':saved.get('telegram_last_result',{}), 'settings_schema':engine_settings.schema(), 'settings': {**settings_vals,'instagram_rapidapi_saved_keys':['••••'+k[-4:] if len(k)>4 else '••••' for k in rapid_keys],'instagram_rapidapi_keys':'','instagram_rapidapi_key_count':len(rapid_keys),'telegram_bot_token':'','telegram_token_set':bool(tg_token)}, 'speedtest': self.speedtest.snapshot(),
                 'cookies': {s: (self.state / ('cookies-' + s + '.txt')).exists() for s in COOKIE_SLOTS},
                 'platforms': platforms.preferences(saved.get('platforms', {})), 'cookie_status': {s: platforms.cookie_status(self.state,s) for s in COOKIE_SLOTS},
-                'engine_versions':self.engine_versions,'uptime': int(now()-self.started), 'version': '3.4.0', 'about': {'name': 'ZDL', 'version': '3.4.0', 'semver': {'major': 3, 'minor': 4, 'patch': 0}, 'python': f'{sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}', 'app_dir': str(HERE), 'state_dir': str(self.state), 'storage_root': str(self.root)}, 'tools': {'facebook_browser': profiles.browser_ready(), 'local_url': 'http://zed.local', 'local_enabled': Path('/etc/zedair/local-address-enabled').exists()}, 'session_days': DAYS}
+                'engine_versions':self.engine_versions,'uptime': int(now()-self.started), 'version': '3.4.1', 'about': {'name': 'ZDL', 'version': '3.4.1', 'semver': {'major': 3, 'minor': 4, 'patch': 1}, 'python': f'{sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}', 'app_dir': str(HERE), 'state_dir': str(self.state), 'storage_root': str(self.root)}, 'tools': {'facebook_browser': profiles.browser_ready(), 'local_url': 'http://zed.local', 'local_enabled': Path('/etc/zedair/local-address-enabled').exists()}, 'session_days': DAYS}
 
     def add_stories(self,data):
         from instagram_story import target
@@ -1451,7 +1456,7 @@ class Desk:
                 import storage_drives
                 settings=self.settings()
                 summary=storage_drives.all_status(self,reserve=False)
-                storage=self.storage(reserve=False)
+                storage=self.storage(reserve=False) if 'storage' in self.__dict__ else storage_drives.aggregate_storage_summary(self,reserve=False,_all_status=summary)
                 snapshot=self.systemstats.snapshot(self.root if storage['ready'] else None, drives=summary['drives'])
                 for message in monitor.sample(snapshot,settings,time.monotonic()):
                     try:self.critical_notices.put_nowait((message,None))
@@ -1511,6 +1516,15 @@ class Desk:
                 self.failures.clear()
 
 
+def _accepts_gzip(header):
+    """Return True when the HTTP Accept-Encoding header permits gzip responses."""
+    for item in (header or '').lower().split(','):
+        name, _, params = item.partition(';')
+        if name.strip() == 'gzip' and not re.search(r'\bq\s*=\s*0(?:\.0+)?\b', params):
+            return True
+    return False
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = 'ZDL'
     protocol_version = 'HTTP/1.1'
@@ -1561,9 +1575,15 @@ class Handler(BaseHTTPRequestHandler):
             detail=(f'Failed ({status}): {err}' if status>=400 and err else f'Failed ({status})' if status>=400 else summary)
             activities.record(self.desk,'web '+req_path,detail,category='errors' if status>=400 else getattr(self,'_audit_category',None))
         raw = json.dumps(data, ensure_ascii=False).encode()
+        use_gzip = len(raw) >= 1024 and _accepts_gzip(self.headers.get('Accept-Encoding'))
+        if use_gzip:
+            raw = gzip.compress(raw, compresslevel=4)
         self.send_response(status)
         self.headers_common()
         self.send_header('Content-Type', 'application/json; charset=utf-8')
+        if use_gzip:
+            self.send_header('Content-Encoding', 'gzip')
+            self.send_header('Vary', 'Accept-Encoding')
         self.send_header('Content-Length', str(len(raw)))
         if cookie is not None:
             flag = '; Secure' if self.desk.config.get('tls_cert') else ''

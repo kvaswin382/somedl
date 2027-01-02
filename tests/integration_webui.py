@@ -262,6 +262,24 @@ with sync_playwright() as pw:
             assert pending, 'Initial status request was not intercepted'
             pending[-1].fulfill(json=desk.snapshot());page.unroute('**/api/state')
             expect(page.locator('#shell')).to_be_visible()
+            # Failed initial /api/state must unlock navigation instead of trapping #shell inert.
+            fail_initial_state = True
+            def route_failed_state(route):
+                if fail_initial_state:
+                    route.fulfill(status=503, body='Busy')
+                else:
+                    route.continue_()
+            page.route('**/api/state', route_failed_state)
+            page.reload()
+            expect(page.locator('#connectionBanner')).to_be_visible(timeout=12000)
+            assert not page.locator('#shell').evaluate('(el)=>el.inert')
+            page.locator('[data-page=settings]').click()
+            expect(page.locator('#settingsPage')).to_be_visible()
+            fail_initial_state = False
+            page.unroute('**/api/state', route_failed_state)
+            page.locator('#retryConnectionBtn').click()
+            expect(page.locator('#connectionBanner')).to_be_hidden(timeout=12000)
+            expect(page.locator('#connection')).to_have_text('Connected')
             page.locator('[data-page=settings]').click()
             expect(page.locator('#settingsForm [name=simultaneous_downloads]')).to_have_value('3')
             expect(page.locator('#settingsForm [name=torrent_peers_global]')).to_have_value('1000')
@@ -1256,7 +1274,7 @@ with sync_playwright() as pw:
                 md_page.locator('#authForm [name=password]').fill('fixture-password-long')
                 md_page.locator('#authSubmit').click()
                 expect(md_page.locator('#shell')).to_be_visible(timeout=12000)
-                expect(md_page.locator('#appVersion')).to_have_text('v3.4.0')
+                expect(md_page.locator('#appVersion')).to_have_text('v3.4.1')
                 # Download & Torrent modals show drive selector when 2+ drives configured
                 for width,height,dev in [(1360,940,'desktop'),(390,844,'mobile')]:
                     md_page.set_viewport_size({'width':width,'height':height})
@@ -1362,7 +1380,7 @@ with sync_playwright() as pw:
                     vpn_page.locator('#authForm [name=password]').fill('fixture-password-long')
                     vpn_page.locator('#authSubmit').click()
                     expect(vpn_page.locator('#shell')).to_be_visible(timeout=12000)
-                    expect(vpn_page.locator('#appVersion')).to_have_text('v3.4.0')
+                    expect(vpn_page.locator('#appVersion')).to_have_text('v3.4.1')
                     vpn_page.locator('[data-page=settings]').click()
                     vpn_page.locator('[data-settings-tab=vpn]').click()
                     expect(vpn_page.locator('#vpnStateBadge')).to_have_text('Disconnected')

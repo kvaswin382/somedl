@@ -1,3 +1,4 @@
+import gzip
 import http.client
 import io
 import json
@@ -381,3 +382,71 @@ class PerformanceLockTests(Fixture):
                 self.assertEqual(run_mock.call_count, 1)
         finally:
             maintenance._BIN_CACHE.clear()
+
+    def test_handler_gzip_compression_and_cache_lock_isolation(self):
+        with patch('server.validate_url'):
+            for i in range(15):
+                self.create_job(f'https://gzip.example.com/item/{i}')
+
+        srv = Server(('127.0.0.1', 0), Handler)
+        srv.desk = self.desk
+        th = threading.Thread(target=srv.serve_forever, daemon=True)
+        th.start()
+        try:
+            self.desk.write('INSERT INTO admin VALUES (1,?,?)', ('admin', 'unused'))
+            token, _ = self.desk.new_session()
+
+            conn = http.client.HTTPConnection('127.0.0.1', srv.server_port, timeout=5)
+            conn.request('GET', '/api/state', headers={'Cookie': f'zedair_session={token}', 'Accept-Encoding': 'gzip, deflate'})
+            resp = conn.getresponse()
+            body = resp.read()
+            self.assertEqual(resp.status, 200)
+            self.assertEqual(resp.getheader('Content-Encoding'), 'gzip')
+            decoded = json.loads(gzip.decompress(body).decode())
+            self.assertEqual(len(decoded['jobs']), 15)
+            conn.close()
+
+            conn2 = http.client.HTTPConnection('127.0.0.1', srv.server_port, timeout=5)
+            conn2.request('GET', '/api/state', headers={'Cookie': f'zedair_session={token}', 'Accept-Encoding': 'identity'})
+            resp2 = conn2.getresponse()
+            body2 = resp2.read()
+            self.assertEqual(resp2.status, 200)
+            self.assertIsNone(resp2.getheader('Content-Encoding'))
+            decoded2 = json.loads(body2.decode())
+            self.assertEqual(len(decoded2['jobs']), 15)
+            conn2.close()
+        finally:
+            srv.shutdown()
+            srv.server_close()
+            th.join()
+
+        # inspect_cache / clear_cache must not hold desk.lock during stage directory scans.
+        stage = self.desk.root / '.incomplete' / 'abcdef123456'
+        stage.mkdir(parents=True, exist_ok=True)
+        sample = stage / 'part.bin'
+        sample.write_bytes(b'abc123')
+        entered = threading.Event()
+        release = threading.Event()
+        orig_stat = Path.stat
+
+        def slow_stat(path_obj, *args, **kwargs):
+            if path_obj.name == 'part.bin' and not entered.is_set():
+                entered.set()
+                release.wait(timeout=4.0)
+            return orig_stat(path_obj, *args, **kwargs)
+
+        with patch.object(Path, 'stat', slow_stat):
+            t = threading.Thread(target=lambda: maintenance.inspect_cache(self.desk), daemon=True)
+            t.start()
+            try:
+                self.assertTrue(entered.wait(timeout=2.0))
+                acq = self.desk.lock.acquire(blocking=False)
+                self.assertTrue(acq, 'desk.lock was held across inspect_cache stat scan!')
+                if acq:
+                    self.desk.lock.release()
+            finally:
+                release.set()
+                t.join(timeout=3.0)
+
+        self.assertIn('id,', self.desk._snapshot_job_cols)
+        self.assertNotIn('last_error', self.desk._snapshot_job_cols)

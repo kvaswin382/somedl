@@ -95,13 +95,20 @@ def _tz(desk):
     return desk.get_setting('timezone','Asia/Kolkata') if hasattr(desk,'get_setting') else 'UTC'
 
 
+def _active_job_ids(desk):
+    """Snapshot running worker/process IDs briefly under desk.lock."""
+    with desk.lock:
+        return set(desk.workers)|set(desk.processes)
+
+
 def inspect_cache(desk):
     """Inventory safe caches, abandoned/partial download stages, and video thumbnails before cleanup."""
     from storage_tools import format_dd_mon_yy
     safe_cache=[];incomplete=[];thumb_count=0;thumb_bytes=0
     tz_name=_tz(desk)
-    with desk.file_lock,desk.lock:
-        active=set(desk.workers)|set(desk.processes)
+    # Serialize cache tree scans under file_lock only so web requests never block on disk walks.
+    with desk.file_lock:
+        active=_active_job_ids(desk)
         roots=desk.ready_roots() if hasattr(desk,'ready_roots') else [('primary','Primary Drive',desk.root)]
         for drive_id,drive_label,drive_root in roots:
             root=drive_root/'.incomplete'
@@ -272,8 +279,8 @@ def clear_cache(desk,data):
     removed=0;freed=0
     requested_stages=data.get('stages') if data.get('confirm') is True and isinstance(data.get('stages'),list) else []
     selected_stages={s for s in requested_stages if _safe_stage_name(s)}
-    with desk.file_lock,desk.lock:
-        active=set(desk.workers)|set(desk.processes)
+    with desk.file_lock:
+        active=_active_job_ids(desk)
         roots=desk.ready_roots() if hasattr(desk,'ready_roots') else [('primary','Primary Drive',desk.root)]
         for _,_,drive_root in roots:
             root=drive_root/'.incomplete'

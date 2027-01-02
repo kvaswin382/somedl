@@ -326,6 +326,7 @@ body.dark .top-speed{border-color:rgba(74,222,128,.35);background:rgba(74,222,12
 
 /* Banners & Alerts */
 .banner,.inline-alert{width:100%;max-width:1180px;padding:9px 12px;border-radius:7px;border:1px solid var(--line);background:var(--soft);font-size:13px;color:var(--ink)}
+.conn-banner{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
 .banner.error,.inline-alert.error{border-color:rgba(181,61,69,.42);background:rgba(181,61,69,.1);color:var(--red)}
 .banner.warn,.inline-alert.warn,.policy-alert{border-color:rgba(168,100,20,.42);background:rgba(168,100,20,.1);color:var(--amber);padding:8px 12px;border-radius:7px;font-size:13px}
 .banner.ok,.inline-alert.ok{border-color:rgba(31,122,76,.42);background:rgba(31,122,76,.1);color:var(--green)}

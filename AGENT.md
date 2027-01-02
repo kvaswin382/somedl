@@ -1,6 +1,6 @@
 # AGENT.md — Architecture & Development Guide for AI Agents
 
-Welcome to **ZDL** (`v3.4.0`). This document captures the complete codebase architecture, runtime invariants, security rules, test structure, and development conventions so any AI agent can work safely and effectively on this repository.
+Welcome to **ZDL** (`v3.4.1`). This document captures the complete codebase architecture, runtime invariants, security rules, test structure, and development conventions so any AI agent can work safely and effectively on this repository.
 
 ---
 
@@ -49,7 +49,7 @@ ZDL is a zero-build, single-host Python + vanilla JS web server built on Python'
 ## 3. Repository Code Map
 
 ### Backend Modules
-- `server.py` — HTTP router (`Handler`), DB schema/migrations/PRAGMAs & covering indexes (`jobs_active_list`, `jobs_queue_sched`, `jobs_position`, `jobs_lane_status`, `usage_hourly_hour`), `Desk` state/queues/notifications/snapshot (`version: '3.4.0'`, SQL-level omission of `last_error`), batch `add_jobs` / queue operations (`_batch_queue_op`), and lock-isolated `media_tick()` / `torrent_loop()`.
+- `server.py` — HTTP router (`Handler`), DB schema/migrations/PRAGMAs & covering indexes (`jobs_active_list`, `jobs_queue_sched`, `jobs_position`, `jobs_lane_status`, `usage_hourly_hour`), `Desk` state/queues/notifications/snapshot (`version: '3.4.1'`, SQL-level omission of `last_error`), transparent gzip JSON compression for `Accept-Encoding: gzip`, batch `add_jobs` / queue operations (`_batch_queue_op`), and lock-isolated `media_tick()` / `torrent_loop()`.
 - `vpn.py`, `vpn_control.py` — WireGuard/OpenVPN config parsing & directive sanitization, root-only `zedair-vpn.service` lifecycle with LAN reply-route preservation (`table 51821`), exit geo/IP lookup, RX/TX stats, and VPN-tagged Speedtest execution.
 - `storage_drives.py`, `drive_control.py`, `manage-drives.sh` — Multi-drive registry, UUID validation, default drive + overflow failover selection, SQLite schema migration, and root mount management helper.
 - `folder_rules.py` — Multi-domain-to-folder routing presets (`domain_folder_rules`), `/api/folder-rules` CRUD + specificity matching, and Step-1 direct queuing when presets cover all entered URLs.
@@ -69,7 +69,7 @@ ZDL is a zero-build, single-host Python + vanilla JS web server built on Python'
 ### Frontend (`static/`, Vanilla JS + CSS, NO build step)
 - `static/index.html` — Semantic shell (must maintain balanced HTML5 tags checked by `tests/test_queue_policy.py`!).
 - `static/style.css` — Tokenized light/dark theme (`--blue: #425eac` etc. checked by `tests/integration_webui.py`), charcoal `#17181c` sidebar, light main surface, single `<=760px` mobile responsive layer.
-- `static/app.js` — Auth, Toast popover, shared `withBusy`/`action` click-spinner & faded disabled helper (`syncBusyState`), `refresh({ force: true })` + `refreshLater()`, Custom UI Folder Autocomplete (`attachFolderCombo`), Queue keyed reconciliation & indeterminate bars, Torrents & Detail modals, File Explorer & Preview theater (`#previewDialog`), minimal telemetry Speed Test & history, Tools collectors, Settings (`General`, `Platforms`, `Storage`, `Account`, `About`).
+- `static/app.js` — Auth, Toast popover, non-blocking initial-state error recovery (`#connectionBanner` + unlocking `#shell.inert` on startup failures), shared `withBusy`/`action` click-spinner & faded disabled helper (`syncBusyState`), `refresh({ force: true })` + `refreshLater()`, Custom UI Folder Autocomplete (`attachFolderCombo`), Queue keyed reconciliation & indeterminate bars, Torrents & Detail modals, File Explorer & Preview theater (`#previewDialog`), minimal telemetry Speed Test & history, Tools collectors, Settings (`General`, `Platforms`, `Storage`, `Account`, `About`).
 - `static/queue_ux.js` — Smart 2-step Download wizard (`1. Links` preset routing & Step-1 direct queueing unless opting into `2. Folder & Options`), Queue policy banners & lane bulk actions, Touch range slider `Adjust` guard.
 - `static/extras.js` — Rclone suite (One-Time/Scheduled backups, Remotes wizard + provider filter, Cloud browse/downloads, Streaming server), Process Monitor drawer, Usage SVG bar chart, Categorized Activity journal, Domain Folder Presets (`Settings → Platforms`), and dedicated `Settings → Engines → yt-dlp Plugins` manager (`Inspect Code`, `Domain Rule Tester`, search/status filters).
 - `static/cleaner.js` — Unified Cleaner (`Duplicates`, `Large Files`, `Cache & Incomplete`), thumbnail/date (`DD Mon YY`)/size cards, auto-select older/newer duplicate helpers, cache & incomplete stage inspector + preview modal.

@@ -1,4 +1,4 @@
-"""Unit and HTTP API tests for ZDL v3.4.0 VPN manager (WireGuard, OpenVPN, LAN bypass, Speed check)."""
+"""Unit and HTTP API tests for ZDL v3.4.1 VPN manager (WireGuard, OpenVPN, LAN bypass, Speed check)."""
 import base64
 import http.client
 import json
@@ -96,8 +96,8 @@ class VpnTests(unittest.TestCase):
 
     def test_version_semver_and_wireguard_parser(self):
         snap = self.desk.snapshot()
-        self.assertEqual(snap['version'], '3.4.0')
-        self.assertEqual(snap['about']['semver'], {'major': 3, 'minor': 4, 'patch': 0})
+        self.assertEqual(snap['version'], '3.4.1')
+        self.assertEqual(snap['about']['semver'], {'major': 3, 'minor': 4, 'patch': 1})
 
         parsed = vpn.parse_wireguard(VALID_WG)
         self.assertEqual(parsed['endpoint'], 'nl.vpn.example:51820')

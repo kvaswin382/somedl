@@ -1,6 +1,6 @@
 # ZDL
 
-**v3.4.0** · Self-hosted LAN media downloader, BitTorrent frontend, standalone Reels gallery, multi-drive External Storage, and built-in WireGuard/OpenVPN client for Ubuntu & Debian.
+**v3.4.1** · Self-hosted LAN media downloader, BitTorrent frontend, standalone Reels gallery, multi-drive External Storage, and built-in WireGuard/OpenVPN client for Ubuntu & Debian.
 
 ---
 
@@ -83,7 +83,7 @@ git pull --ff-only
 sudo bash upgrade.sh
 ```
 
-Refresh your browser (`Ctrl+F5`) and verify `Settings → About` displays **`v3.4.0`**.
+Refresh your browser (`Ctrl+F5`) and verify `Settings → About` displays **`v3.4.1`**.
 
 Rollback if needed:
 
